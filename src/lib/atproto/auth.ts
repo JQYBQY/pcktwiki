@@ -3,9 +3,13 @@ import { Agent } from '@atproto/api'
 import { getDevLoopbackClientMetadata, getHandleResolver, getOAuthConfig } from '@/lib/config'
 import { getRepoReadAgent } from '@/lib/atproto/pds'
 import { getCachedDid, setCachedDid } from '@/lib/atproto/handle-cache'
+import { stripOAuthCallbackParams } from '@/lib/atproto/oauth-callback'
 import { createRetryFetch, toUserFacingNetworkError, withRetry } from '@/lib/http-retry'
 
 const SESSION_SUB_KEY = 'pckt.wiki.sessionSub'
+
+/** Loopback or https URI — the shapes `initCallback` accepts. */
+type RedirectUri = `https://${string}` | `http://127.0.0.1:${string}`
 
 let oauthClient: BrowserOAuthClient | null = null
 let activeSession: OAuthSession | null = null
@@ -33,6 +37,14 @@ export async function getOAuthClient(): Promise<BrowserOAuthClient> {
   return oauthClient
 }
 
+/** Drop OAuth params once the code is exchanged, so a reload cannot replay a
+ * spent authorization code or leave `#code=…` in the address bar. */
+function clearCallbackParams(): void {
+  if (typeof window === 'undefined') return
+  const cleaned = stripOAuthCallbackParams(window.location.href)
+  if (cleaned) window.history.replaceState(null, '', cleaned)
+}
+
 export async function initializeAuth(): Promise<{
   session: OAuthSession
   agent: Agent
@@ -43,7 +55,18 @@ export async function initializeAuth(): Promise<{
 
   initPromise = (async () => {
     const client = await getOAuthClient()
-    const result = await client.init()
+
+    // `client.init()` only treats the URL as a login callback when
+    // `location.pathname` matches a redirect URI exactly. Host routing rewrites
+    // `/` to `/by/<handle>` on username subdomains and custom domains before
+    // this runs, so on those hosts the lookup fails and the code exchange is
+    // skipped — the visitor approves on Bluesky and comes back signed out.
+    // Hand the callback over explicitly instead.
+    const callback = client.readCallbackParams()
+    const result = callback
+      ? await client.initCallback(callback, getOAuthConfig().redirectUri as RedirectUri)
+      : await client.init()
+    if (callback) clearCallbackParams()
 
     if (result?.session) {
       activeSession = result.session
@@ -85,7 +108,7 @@ export async function signIn(handle: string): Promise<void> {
   // finish a custom-domain sign-in on the canonical origin instead of this one.
   const { redirectUri } = getOAuthConfig()
   await client.signInRedirect(handle, {
-    redirect_uri: redirectUri as `https://${string}` | `http://127.0.0.1:${string}`,
+    redirect_uri: redirectUri as RedirectUri,
   })
 }
 

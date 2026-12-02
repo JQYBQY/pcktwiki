@@ -17,6 +17,15 @@ export interface StoreProduct {
   amount: number
   kind: StoreProductKind
   image?: string
+  /** Apparel sizes, in display order. */
+  sizes?: string[]
+}
+
+/** A flat shipping rate for one region, chosen before checkout. */
+export interface ShippingRegion {
+  id: string
+  label: string
+  amount: number
 }
 
 export interface StoreOrderItem {
@@ -56,22 +65,29 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 export async function fetchStoreConfig(): Promise<{
   currency: string
   products: StoreProduct[]
+  shippingRegions: ShippingRegion[]
 }> {
-  const config = await api<{ currency?: string; products?: StoreProduct[] }>('/api/config')
+  const config = await api<{
+    currency?: string
+    products?: StoreProduct[]
+    shippingRegions?: ShippingRegion[]
+  }>('/api/config')
   return {
     currency: config.currency ?? 'usd',
     products: Array.isArray(config.products) ? config.products : [],
+    shippingRegions: Array.isArray(config.shippingRegions) ? config.shippingRegions : [],
   }
 }
 
 /** Creates a hosted Checkout Session and returns the URL to send the buyer to. */
 export async function startStoreCheckout(
-  items: Array<{ id: string; quantity: number }>,
+  items: Array<{ id: string; quantity: number; size?: string }>,
   handle?: string,
+  region?: string,
 ): Promise<string> {
   const { url } = await api<{ url: string }>('/api/store/checkout', {
     method: 'POST',
-    body: JSON.stringify({ items, handle }),
+    body: JSON.stringify({ items, handle, region }),
   })
   if (!url) throw new Error('Stripe did not return a checkout URL.')
   return url

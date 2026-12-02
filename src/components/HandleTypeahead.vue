@@ -43,6 +43,18 @@ const showGradientBorder = computed(
   () => props.gradientBorder && (focused.value || chosenFromList.value),
 )
 
+const queryText = computed(() => model.value.trim().replace(/^@/, ''))
+
+/** Finished searching and found nothing: show the empty row inside the listbox. */
+const showEmpty = computed(
+  () => !loading.value && suggestions.value.length === 0 && queryText.value.length >= 2,
+)
+
+/** Whether the popup (results, spinner, or empty row) is visible. */
+const popupOpen = computed(
+  () => open.value && (suggestions.value.length > 0 || loading.value || showEmpty.value),
+)
+
 let debounceTimer: ReturnType<typeof setTimeout> | undefined
 let requestId = 0
 
@@ -219,7 +231,7 @@ const { onKeydown } = useComboboxKeyboard(
           spellcheck="false"
           role="combobox"
           aria-autocomplete="list"
-          :aria-expanded="open && (suggestions.length > 0 || loading)"
+          :aria-expanded="popupOpen"
           :aria-controls="`${id}-listbox`"
           :aria-activedescendant="activeIndex >= 0 ? suggestionId(activeIndex) : undefined"
           :disabled="disabled"
@@ -239,7 +251,7 @@ const { onKeydown } = useComboboxKeyboard(
         autocomplete="username"
         role="combobox"
         aria-autocomplete="list"
-        :aria-expanded="open && (suggestions.length > 0 || loading)"
+        :aria-expanded="popupOpen"
         :aria-controls="`${id}-listbox`"
         :aria-activedescendant="activeIndex >= 0 ? suggestionId(activeIndex) : undefined"
         :disabled="disabled"
@@ -250,13 +262,16 @@ const { onKeydown } = useComboboxKeyboard(
     </div>
 
     <ul
-      v-if="open && (suggestions.length || loading)"
+      v-if="popupOpen"
       :id="`${id}-listbox`"
       role="listbox"
       class="suggestions card"
     >
       <li v-if="loading && !suggestions.length" class="suggestion-status muted">
         Searching…
+      </li>
+      <li v-else-if="showEmpty" class="suggestion-status muted">
+        No matching handles
       </li>
       <li
         v-for="(suggestion, index) in suggestions"
@@ -295,9 +310,6 @@ const { onKeydown } = useComboboxKeyboard(
         </button>
       </li>
     </ul>
-    <p v-else-if="open && model.trim().replace(/^@/, '').length >= 2 && !loading" class="suggestion-empty muted">
-      No matching handles
-    </p>
   </div>
 </template>
 
@@ -431,8 +443,7 @@ const { onKeydown } = useComboboxKeyboard(
   white-space: nowrap;
 }
 
-.suggestion-status,
-.suggestion-empty {
+.suggestion-status {
   margin: 0.35rem 0.75rem;
   font-size: 0.875rem;
 }

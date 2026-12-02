@@ -9,6 +9,7 @@ import {
   fetchStoreConfig,
   isStoreConfigured,
   startStoreCheckout,
+  type ShippingRegion,
   type StoreProduct,
 } from '@/lib/store'
 
@@ -25,7 +26,10 @@ const auth = useAuthStore()
 
 const currency = ref('usd')
 const products = ref<StoreProduct[]>([])
+const shippingRegions = ref<ShippingRegion[]>([])
 const quantities = ref<Record<string, number>>({})
+const sizes = ref<Record<string, string>>({})
+const region = ref('')
 const loading = ref(configured)
 const loadError = ref<string | null>(null)
 const checkoutError = ref<string | null>(null)
@@ -39,10 +43,26 @@ useShareMeta({
   description: computed(() => description),
 })
 
+/** The size currently selected for a product, if it has sizes. */
+function chosenSize(product: StoreProduct): string | undefined {
+  if (!product.sizes?.length) return undefined
+  return sizes.value[product.id] ?? product.sizes[0]
+}
+
+/** Cart lines are per product + size, so each size is its own line. */
+function lineKey(product: StoreProduct): string {
+  const size = chosenSize(product)
+  return size ? `${product.id}~${size}` : product.id
+}
+
 const cart = computed(() =>
-  products.value
-    .map((product) => ({ product, quantity: quantities.value[product.id] ?? 0 }))
-    .filter((line) => line.quantity > 0),
+  products.value.flatMap((product) => {
+    const key = lineKey(product)
+    const quantity = quantities.value[key] ?? 0
+    return quantity > 0
+      ? [{ key, product, size: chosenSize(product), quantity }]
+      : []
+  }),
 )
 
 const cartCount = computed(() => cart.value.reduce((sum, line) => sum + line.quantity, 0))
@@ -50,13 +70,20 @@ const cartTotal = computed(() =>
   cart.value.reduce((sum, line) => sum + line.product.amount * line.quantity, 0),
 )
 const needsShipping = computed(() => cart.value.some((line) => line.product.kind !== 'digital'))
+const selectedRegion = computed(() =>
+  shippingRegions.value.find((entry) => entry.id === region.value),
+)
+const shippingCost = computed(() =>
+  needsShipping.value ? (selectedRegion.value?.amount ?? 0) : 0,
+)
+const grandTotal = computed(() => cartTotal.value + shippingCost.value)
 
 function price(amount: number): string {
   return formatMoney(amount, currency.value)
 }
 
-function setQuantity(product: StoreProduct, next: number): void {
-  quantities.value = { ...quantities.value, [product.id]: Math.min(10, Math.max(0, next)) }
+function setQuantity(key: string, next: number): void {
+  quantities.value = { ...quantities.value, [key]: Math.min(10, Math.max(0, next)) }
 }
 
 async function load() {
@@ -67,6 +94,11 @@ async function load() {
     const config = await fetchStoreConfig()
     currency.value = config.currency
     products.value = config.products
+    shippingRegions.value = config.shippingRegions
+    region.value = config.shippingRegions[0]?.id ?? ''
+    sizes.value = Object.fromEntries(
+      config.products.map((product) => [product.id, product.sizes?.[0] ?? '']),
+    )
   } catch (err) {
     loadError.value = err instanceof Error ? err.message : 'Could not load the store.'
   } finally {
@@ -76,12 +108,21 @@ async function load() {
 
 async function checkout() {
   if (!cart.value.length || redirecting.value) return
+  if (needsShipping.value && !region.value) {
+    checkoutError.value = 'Choose where the order ships.'
+    return
+  }
   redirecting.value = true
   checkoutError.value = null
   try {
     const url = await startStoreCheckout(
-      cart.value.map((line) => ({ id: line.product.id, quantity: line.quantity })),
+      cart.value.map((line) => ({
+        id: line.product.id,
+        quantity: line.quantity,
+        ...(line.size ? { size: line.size } : {}),
+      })),
       auth.handle ?? undefined,
+      needsShipping.value ? region.value : undefined,
     )
     window.location.assign(url)
   } catch (err) {
@@ -138,16 +179,25 @@ onMounted(load)
               <p class="store-card-description">{{ product.description }}</p>
               <p class="store-card-price">{{ price(product.amount) }}</p>
 
-              <div v-if="quantities[product.id]" class="store-stepper">
-                <button type="button" :aria-label="`Remove one ${product.name}`" @click="setQuantity(product, (quantities[product.id] ?? 0) - 1)">
+              <label v-if="product.sizes?.length" class="store-size">
+                <span>Size</span>
+                <select v-model="sizes[product.id]">
+                  <option v-for="option in product.sizes" :key="option" :value="option">
+                    {{ option }}
+                  </option>
+                </select>
+              </label>
+
+              <div v-if="quantities[lineKey(product)]" class="store-stepper">
+                <button type="button" :aria-label="`Remove one ${product.name}`" @click="setQuantity(lineKey(product), (quantities[lineKey(product)] ?? 0) - 1)">
                   −
                 </button>
-                <span aria-live="polite">{{ quantities[product.id] }}</span>
-                <button type="button" :aria-label="`Add one ${product.name}`" @click="setQuantity(product, (quantities[product.id] ?? 0) + 1)">
+                <span aria-live="polite">{{ quantities[lineKey(product)] }}</span>
+                <button type="button" :aria-label="`Add one ${product.name}`" @click="setQuantity(lineKey(product), (quantities[lineKey(product)] ?? 0) + 1)">
                   +
                 </button>
               </div>
-              <button v-else type="button" class="store-add" @click="setQuantity(product, 1)">
+              <button v-else type="button" class="store-add" @click="setQuantity(lineKey(product), 1)">
                 Add to cart
               </button>
             </div>
@@ -159,17 +209,29 @@ onMounted(load)
           <p v-if="!cart.length" class="muted">Nothing here yet.</p>
           <template v-else>
             <ul class="store-cart-lines">
-              <li v-for="line in cart" :key="line.product.id">
-                <span>{{ line.quantity }} × {{ line.product.name }}</span>
+              <li v-for="line in cart" :key="line.key">
+                <span>
+                  {{ line.quantity }} × {{ line.product.name
+                  }}<template v-if="line.size"> — {{ line.size }}</template>
+                </span>
                 <span>{{ price(line.product.amount * line.quantity) }}</span>
               </li>
             </ul>
+            <label v-if="needsShipping && shippingRegions.length" class="store-region">
+              <span>Ship to</span>
+              <select v-model="region">
+                <option v-for="entry in shippingRegions" :key="entry.id" :value="entry.id">
+                  {{ entry.label }} — {{ price(entry.amount) }}
+                </option>
+              </select>
+            </label>
             <p class="store-cart-total">
               <span>Total</span>
-              <strong>{{ price(cartTotal) }}</strong>
+              <strong>{{ price(grandTotal) }}</strong>
             </p>
             <p v-if="needsShipping" class="store-cart-hint muted">
-              Shipping address is collected at checkout.
+              Includes shipping to {{ selectedRegion?.label ?? 'the selected region' }}.
+              Address is confirmed at checkout.
             </p>
             <p v-if="checkoutError" class="store-cart-error" role="alert">{{ checkoutError }}</p>
             <button
@@ -351,6 +413,30 @@ onMounted(load)
 .store-checkout:disabled {
   opacity: 0.6;
   cursor: progress;
+}
+
+.store-size,
+.store-region {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+  font-family: var(--pckt-font-ui);
+  font-size: 0.8125rem;
+}
+
+.store-size select,
+.store-region select {
+  flex: 1;
+  min-width: 0;
+  padding: 0.35rem 0.4rem;
+  border: 1px solid var(--pckt-border, #a2a9b1);
+  border-radius: var(--pckt-radius, 3px);
+  background: var(--pckt-bg, #fff);
+  color: var(--pckt-fg, #202122);
+  font-family: var(--pckt-font-ui);
+  font-size: 0.8125rem;
 }
 
 .store-stepper {

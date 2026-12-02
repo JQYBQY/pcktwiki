@@ -1,6 +1,6 @@
 import Stripe from 'stripe'
 import type { Env } from './types'
-import { needsShipping, SHIPPING_COUNTRIES, type StoreProduct } from './catalog'
+import { needsShipping, shippingRegionById, type StoreProduct } from './catalog'
 
 let stripe: Stripe | null = null
 let cryptoProvider: Stripe.CryptoProvider | null = null
@@ -94,51 +94,84 @@ export async function createDonationCheckout(
   return session.client_secret as string
 }
 
+export interface StoreCartItem {
+  product: StoreProduct
+  quantity: number
+  /** Chosen apparel size; only for products that declare `sizes`. */
+  size?: string
+}
+
 export interface StoreCheckoutInput {
-  items: Array<{ product: StoreProduct; quantity: number }>
+  items: StoreCartItem[]
   currency: string
   /** Public site origin, e.g. https://pckt.wiki */
   siteUrl: string
+  /** Region whose countries and rate apply; required when the cart ships. */
+  shippingRegionId?: string
   /** AT Protocol handle of a signed-in buyer, when known. */
   buyerHandle?: string
+}
+
+/** Line-item name with the size appended, e.g. "Joy — M". */
+function itemName(item: StoreCartItem): string {
+  return item.size ? `${item.product.name} — ${item.size}` : item.product.name
 }
 
 /**
  * Hosted Checkout for the store. A hosted session keeps shipping, tax and
  * payment-method changes in Stripe's hands, and returns a URL the browser can
  * simply navigate to. Physical and print-on-demand carts collect a shipping
- * address; digital-only carts skip it.
+ * address and the region's flat rate; digital-only carts skip both.
  */
 export async function createStoreCheckout(
   stripe: Stripe,
   input: StoreCheckoutInput,
 ): Promise<string> {
   const { items, currency, siteUrl } = input
-  const cart = items.map(({ product, quantity }) => `${product.id}:${quantity}`).join(',')
+  const cart = items
+    .map(({ product, quantity, size }) => `${product.id}${size ? `~${size}` : ''}:${quantity}`)
+    .join(',')
   const metadata: Record<string, string> = { store: '1', cart }
   if (input.buyerHandle) metadata.buyer_handle = input.buyerHandle
 
+  const ships = needsShipping(items.map((item) => item.product))
+  const region = shippingRegionById(input.shippingRegionId)
+  if (ships && !region) throw new Error('Choose a shipping region.')
+
   const session = await stripe.checkout.sessions.create({
     mode: 'payment',
-    line_items: items.map(({ product, quantity }) => ({
-      quantity,
+    line_items: items.map((item) => ({
+      quantity: item.quantity,
       price_data: {
         currency,
-        unit_amount: product.amount,
+        unit_amount: item.product.amount,
         product_data: {
-          name: product.name,
-          ...(product.description ? { description: product.description } : {}),
-          ...(product.image ? { images: [product.image] } : {}),
+          name: itemName(item),
+          ...(item.product.description ? { description: item.product.description } : {}),
+          ...(item.product.image ? { images: [item.product.image] } : {}),
         },
       },
     })),
     customer_creation: 'always',
     allow_promotion_codes: true,
     billing_address_collection: 'auto',
-    ...(needsShipping(items.map((item) => item.product))
+    ...(ships && region
       ? {
-          shipping_address_collection: { allowed_countries: [...SHIPPING_COUNTRIES] },
+          // Restrict the address to the chosen region so the cheaper rate
+          // cannot be paired with an address outside it.
+          shipping_address_collection: {
+            allowed_countries: region.countries as Stripe.Checkout.SessionCreateParams.ShippingAddressCollection.AllowedCountry[],
+          },
           phone_number_collection: { enabled: true },
+          shipping_options: [
+            {
+              shipping_rate_data: {
+                type: 'fixed_amount' as const,
+                display_name: `${region.label} shipping`,
+                fixed_amount: { amount: region.amount, currency },
+              },
+            },
+          ],
         }
       : {}),
     metadata,

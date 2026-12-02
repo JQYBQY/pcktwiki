@@ -11,7 +11,13 @@ import {
   redeemDownload,
 } from './db'
 import { MAX_AMOUNT, MIN_AMOUNT, TIERS, tierForAmount } from './config'
-import { activeProducts, productById } from './catalog'
+import {
+  activeProducts,
+  needsShipping,
+  productById,
+  shippingRegionById,
+  SHIPPING_REGIONS,
+} from './catalog'
 import type { Env } from './types'
 
 const json = (body: unknown, cors: Record<string, string>, status = 200) =>
@@ -163,18 +169,21 @@ const MAX_QUANTITY = 10
 interface CartLine {
   id: string
   quantity: number
+  /** Apparel size, when the product declares sizes. */
+  size?: string
 }
 
-/** Cart metadata is a compact `id:qty,id:qty` list — Stripe caps values at 500 chars. */
+/** Cart metadata is a compact `id~size:qty,id:qty` list — Stripe caps values at 500 chars. */
 function parseCartMetadata(raw: string | undefined): CartLine[] {
   if (!raw) return []
   return raw
     .split(',')
     .slice(0, MAX_CART_LINES)
     .map((entry) => {
-      const [id, quantity] = entry.split(':')
+      const [encodedId, quantity] = entry.split(':')
+      const [id, size] = (encodedId ?? '').split('~')
       const parsed = Number(quantity)
-      return { id, quantity: parsed }
+      return { id, quantity: parsed, ...(size ? { size } : {}) }
     })
     .filter(
       (line) =>
@@ -189,6 +198,7 @@ function parseCartMetadata(raw: string | undefined): CartLine[] {
 interface StoreCheckoutBody {
   items: CartLine[]
   handle: string
+  region: string
 }
 
 function parseStoreCheckoutBody(raw: unknown): StoreCheckoutBody | string {
@@ -201,17 +211,35 @@ function parseStoreCheckoutBody(raw: unknown): StoreCheckoutBody | string {
   const items: CartLine[] = []
   for (const entry of body.items) {
     if (typeof entry !== 'object' || entry === null) return 'Cart item must be an object.'
-    const { id, quantity } = entry as Record<string, unknown>
-    if (typeof id !== 'string' || !productById(id)) return 'Unknown product.'
+    const { id, quantity, size } = entry as Record<string, unknown>
+    const product = typeof id === 'string' ? productById(id) : undefined
+    if (typeof id !== 'string' || !product) return 'Unknown product.'
     if (!Number.isInteger(quantity) || (quantity as number) < 1 || (quantity as number) > MAX_QUANTITY) {
       return `Quantity must be between 1 and ${MAX_QUANTITY}.`
     }
-    if (seen.has(id)) return 'Duplicate product in cart.'
-    seen.add(id)
-    items.push({ id, quantity: quantity as number })
+
+    let chosenSize: string | undefined
+    if (product.sizes?.length) {
+      if (typeof size !== 'string' || !product.sizes.includes(size)) {
+        return `Choose a size for ${product.name}.`
+      }
+      chosenSize = size
+    } else if (size !== undefined) {
+      return `${product.name} does not come in sizes.`
+    }
+
+    const key = `${id}~${chosenSize ?? ''}`
+    if (seen.has(key)) return 'Duplicate product in cart.'
+    seen.add(key)
+    items.push({ id, quantity: quantity as number, ...(chosenSize ? { size: chosenSize } : {}) })
   }
 
-  return { items, handle: cleanString(body.handle, 120) }
+  const region = cleanString(body.region, 40)
+  if (needsShipping(items.map((line) => productById(line.id)!)) && !shippingRegionById(region)) {
+    return 'Choose a shipping region.'
+  }
+
+  return { items, handle: cleanString(body.handle, 120), region }
 }
 
 /** Shipping details shape has moved between Stripe API versions. */
@@ -257,10 +285,19 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
 
         if (session.metadata?.store === '1') {
           const ordered = parseCartMetadata(session.metadata.cart)
-            .map((line) => ({ product: productById(line.id), quantity: line.quantity }))
-            .filter((line): line is { product: NonNullable<ReturnType<typeof productById>>; quantity: number } =>
-              Boolean(line.product),
-            )
+            .map((line) => {
+              const product = productById(line.id)
+              // Ignore sizes the product does not offer (old metadata, tampering).
+              const size = product?.sizes?.length
+                ? product.sizes.find((option) => option === line.size)
+                : undefined
+              return { product, quantity: line.quantity, size }
+            })
+            .filter((line): line is {
+              product: NonNullable<ReturnType<typeof productById>>
+              quantity: number
+              size: string | undefined
+            } => Boolean(line.product))
           if (ordered.length) {
             await recordStoreOrder(env, {
               eventId: event.id,
@@ -270,9 +307,10 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
               amount: session.amount_total ?? 0,
               currency: session.currency ?? currency,
               shipping: storeShipping(session),
-              items: ordered.map(({ product, quantity }) => ({
-                productId: product.id,
-                name: product.name,
+              items: ordered.map(({ product, quantity, size }) => ({
+                // A size is a separate order line, so the DB key stays unique.
+                productId: size ? `${product.id}~${size}` : product.id,
+                name: size ? `${product.name} — ${size}` : product.name,
                 kind: product.kind,
                 amount: product.amount,
                 quantity,
@@ -366,13 +404,19 @@ export default {
             tiers: TIERS,
             minAmount: MIN_AMOUNT,
             maxAmount: MAX_AMOUNT,
-            products: activeProducts().map(({ id, name, description, amount, kind, image }) => ({
+            products: activeProducts().map(({ id, name, description, amount, kind, image, sizes }) => ({
               id,
               name,
               description,
               amount,
               kind,
               ...(image ? { image } : {}),
+              ...(sizes?.length ? { sizes } : {}),
+            })),
+            shippingRegions: SHIPPING_REGIONS.map(({ id, label, amount }) => ({
+              id,
+              label,
+              amount,
             })),
           },
           siteCors,
@@ -412,11 +456,13 @@ export default {
         const items = parsed.items.map((line) => ({
           product: productById(line.id)!,
           quantity: line.quantity,
+          ...(line.size ? { size: line.size } : {}),
         }))
         const checkoutUrl = await createStoreCheckout(getStripe(env), {
           items,
           currency: (env.CURRENCY ?? 'usd').toLowerCase(),
           siteUrl: (env.SITE_URL ?? 'https://allour.wiki').replace(/\/+$/, ''),
+          shippingRegionId: parsed.region || undefined,
           buyerHandle: parsed.handle || undefined,
         })
         return json({ url: checkoutUrl }, siteCors)

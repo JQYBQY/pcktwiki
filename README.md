@@ -208,6 +208,17 @@ describe the site asking for it. That file is generated at build time from
 `VITE_SITE_URL` rather than committed, which is what lets a fork deploy anywhere
 without a hardcoded `pckt.wiki` breaking sign-in.
 
+### Username subdomains
+
+Every account is reachable at `<first-label-of-your-handle>.allour.wiki` — no
+setup, no provisioning. `oseanstudio.bsky.social` is served at
+[oseanstudio.allour.wiki](https://oseanstudio.allour.wiki), and a label with a
+dot (`joyboy.wiki`) is treated as a handle or domain directly, which is how
+custom-domain addresses work: point the DNS at this site and have the host
+allowlisted, and the domain can also finish OAuth sign-in. Renaming a handle
+moves the address with it, and a few labels (`www`, `app`, `api`, `assets`,
+`static`, `cdn`) are reserved for the site itself.
+
 ### Donations (optional)
 
 The site can carry a live `/donate` page — one-time and monthly support through

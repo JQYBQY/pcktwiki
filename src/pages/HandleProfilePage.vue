@@ -5,7 +5,12 @@ import WikiAvatar from '@/components/WikiAvatar.vue'
 import { getReadAgentForRepo, resolveHandleToDid } from '@/lib/atproto/auth'
 import { listWikis } from '@/lib/atproto/lichen'
 import { loadWikiDirectory, pdsHostFromHandle, type DirectoryWiki } from '@/lib/lichen/wiki-directory'
-import { defaultHandleForLabel } from '@/lib/lichen/subdomain-handle'
+import {
+  defaultHandleForLabel,
+  DIRECTORY_FALLBACK_TIMEOUT_MS,
+  shouldFallbackToDirectory,
+  withTimeout,
+} from '@/lib/lichen/subdomain-handle'
 import { formatDocumentDate } from '@/lib/standardsite/blog'
 import type { LichenWikiRecord } from '@/types/lichen'
 
@@ -84,13 +89,26 @@ function directoryMatches(directory: DirectoryWiki[]): ProfileWiki[] {
     .map(fromDirectory)
 }
 
-async function loadWikisForHandle(handle: string): Promise<ProfileWiki[]> {
-  const did = await resolveHandleToDid(handle)
+async function loadWikisForHandle(handle: string): Promise<{
+  resolved: boolean
+  wikis: ProfileWiki[]
+}> {
+  let did: string
+  try {
+    did = await resolveHandleToDid(handle)
+  } catch {
+    // The handle itself doesn't exist — the directory fallback is what can
+    // still find custom-domain handles (oseanstudio.com → its real handle).
+    return { resolved: false, wikis: [] }
+  }
   const agent = await getReadAgentForRepo(did)
   const records = await listWikis(agent, did)
-  return records
-    .filter((record) => record.visibility === 'public' && !record.deletedAt)
-    .map((record) => toProfileWiki(handle, record))
+  return {
+    resolved: true,
+    wikis: records
+      .filter((record) => record.visibility === 'public' && !record.deletedAt)
+      .map((record) => toProfileWiki(handle, record)),
+  }
 }
 
 async function load() {
@@ -105,13 +123,20 @@ async function load() {
     return
   }
 
+  let resolved = false
   let primary: ProfileWiki[] = []
   if (primaryHandle.value) {
     try {
-      primary = await loadWikisForHandle(primaryHandle.value)
+      const result = await loadWikisForHandle(primaryHandle.value)
+      resolved = result.resolved
+      primary = result.wikis
+      if (resolved) {
+        // The account exists even when it owns no wikis — show its handle.
+        resolvedHandle.value = primaryHandle.value
+      }
     } catch {
-      // The default handle may not exist; the directory fallback covers custom
-      // domains such as oseanstudio.com.
+      // Resolve succeeded but listing failed (network hiccup) — the directory
+      // fallback below may still have a cached answer.
     }
   }
 
@@ -122,9 +147,22 @@ async function load() {
     return
   }
 
-  // Only crawl the network-wide directory when the default handle did not
-  // produce a wiki. It is cached after the first Explore visit.
-  const directory = await loadWikiDirectory().catch(() => [] as DirectoryWiki[])
+  // A handle that resolved but owns zero public wikis is a legitimate empty
+  // profile — crawling the whole network directory for one would hang the page
+  // for minutes on a cold cache (joyboy.wiki did exactly that).
+  if (!shouldFallbackToDirectory(resolved, primary.length)) {
+    loading.value = false
+    return
+  }
+
+  // The handle itself didn't resolve, so the label may belong to a custom-domain
+  // handle found only in the directory. Cached after the first Explore visit;
+  // capped so a cold crawl can't hang the page either.
+  const directory = await withTimeout(
+    loadWikiDirectory(),
+    DIRECTORY_FALLBACK_TIMEOUT_MS,
+    'Wiki directory',
+  ).catch(() => [] as DirectoryWiki[])
   const fallback = directoryMatches(directory)
   if (fallback.length) {
     const exact = fallback.find(

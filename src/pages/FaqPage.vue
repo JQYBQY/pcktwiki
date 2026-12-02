@@ -147,6 +147,56 @@ import { RouterLink } from 'vue-router'
             </div>
           </dl>
         </section>
+        <section class="faq-section card" data-kb-section>
+          <h2>Your own address</h2>
+          <p class="faq-intro muted">
+            Every account gets a username subdomain — a short address that always points at your
+            wikis. No setup needed; it works the moment your handle exists.
+          </p>
+          <dl class="faq-list">
+            <div class="faq-item">
+              <dt>What's my address?</dt>
+              <dd>
+                The first part of your handle:
+                <strong>oseanstudio.bsky.social</strong> →
+                <a href="https://oseanstudio.allour.wiki" target="_blank" rel="noopener noreferrer">
+                  oseanstudio.allour.wiki
+                </a>
+                . Deep links work too — anything under it opens the same page.
+              </dd>
+            </div>
+            <div class="faq-item">
+              <dt>How is it resolved?</dt>
+              <dd>
+                A bare label looks up <code>&lt;label&gt;.bsky.social</code> first. A label with a dot
+                is treated as a handle or domain already — that's how custom-domain addresses like
+                <strong>joyboy.wiki</strong> work.
+              </dd>
+            </div>
+            <div class="faq-item">
+              <dt>Can I use my own domain?</dt>
+              <dd>
+                Yes — point it at this site and ask to have it allowlisted. It then resolves like any
+                subdomain and can finish sign-in directly.
+              </dd>
+            </div>
+            <div class="faq-item">
+              <dt>It loads but shows no wikis?</dt>
+              <dd>
+                The address always responds; content appears once that account has public wikis. An
+                account that exists but hasn't published anything shows an empty profile right away.
+              </dd>
+            </div>
+            <div class="faq-item">
+              <dt>What if I rename my handle?</dt>
+              <dd>
+                The old subdomain stops resolving — the label follows the handle. Some short labels
+                (<code>www</code>, <code>app</code>, <code>api</code>, <code>assets</code>,
+                <code>static</code>, <code>cdn</code>) are reserved for the site itself.
+              </dd>
+            </div>
+          </dl>
+        </section>
       </div>
     </div>
   </div>
