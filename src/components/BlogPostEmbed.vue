@@ -25,7 +25,7 @@ onMounted(async () => {
   if (!props.atUri) return
   loading.value = true
   try {
-    const agent = getPublicAgent()
+    const agent = await getPublicAgent()
     post.value = await getStandardDocumentByUri(agent, props.atUri)
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Failed to load post'

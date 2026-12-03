@@ -44,6 +44,7 @@ const TOP_LEVEL_ROUTES = new Set([
   'faq',
   'donate',
   'store',
+  'privacy',
   'search',
   'library',
   'feed',

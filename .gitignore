@@ -11,6 +11,7 @@ node_modules
 node_modules.dropbox-bak
 dist
 dist-ssr
+.wrangler/
 *.local
 
 # Local build config; .env.example documents the options.
@@ -23,6 +24,7 @@ dist-ssr
 !.vscode/extensions.json
 .idea
 .DS_Store
+._*
 *.suo
 *.ntvs*
 *.njsproj

@@ -15,6 +15,7 @@ import {
   accentHover,
   adjustColor,
   contentFontStack,
+  contentFontVariation,
   hexToRgba,
   LAYOUT_WIDTHS,
   safeHexColor,
@@ -38,6 +39,10 @@ const FONT_ASSETS = [
     url: assetUrl('fonts/legible/atkinson-hyperlegible-700-latin.woff2'),
   },
 ] as const
+const ALLO_ASSETS = ['AlloVariable.woff2', 'OFL.txt'].map((file) => ({
+  path: `fonts/allo/${file}`,
+  url: assetUrl(`fonts/allo/${file}`),
+}))
 
 export interface StaticSiteOptions {
   ownerHandle?: string
@@ -172,10 +177,11 @@ function rewriteMediaUrls(content: string, urlMap: Map<string, string>): string 
   return next
 }
 
-async function bundleFonts(): Promise<Record<string, Uint8Array>> {
+async function bundleFonts(fontFamily?: string): Promise<Record<string, Uint8Array>> {
   const files: Record<string, Uint8Array> = {}
+  const fonts = contentFontVariation(fontFamily) ? [...FONT_ASSETS, ...ALLO_ASSETS] : FONT_ASSETS
   await Promise.all(
-    FONT_ASSETS.map(async (font) => {
+    fonts.map(async (font) => {
       try {
         const res = await fetch(font.url)
         if (!res.ok) return
@@ -255,6 +261,8 @@ export function buildThemeOverrides(wiki: LichenWikiRecord): string {
   if (wiki.fontFamily) {
     lines.push(`  --pckt-font-content: ${contentFontStack(wiki.fontFamily)};`)
     lines.push(`  --pckt-font-serif: ${contentFontStack(wiki.fontFamily)};`)
+    const variation = contentFontVariation(wiki.fontFamily)
+    if (variation) lines.push(`  --pckt-font-content-variation: ${variation};`)
   }
   if (wiki.layoutWidth) {
     lines.push(`  --pckt-width-medium: ${LAYOUT_WIDTHS[wiki.layoutWidth]};`)
@@ -290,7 +298,16 @@ ${DARK_VARS}
 }
 `
 
-  return `@font-face {
+  const alloFace = contentFontVariation(wiki.fontFamily) ? `@font-face {
+  font-family: Allo;
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/allo/AlloVariable.woff2') format('woff2');
+}
+` : ''
+
+  return `${alloFace}@font-face {
   font-family: Lora;
   font-style: normal;
   font-weight: 400 700;
@@ -324,6 +341,7 @@ ${themeBlock}${buildThemeOverrides(wiki)}
 *, *::before, *::after { box-sizing: border-box; }
 
 html {
+  font-variation-settings: var(--pckt-font-content-variation, normal);
   font-size: 17px;
   -webkit-font-smoothing: antialiased;
 }
@@ -860,7 +878,7 @@ export async function buildStaticWikiSite(
 
   const [{ files: mediaFiles, urlMap }, fontFiles] = await Promise.all([
     bundleMedia(wiki, notes),
-    bundleFonts(),
+    bundleFonts(wiki.fontFamily),
   ])
 
   const rewrittenNotes: LichenNoteWithContent[] = notes.map((note) => ({

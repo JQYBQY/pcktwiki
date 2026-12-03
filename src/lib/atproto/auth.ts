@@ -1,40 +1,57 @@
-import { BrowserOAuthClient, type OAuthSession } from '@atproto/oauth-client-browser'
-import { Agent } from '@atproto/api'
-import { getDevLoopbackClientMetadata, getHandleResolver, getOAuthConfig } from '@/lib/config'
+import type { BrowserOAuthClient, OAuthSession } from '@atproto/oauth-client-browser'
+import type { Agent } from '@atproto/api'
+import { getDevLoopbackClientMetadata, getOAuthConfig } from '@/lib/config'
 import { getRepoReadAgent } from '@/lib/atproto/pds'
 import { getCachedDid, setCachedDid } from '@/lib/atproto/handle-cache'
-import { stripOAuthCallbackParams } from '@/lib/atproto/oauth-callback'
+import { readOAuthCallbackParams, stripOAuthCallbackParams } from '@/lib/atproto/oauth-callback'
+import { boundedAtprotoFetch } from '@/lib/atproto/bounded-fetch'
 import { createRetryFetch, toUserFacingNetworkError, withRetry } from '@/lib/http-retry'
 
 const SESSION_SUB_KEY = 'pckt.wiki.sessionSub'
+const SDK_SESSION_SUB_KEY = '@@atproto/oauth-client-browser(sub)'
 
 /** Loopback or https URI — the shapes `initCallback` accepts. */
 type RedirectUri = `https://${string}` | `http://127.0.0.1:${string}`
 
-let oauthClient: BrowserOAuthClient | null = null
+let oauthClient: Promise<BrowserOAuthClient> | null = null
 let activeSession: OAuthSession | null = null
 let initPromise: ReturnType<typeof initializeAuth> | null = null
 
-export async function getOAuthClient(): Promise<BrowserOAuthClient> {
-  if (oauthClient) return oauthClient
-
+async function loadOAuthClient(): Promise<BrowserOAuthClient> {
+  const { BrowserOAuthClient, AtprotoDohHandleResolver } = await import('@atproto/oauth-client-browser')
   const config = getOAuthConfig()
-
-  const handleResolver = getHandleResolver()
+  const handleResolver = new AtprotoDohHandleResolver({ dohEndpoint: 'https://dns.google/resolve' })
+  const fetch = boundedAtprotoFetch()
 
   if (import.meta.env.DEV) {
-    oauthClient = new BrowserOAuthClient({
+    return new BrowserOAuthClient({
       handleResolver,
-      clientMetadata: getDevLoopbackClientMetadata(),
-    })
-  } else {
-    oauthClient = await BrowserOAuthClient.load({
-      clientId: config.clientId,
-      handleResolver,
+      fetch,
+      clientMetadata: await getDevLoopbackClientMetadata(),
     })
   }
+  return BrowserOAuthClient.load({ clientId: config.clientId, handleResolver, fetch })
+}
 
-  return oauthClient
+export function getOAuthClient(): Promise<BrowserOAuthClient> {
+  return oauthClient ??= loadOAuthClient().catch((error) => {
+    oauthClient = null
+    throw error
+  })
+}
+
+function hasStoredSession(): boolean {
+  try {
+    return Boolean(localStorage.getItem(SESSION_SUB_KEY) || localStorage.getItem(SDK_SESSION_SUB_KEY))
+  } catch {
+    // Storage can be blocked by browser policy.
+    return false
+  }
+}
+
+async function authenticatedAgent(session: OAuthSession): Promise<Agent> {
+  const { Agent } = await import('@atproto/api')
+  return new Agent(session)
 }
 
 /** Drop OAuth params once the code is exchanged, so a reload cannot replay a
@@ -53,6 +70,11 @@ export async function initializeAuth(): Promise<{
 } | null> {
   if (initPromise) return initPromise
 
+  const callback = typeof window === 'undefined'
+    ? null
+    : readOAuthCallbackParams(window.location.search, window.location.hash)
+  if (!callback && !hasStoredSession()) return null
+
   initPromise = (async () => {
     const client = await getOAuthClient()
 
@@ -62,7 +84,6 @@ export async function initializeAuth(): Promise<{
     // this runs, so on those hosts the lookup fails and the code exchange is
     // skipped — the visitor approves on Bluesky and comes back signed out.
     // Hand the callback over explicitly instead.
-    const callback = client.readCallbackParams()
     const result = callback
       ? await client.initCallback(callback, getOAuthConfig().redirectUri as RedirectUri)
       : await client.init()
@@ -71,7 +92,7 @@ export async function initializeAuth(): Promise<{
     if (result?.session) {
       activeSession = result.session
       localStorage.setItem(SESSION_SUB_KEY, result.session.sub)
-      const agent = new Agent(result.session)
+      const agent = await authenticatedAgent(result.session)
       const handle = await fetchHandle(agent)
       return {
         session: result.session,
@@ -102,11 +123,19 @@ async function fetchHandle(agent: Agent): Promise<string | null> {
 }
 
 export async function signIn(handle: string): Promise<void> {
-  await initializeAuth()
-  const client = await getOAuthClient()
   // The library otherwise uses the first metadata redirect URI, which would
   // finish a custom-domain sign-in on the canonical origin instead of this one.
   const { redirectUri } = getOAuthConfig()
+  const callback = new URL(redirectUri)
+  if (callback.origin !== window.location.origin) {
+    // OAuth state is stored on the origin that starts the exchange. Begin
+    // again from the primary site when this host has no registered callback.
+    callback.searchParams.set('sign-in', handle)
+    window.location.assign(callback.href)
+    return
+  }
+  await initializeAuth()
+  const client = await getOAuthClient()
   await client.signInRedirect(handle, {
     redirect_uri: redirectUri as RedirectUri,
   })
@@ -122,7 +151,7 @@ export async function signOut(): Promise<void> {
 
 export async function getAuthenticatedAgent(): Promise<Agent | null> {
   if (activeSession) {
-    return new Agent(activeSession)
+    return authenticatedAgent(activeSession)
   }
 
   const storedSub = localStorage.getItem(SESSION_SUB_KEY)
@@ -132,14 +161,14 @@ export async function getAuthenticatedAgent(): Promise<Agent | null> {
     const client = await getOAuthClient()
     const session = await client.restore(storedSub)
     activeSession = session
-    return new Agent(session)
+    return await authenticatedAgent(session)
   } catch {
     localStorage.removeItem(SESSION_SUB_KEY)
     return null
   }
 }
 
-let publicAgent: Agent | null = null
+let publicAgent: Promise<Agent> | null = null
 
 export async function resolveHandleToDid(handle: string): Promise<string> {
   const normalized = normalizeHandle(handle)
@@ -152,7 +181,7 @@ export async function resolveHandleToDid(handle: string): Promise<string> {
 
   try {
     const did = await withRetry(async () => {
-      const agent = getPublicAgent()
+      const agent = await getPublicAgent()
       const resolved = await agent.resolveHandle({ handle: normalized })
       return resolved.data.did
     })
@@ -167,14 +196,16 @@ function normalizeHandle(handle: string): string {
   return handle.startsWith('@') ? handle.slice(1) : handle
 }
 
-export function getPublicAgent(): Agent {
-  if (!publicAgent) {
-    publicAgent = new Agent({
+export function getPublicAgent(): Promise<Agent> {
+  return publicAgent ??= import('@atproto/api').then(({ Agent }) =>
+    new Agent({
       service: 'https://public.api.bsky.app',
-      fetch: createRetryFetch(),
-    })
-  }
-  return publicAgent
+      fetch: boundedAtprotoFetch(createRetryFetch()),
+    }),
+  ).catch((error) => {
+    publicAgent = null
+    throw error
+  })
 }
 
 /** AppView for profiles/handles; repo lexicon reads use the account PDS instead. */

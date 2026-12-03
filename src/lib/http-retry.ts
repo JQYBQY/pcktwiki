@@ -1,5 +1,3 @@
-import { ResponseType, XRPCError } from '@atproto/xrpc'
-
 export const NETWORK_BUSY_MESSAGE =
   'The network is busy — too many requests. Wait a moment and try again.'
 
@@ -23,10 +21,6 @@ export function isRateLimitStatus(status: number): boolean {
 }
 
 export function isRateLimitError(err: unknown): boolean {
-  if (err instanceof XRPCError) {
-    return err.status === ResponseType.RateLimitExceeded
-  }
-
   if (err instanceof Error) {
     const status =
       (err as { status?: number }).status ?? (err as { statusCode?: number }).statusCode
@@ -124,7 +118,9 @@ export async function withRetry<T>(
         throw err
       }
 
-      const headers = err instanceof XRPCError ? err.headers : undefined
+      const headers = err instanceof Error
+        ? (err as Error & { headers?: Record<string, string> }).headers
+        : undefined
       const retryAfter = headers?.['retry-after'] ?? headers?.['Retry-After'] ?? null
       await sleep(retryDelayMs(attempt, retryAfter, options))
     }

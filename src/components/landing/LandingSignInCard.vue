@@ -46,6 +46,8 @@ let mobileMq: MediaQueryList | undefined
 let syncMobileHeader: (() => void) | undefined
 
 onMounted(() => {
+  const handoff = new URLSearchParams(window.location.search).get('sign-in')
+  if (handoff && handoff.length <= 253 && /^[a-z0-9.-]+$/i.test(handoff)) handleInput.value = handoff
   if (!props.header) return
 
   mobileMq = window.matchMedia('(max-width: 720px)')

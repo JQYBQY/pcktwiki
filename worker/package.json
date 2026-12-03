@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "db:schema": "wrangler d1 execute donations --remote --file=db/schema.sql",
-    "db:schema:local": "wrangler d1 execute donations --local --file=db/schema.sql",
+    "db:schema": "wrangler d1 migrations apply donations --remote",
+    "db:schema:local": "wrangler d1 migrations apply donations --local",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

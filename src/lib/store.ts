@@ -19,6 +19,14 @@ export interface StoreProduct {
   image?: string
   /** Apparel sizes, in display order. */
   sizes?: string[]
+  variants?: Array<{ id: string; label: string }>
+}
+
+export interface StoreCartSelection {
+  id: string
+  quantity: number
+  size?: string
+  variantId?: string
 }
 
 /** A flat shipping rate for one region, chosen before checkout. */
@@ -42,21 +50,34 @@ export interface StoreOrder {
   createdAt: string
   items: StoreOrderItem[]
   downloads: Array<{ name: string; url: string }>
+  printful?: {
+    status: string
+    tracking: Array<{ carrier: string; number: string; url: string | null }>
+  } | null
 }
 
 export function isStoreConfigured(): boolean {
   return DONATIONS_API_URL !== null
 }
 
+export class StoreApiError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!DONATIONS_API_URL) throw new Error('The store is not connected yet.')
   const response = await fetch(`${DONATIONS_API_URL}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
+    ...(init?.body ? { headers: { 'Content-Type': 'application/json', ...init.headers } } : {}),
   })
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string } | null
-    throw new Error(body?.error || `Store API error ${response.status}`)
+    throw new StoreApiError(response.status, body?.error || `Store API error ${response.status}`)
   }
   return response.json() as Promise<T>
 }
@@ -81,7 +102,7 @@ export async function fetchStoreConfig(): Promise<{
 
 /** Creates a hosted Checkout Session and returns the URL to send the buyer to. */
 export async function startStoreCheckout(
-  items: Array<{ id: string; quantity: number; size?: string }>,
+  items: StoreCartSelection[],
   handle?: string,
   region?: string,
 ): Promise<string> {

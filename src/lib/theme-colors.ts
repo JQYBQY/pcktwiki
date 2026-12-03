@@ -50,7 +50,20 @@ export function accentHover(accent: string): string {
 
 /** Font names go into CSS text (exported sites) and custom properties, so
  * strip anything that could leave the quoted string — quotes included. */
+const ALLO_ROUNDNESS: ReadonlyMap<string, number> = new Map([
+  ['Allo Sharp', 0],
+  ['Allo Friendly', 50],
+  ['Allo Round', 100],
+])
+
+export function contentFontVariation(fontFamily: string | undefined): string | undefined {
+  const roundness = ALLO_ROUNDNESS.get(fontFamily ?? '')
+  return roundness === undefined ? undefined : `"ROND" ${roundness}`
+}
+
 export function contentFontStack(fontFamily: string | undefined): string {
+  if (ALLO_ROUNDNESS.has(fontFamily ?? '')) return "'Allo', system-ui, sans-serif"
   const name = (fontFamily ?? '').replace(/[^\w\s-]/g, '').trim()
+  if (name === 'system-ui') return 'system-ui, sans-serif'
   return `'${name || 'Lora'}', 'Lora', Georgia, serif`
 }

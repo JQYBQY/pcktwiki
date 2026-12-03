@@ -16,7 +16,8 @@ async function resolveDidToHandle(did: string): Promise<string | null> {
   if (handleCache.has(did)) return handleCache.get(did) ?? null
 
   try {
-    const profile = await getPublicAgent().getProfile({ actor: did })
+    const agent = await getPublicAgent()
+    const profile = await agent.getProfile({ actor: did })
     const handle = profile.data.handle ?? null
     handleCache.set(did, handle)
     return handle

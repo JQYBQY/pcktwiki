@@ -250,7 +250,7 @@ watch(
     void (async () => {
       try {
         const items = await listDockItems(wikiOwnerDid)
-        const agent = auth.agent ?? getPublicAgent()
+        const agent = auth.agent ?? await getPublicAgent()
         const extra: DockLink[] = []
         for (const item of items) {
           if (item.wikiRef !== wikiUri) continue

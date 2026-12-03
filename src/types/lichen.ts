@@ -271,6 +271,10 @@ export const FONT_OPTIONS = [
   'Newsreader',
   'Georgia',
   'system-ui',
+  'Atkinson Hyperlegible',
+  'Allo Sharp',
+  'Allo Friendly',
+  'Allo Round',
 ] as const
 
 export const ACCENT_PRESETS = [

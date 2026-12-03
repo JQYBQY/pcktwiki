@@ -14,6 +14,7 @@ import HeaderProfileMenu from '@/components/HeaderProfileMenu.vue'
 import ThemeModeToggle from '@/components/ThemeModeToggle.vue'
 import WikiHeaderLinks from '@/components/WikiHeaderLinks.vue'
 import WikiEditable from '@/components/WikiEditable.vue'
+import WikiEditFontSelect from '@/components/WikiEditFontSelect.vue'
 import WikiHeaderImageEditor from '@/components/WikiHeaderImageEditor.vue'
 import { blobCid, buildBlobUrl, resolveBlobDisplayUrl } from '@/lib/atproto/blobs'
 import { getCachedPdsUrl } from '@/lib/atproto/handle-cache'
@@ -209,6 +210,11 @@ const canUseEditMode = computed(
   () => isWikiView.value && (canEdit(lichen.access) || canManage(lichen.access)),
 )
 const canUseThemeMode = computed(() => isWikiView.value && canManage(lichen.access))
+const editFontWiki = computed(() => {
+  const wiki = lichen.currentWiki
+  return editModeActive.value && canUseThemeMode.value && wiki?.ownerDid === auth.did
+    && lichen.activeWikiScope === `${routeWikiHandle.value}/${routeWikiSlug.value}` ? wiki : null
+})
 const showNavbarEditTarget = computed(
   () =>
     showNavbarLinks.value ||
@@ -552,6 +558,7 @@ function onBrandMenuClick(event: Event, toggle: (event: Event) => void) {
         <div ref="navActionsRef" class="nav-actions">
           <LandingSignInCard v-if="!auth.isAuthenticated && !auth.loading" header />
           <template v-else-if="auth.isAuthenticated">
+            <WikiEditFontSelect v-if="editFontWiki" :key="editFontWiki.uri" :wiki-uri="editFontWiki.uri" />
             <button
               v-if="canUseEditMode && editModeActive"
               type="button"

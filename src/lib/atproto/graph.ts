@@ -28,7 +28,7 @@ export async function doesFollow(ownerDid: string, did: string): Promise<boolean
   if (cached !== undefined) return cached
 
   try {
-    const agent = getPublicAgent()
+    const agent = await getPublicAgent()
     let cursor: string | undefined
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const response = await agent.app.bsky.graph.getFollows({

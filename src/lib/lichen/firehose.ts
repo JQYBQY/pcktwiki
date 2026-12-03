@@ -1,5 +1,5 @@
 import { COLLECTIONS } from '@/lib/lichen/collections'
-import { buildNoteContents } from '@/lib/lichen/revisions'
+import { replayNoteHead } from '@/lib/lichen/revisions'
 import type { LichenRevisionRecord } from '@/types/lichen'
 
 export interface FirehoseCommit {
@@ -14,12 +14,15 @@ export type FirehoseHandler = (commit: FirehoseCommit) => void
 
 const JETSTREAM_URL = 'wss://jetstream2.us-east.bsky.network/subscribe'
 
-export function subscribeFirehose(onCommit: FirehoseHandler): () => void {
-  const collections = Object.values(COLLECTIONS)
-  const params = collections.map((collection) => `collection=${encodeURIComponent(collection)}`).join('&')
+export function subscribeFirehose(ownerDid: string, onCommit: FirehoseHandler): () => void {
+  const params = new URLSearchParams({
+    wantedCollections: COLLECTIONS.noteRevision,
+    wantedDids: ownerDid,
+  })
   const url = `${JETSTREAM_URL}?${params}`
 
   let ws: WebSocket | null = null
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined
   let closed = false
   let retryMs = 1000
 
@@ -40,8 +43,8 @@ export function subscribeFirehose(onCommit: FirehoseHandler): () => void {
           }
         }
 
-        if (payload.kind !== 'commit' || !payload.did || !payload.commit?.collection) return
-        if (!collections.includes(payload.commit.collection as (typeof collections)[number])) return
+        if (payload.kind !== 'commit' || payload.did !== ownerDid
+          || payload.commit?.collection !== COLLECTIONS.noteRevision) return
 
         onCommit({
           did: payload.did,
@@ -57,7 +60,7 @@ export function subscribeFirehose(onCommit: FirehoseHandler): () => void {
 
     ws.onclose = () => {
       if (closed) return
-      setTimeout(connect, retryMs)
+      reconnectTimer = setTimeout(connect, retryMs)
       retryMs = Math.min(retryMs * 2, 30000)
     }
 
@@ -74,6 +77,7 @@ export function subscribeFirehose(onCommit: FirehoseHandler): () => void {
 
   return () => {
     closed = true
+    clearTimeout(reconnectTimer)
     ws?.close()
   }
 }
@@ -81,8 +85,6 @@ export function subscribeFirehose(onCommit: FirehoseHandler): () => void {
 export function applyFirehoseRevision(
   revisions: LichenRevisionRecord[],
   commit: FirehoseCommit,
-  _currentContent: string,
-  _latestRevisionUri: string | null,
 ): {
   revisions: LichenRevisionRecord[]
   content: string
@@ -119,8 +121,7 @@ export function applyFirehoseRevision(
   }
 
   const nextRevisions = [...revisions, revision]
-  const rebuilt = buildNoteContents(nextRevisions).get(noteRef)
-  if (!rebuilt) return null
+  const rebuilt = replayNoteHead(noteRef, nextRevisions)
 
   return {
     revisions: nextRevisions,

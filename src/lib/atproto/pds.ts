@@ -1,14 +1,16 @@
-import { Agent } from '@atproto/api'
+import type { Agent } from '@atproto/api'
 import {
   getCachedHandle,
   getCachedPdsUrl,
   setCachedDid,
   setCachedPdsUrl,
 } from '@/lib/atproto/handle-cache'
-import { createRetryFetch, fetchWithRetry, toUserFacingNetworkError } from '@/lib/http-retry'
+import { createRetryFetch, toUserFacingNetworkError } from '@/lib/http-retry'
+import { boundedAtprotoFetch } from '@/lib/atproto/bounded-fetch'
 
 const pdsUrlCache = new Map<string, string>()
 const readAgentCache = new Map<string, Agent>()
+const fetchAtproto = boundedAtprotoFetch(createRetryFetch())
 
 export interface ResolvedDidDoc {
   pdsUrl: string
@@ -49,7 +51,7 @@ export async function resolveDidDoc(did: string): Promise<ResolvedDidDoc> {
     return { pdsUrl: cachedPds, handle: cachedHandle }
   }
 
-  const response = await fetchWithRetry(didDocUrl(did), {
+  const response = await fetchAtproto(didDocUrl(did), {
     headers: { accept: 'application/json' },
   })
 
@@ -95,8 +97,8 @@ export async function getRepoReadAgent(did: string): Promise<Agent> {
   const cached = readAgentCache.get(did)
   if (cached) return cached
 
-  const pdsUrl = await resolvePdsUrl(did)
-  const agent = new Agent({ service: pdsUrl, fetch: createRetryFetch() })
+  const [pdsUrl, { Agent }] = await Promise.all([resolvePdsUrl(did), import('@atproto/api')])
+  const agent = new Agent({ service: pdsUrl, fetch: fetchAtproto })
   readAgentCache.set(did, agent)
   return agent
 }

@@ -14,6 +14,14 @@
 
 export type ProductKind = 'physical' | 'pod' | 'digital'
 
+export interface PrintfulVariant {
+  /** Stable cart id for a size/color combination. */
+  id: string
+  label: string
+  /** Sync variant in the merchant's Printful store, with artwork already assigned. */
+  syncVariantId: number
+}
+
 export interface StoreProduct {
   /** Stable slug used in carts and order rows. Changing it breaks old links. */
   id: string
@@ -24,10 +32,11 @@ export interface StoreProduct {
   kind: ProductKind
   /** Optional absolute image URL shown in Stripe Checkout. */
   image?: string
-  /** Digital goods: absolute URL of the file the buyer downloads. */
-  file?: string
+  /** Digital goods: object key in the private DOWNLOADS bucket. */
+  downloadKey?: string
   /** Apparel sizes this product is sold in, in display order. */
   sizes?: string[]
+  printfulVariants?: PrintfulVariant[]
   active?: boolean
 }
 
@@ -41,8 +50,6 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     amount: 2500,
     kind: 'physical',
     sizes: ['S', 'M', 'L', 'XL'],
-    // Flip to true together with the frontend deploy: the live bundle does
-    // not know about sizes yet, so an active row would fail checkout.
     active: false,
   },
   {
@@ -51,6 +58,16 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     description: 'Heavyweight cotton tee, printed to order. Unisex sizes S–3XL.',
     amount: 3200,
     kind: 'pod',
+    printfulVariants: [],
+    active: false,
+  },
+  {
+    id: 'osean-hoodie',
+    name: 'OSEAN WORLD hoodie',
+    description: 'Print-on-demand hoodie.',
+    amount: 0,
+    kind: 'pod',
+    printfulVariants: [],
     active: false,
   },
   {
@@ -75,18 +92,29 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     description: 'Twelve extra wiki palettes as a downloadable pack.',
     amount: 600,
     kind: 'digital',
-    file: 'https://pckt.wiki/downloads/pckt-theme-pack.zip',
     active: false,
   },
 ]
 
 /** Products a buyer can actually order right now. */
-export function activeProducts(): StoreProduct[] {
-  return STORE_PRODUCTS.filter((product) => product.active !== false)
+export function activeProducts(options: { printful: boolean; downloads: boolean }): StoreProduct[] {
+  return STORE_PRODUCTS.filter((product) => {
+    if (product.active === false || !Number.isSafeInteger(product.amount) || product.amount <= 0) return false
+    if (product.kind === 'physical') return true
+    if (product.kind === 'digital') return options.downloads && Boolean(product.downloadKey)
+    const variants = product.printfulVariants ?? []
+    return options.printful && variants.length > 0
+      && new Set(variants.map(({ id }) => id)).size === variants.length
+      && variants.every(({ id, label, syncVariantId }) =>
+        /^[a-z0-9-]+$/.test(id) && Boolean(label.trim())
+        && Number.isSafeInteger(syncVariantId) && syncVariantId > 0,
+      )
+  })
 }
 
-export function productById(id: string): StoreProduct | undefined {
-  return activeProducts().find((product) => product.id === id)
+/** Historical identity lookup for sessions created before checkout snapshots. */
+export function legacyProductById(id: string): StoreProduct | undefined {
+  return STORE_PRODUCTS.find((product) => product.id === id)
 }
 
 export function needsShipping(products: StoreProduct[]): boolean {

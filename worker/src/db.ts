@@ -1,8 +1,10 @@
 import type { DonorInfo, Env } from './types'
+import type { ProductKind } from './catalog'
 import { tierForAmount } from './config'
 
 interface PaymentInput {
   eventId: string
+  liveMode: boolean
   kind: 'one_time' | 'monthly'
   amount: number
   currency: string
@@ -16,8 +18,8 @@ interface PaymentInput {
 function donationInsertStmt(env: Env, input: PaymentInput) {
   return env.DB.prepare(
     `INSERT INTO donations
-       (event_id, kind, amount, currency, customer_id, session_id, invoice_id, subscription_id, created_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+       (event_id, kind, amount, currency, customer_id, session_id, invoice_id, subscription_id, created_at, livemode)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
   ).bind(
     input.eventId,
     input.kind,
@@ -28,6 +30,7 @@ function donationInsertStmt(env: Env, input: PaymentInput) {
     input.invoiceId ?? null,
     input.subscriptionId,
     input.paidAt,
+    Number(input.liveMode),
   )
 }
 
@@ -44,8 +47,8 @@ function supporterUpsertStmt(env: Env, input: PaymentInput, donor: DonorInfo) {
     `INSERT INTO supporters
        (customer_id, subscription_id, name, company, url, handle, listed, tier,
         monthly_amount, currency, subscription_status, total_paid, first_paid_at,
-        last_paid_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)
+        last_paid_at, updated_at, livemode)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15)
      ON CONFLICT(customer_id) DO UPDATE SET
        name = CASE WHEN excluded.name != '' THEN excluded.name ELSE supporters.name END,
        company = CASE WHEN excluded.company != '' THEN excluded.company ELSE supporters.company END,
@@ -59,7 +62,8 @@ function supporterUpsertStmt(env: Env, input: PaymentInput, donor: DonorInfo) {
        total_paid = supporters.total_paid + excluded.total_paid,
        first_paid_at = COALESCE(supporters.first_paid_at, excluded.first_paid_at),
        last_paid_at = excluded.last_paid_at,
-       updated_at = excluded.updated_at`,
+       updated_at = excluded.updated_at
+     WHERE supporters.livemode = excluded.livemode`,
   ).bind(
     input.customerId,
     input.subscriptionId,
@@ -75,6 +79,7 @@ function supporterUpsertStmt(env: Env, input: PaymentInput, donor: DonorInfo) {
     input.amount,
     input.paidAt,
     new Date().toISOString(),
+    Number(input.liveMode),
   )
 }
 
@@ -95,6 +100,7 @@ export async function recordCompletedCheckout(
   env: Env,
   checkout: {
     eventId: string
+    liveMode: boolean
     sessionId: string
     customerId: string
     subscriptionId: string | null
@@ -107,6 +113,7 @@ export async function recordCompletedCheckout(
 ): Promise<void> {
   const input: PaymentInput = {
     eventId: checkout.eventId,
+    liveMode: checkout.liveMode,
     kind: checkout.mode === 'subscription' ? 'monthly' : 'one_time',
     amount: checkout.amount,
     currency: checkout.currency,
@@ -128,6 +135,7 @@ export async function recordMonthlyRenewal(
   env: Env,
   input: {
     eventId: string
+    liveMode: boolean
     customerId: string
     subscriptionId: string
     amount: number
@@ -139,6 +147,7 @@ export async function recordMonthlyRenewal(
     await env.DB.batch([
       donationInsertStmt(env, {
         eventId: input.eventId,
+        liveMode: input.liveMode,
         kind: 'monthly',
         amount: input.amount,
         currency: input.currency,
@@ -152,8 +161,8 @@ export async function recordMonthlyRenewal(
            total_paid = total_paid + ?2,
            last_paid_at = ?3,
            updated_at = ?4
-         WHERE customer_id = ?1`,
-      ).bind(input.customerId, input.amount, input.paidAt, new Date().toISOString()),
+         WHERE customer_id = ?1 AND livemode = ?5`,
+      ).bind(input.customerId, input.amount, input.paidAt, new Date().toISOString(), Number(input.liveMode)),
     ])
   } catch (cause) {
     if (isUniqueViolation(cause)) return
@@ -166,15 +175,16 @@ export async function recordMonthlyRenewal(
 export async function markSubscriptionCanceled(
   env: Env,
   subscriptionId: string,
+  liveMode: boolean,
 ): Promise<void> {
   await env.DB.prepare(
     `UPDATE supporters SET
        subscription_status = 'canceled',
        monthly_amount = NULL,
        updated_at = ?2
-     WHERE subscription_id = ?1`,
+     WHERE subscription_id = ?1 AND livemode = ?3`,
   )
-    .bind(subscriptionId, new Date().toISOString())
+    .bind(subscriptionId, new Date().toISOString(), Number(liveMode))
     .run()
 }
 
@@ -187,29 +197,30 @@ export interface DonationSummary {
   recent: Array<{ amount: number; name: string | null; createdAt: string }>
 }
 
-export async function getSummary(env: Env, currency: string): Promise<DonationSummary> {
+export async function getSummary(env: Env, currency: string, liveMode: boolean): Promise<DonationSummary> {
   const totals = await env.DB.prepare(
     `SELECT COALESCE(SUM(amount), 0) AS total, COUNT(DISTINCT customer_id) AS supporters
-     FROM donations WHERE currency = ?1`,
+     FROM donations WHERE currency = ?1 AND livemode = ?2`,
   )
-    .bind(currency)
+    .bind(currency, Number(liveMode))
     .first<{ total: number; supporters: number }>()
 
   const monthly = await env.DB.prepare(
     `SELECT COALESCE(SUM(monthly_amount), 0) AS monthly, COUNT(*) AS active
-     FROM supporters WHERE subscription_status = 'active' AND monthly_amount IS NOT NULL AND currency = ?1`,
+     FROM supporters WHERE subscription_status = 'active' AND monthly_amount IS NOT NULL
+       AND currency = ?1 AND livemode = ?2`,
   )
-    .bind(currency)
+    .bind(currency, Number(liveMode))
     .first<{ monthly: number; active: number }>()
 
   const recent = await env.DB.prepare(
     `SELECT d.amount, d.created_at AS createdAt,
             CASE WHEN s.listed = 1 THEN COALESCE(NULLIF(s.name, ''), s.handle) END AS name
-     FROM donations d LEFT JOIN supporters s ON s.customer_id = d.customer_id
-     WHERE d.currency = ?1
+     FROM donations d LEFT JOIN supporters s ON s.customer_id = d.customer_id AND s.livemode = d.livemode
+     WHERE d.currency = ?1 AND d.livemode = ?2
      ORDER BY d.created_at DESC LIMIT 8`,
   )
-    .bind(currency)
+    .bind(currency, Number(liveMode))
     .all<{ amount: number; createdAt: string; name: string | null }>()
 
   return {
@@ -229,45 +240,45 @@ export interface CreditsResult {
   oneTime: Array<{ name: string; url: string | null; handle: string | null; since: string | null }>
 }
 
-export async function getCredits(env: Env, currency: string): Promise<CreditsResult> {
+export async function getCredits(env: Env, currency: string, liveMode: boolean): Promise<CreditsResult> {
   const selectBase = `url, tier, first_paid_at AS since`
 
   const corporate = await env.DB.prepare(
     `SELECT company AS name, ${selectBase}, monthly_amount AS monthlyAmount
      FROM supporters
-     WHERE listed = 1 AND subscription_status = 'active' AND COALESCE(company, '') != '' AND currency = ?1
+     WHERE listed = 1 AND subscription_status = 'active' AND COALESCE(company, '') != '' AND currency = ?1 AND livemode = ?2
      ORDER BY monthly_amount DESC LIMIT 100`,
   )
-    .bind(currency)
+    .bind(currency, Number(liveMode))
     .all<CreditsResult['corporate'][number]>()
 
   const individualName = `COALESCE(NULLIF(name, ''), handle) AS name`
   const individual = await env.DB.prepare(
     `SELECT ${individualName}, url, handle, tier, monthly_amount AS monthlyAmount, first_paid_at AS since
      FROM supporters
-     WHERE listed = 1 AND subscription_status = 'active' AND COALESCE(company, '') = '' AND currency = ?1
+     WHERE listed = 1 AND subscription_status = 'active' AND COALESCE(company, '') = '' AND currency = ?1 AND livemode = ?2
      ORDER BY monthly_amount DESC LIMIT 200`,
   )
-    .bind(currency)
+    .bind(currency, Number(liveMode))
     .all<CreditsResult['individual'][number]>()
 
   const past = await env.DB.prepare(
     `SELECT COALESCE(NULLIF(company, ''), NULLIF(name, ''), handle) AS name,
             url, handle, tier, monthly_amount AS monthlyAmount, first_paid_at AS since
      FROM supporters
-     WHERE listed = 1 AND subscription_status = 'canceled' AND currency = ?1
+     WHERE listed = 1 AND subscription_status = 'canceled' AND currency = ?1 AND livemode = ?2
      ORDER BY last_paid_at DESC LIMIT 100`,
   )
-    .bind(currency)
+    .bind(currency, Number(liveMode))
     .all<CreditsResult['past'][number]>()
 
   const oneTime = await env.DB.prepare(
     `SELECT ${individualName}, url, handle, first_paid_at AS since
      FROM supporters
-     WHERE listed = 1 AND subscription_id IS NULL AND currency = ?1 AND total_paid > 0
+     WHERE listed = 1 AND subscription_id IS NULL AND currency = ?1 AND livemode = ?2 AND total_paid > 0
      ORDER BY last_paid_at DESC LIMIT 100`,
   )
-    .bind(currency)
+    .bind(currency, Number(liveMode))
     .all<CreditsResult['oneTime'][number]>()
 
   return {
@@ -283,9 +294,11 @@ export async function getCredits(env: Env, currency: string): Promise<CreditsRes
 export interface StoreOrderItemInput {
   productId: string
   name: string
-  kind: string
+  kind: ProductKind
   amount: number
   quantity: number
+  downloadKey?: string
+  printfulSyncVariantId?: number
 }
 
 export interface StoreOrderInput {
@@ -297,21 +310,36 @@ export interface StoreOrderInput {
   currency: string
   shipping: unknown
   items: StoreOrderItemInput[]
-  /** Files to mint download tokens for, one per digital product. */
-  downloads: Array<{ productId: string; file: string }>
+  liveMode: boolean
   createdAt: string
 }
 
 /** How many times one download token may be used. */
 export const DOWNLOAD_LIMIT = 25
 
-/**
- * Records a paid store order exactly once. The order insert is the gate: if
- * Stripe retries the webhook, `meta.changes` is 0 and the line items and
- * download tokens are left untouched, so a retry cannot mint new tokens.
- */
-export async function recordStoreOrder(env: Env, input: StoreOrderInput): Promise<boolean> {
-  const inserted = await env.DB.prepare(
+export async function saveCheckoutSnapshot(env: Env, items: StoreOrderItemInput[]): Promise<string> {
+  const id = crypto.randomUUID()
+  await env.DB.prepare(
+    'INSERT INTO store_checkout_snapshots (id, items_json, created_at) VALUES (?1, ?2, ?3)',
+  ).bind(id, JSON.stringify(items), new Date().toISOString()).run()
+  return id
+}
+
+export async function loadCheckoutSnapshot(env: Env, id: string): Promise<StoreOrderItemInput[] | null> {
+  const row = await env.DB.prepare('SELECT items_json FROM store_checkout_snapshots WHERE id = ?1')
+    .bind(id).first<{ items_json: string }>()
+  return row ? JSON.parse(row.items_json) : null
+}
+
+async function printfulExternalId(sessionId: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sessionId))
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `pckt_${hex.slice(0, 27)}`
+}
+
+/** Retry the entire transaction, including when repairing a pre-migration partial order. */
+export async function recordStoreOrder(env: Env, input: StoreOrderInput): Promise<void> {
+  const order = env.DB.prepare(
     `INSERT INTO store_orders
        (session_id, event_id, customer_id, email, amount, currency, shipping_json, created_at)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -327,28 +355,42 @@ export async function recordStoreOrder(env: Env, input: StoreOrderInput): Promis
       input.shipping ? JSON.stringify(input.shipping) : null,
       input.createdAt,
     )
-    .run()
-
-  if (!inserted.meta.changes) return false
 
   const statements = [
+    order,
     ...input.items.map((item) =>
       env.DB.prepare(
         `INSERT INTO store_order_items (session_id, product_id, name, kind, amount, quantity)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(session_id, product_id) DO UPDATE SET quantity = excluded.quantity`,
+         ON CONFLICT(session_id, product_id) DO NOTHING`,
       ).bind(input.sessionId, item.productId, item.name, item.kind, item.amount, item.quantity),
     ),
-    ...input.downloads.map((download) =>
+    ...input.items.filter((item) => item.downloadKey).map((item) =>
       env.DB.prepare(
-        `INSERT INTO store_downloads (token, session_id, product_id, file, downloads, created_at)
-         VALUES (?1, ?2, ?3, ?4, 0, ?5)`,
-      ).bind(crypto.randomUUID().replace(/-/g, ''), input.sessionId, download.productId, download.file, input.createdAt),
+        `INSERT INTO store_downloads
+           (token, session_id, product_id, file, downloads, created_at, object_key)
+         SELECT ?1, ?2, ?3, '', 0, ?4, ?5
+         WHERE NOT EXISTS (SELECT 1 FROM store_downloads WHERE session_id = ?2 AND product_id = ?3)`,
+      ).bind(crypto.randomUUID().replace(/-/g, ''), input.sessionId, item.productId, input.createdAt, item.downloadKey!),
     ),
   ]
 
-  if (statements.length) await env.DB.batch(statements)
-  return true
+  const printfulItems = input.items.filter((item) => item.printfulSyncVariantId !== undefined)
+    .map((item) => ({ sync_variant_id: item.printfulSyncVariantId, quantity: item.quantity }))
+  if (input.liveMode && printfulItems.length) {
+    statements.push(env.DB.prepare(
+      `INSERT INTO store_printful_orders (session_id, external_id, items_json, next_attempt_at)
+       VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(session_id) DO NOTHING`,
+    ).bind(input.sessionId, await printfulExternalId(input.sessionId), JSON.stringify(printfulItems), Date.now()))
+  }
+  await env.DB.batch(statements)
+}
+
+export interface ShipmentTracking {
+  carrier: string
+  number: string
+  url: string | null
 }
 
 export interface StoreOrderView {
@@ -358,6 +400,7 @@ export interface StoreOrderView {
   createdAt: string
   items: Array<{ productId: string; name: string; kind: string; amount: number; quantity: number }>
   downloads: Array<{ name: string; token: string }>
+  printful: { status: string; tracking: ShipmentTracking[] } | null
 }
 
 export async function getStoreOrder(env: Env, sessionId: string): Promise<StoreOrderView | null> {
@@ -381,6 +424,10 @@ export async function getStoreOrder(env: Env, sessionId: string): Promise<StoreO
     .bind(sessionId)
     .all<{ token: string; product_id: string }>()
 
+  const printful = await env.DB.prepare(
+    'SELECT status, tracking_json FROM store_printful_orders WHERE session_id = ?1',
+  ).bind(sessionId).first<{ status: string; tracking_json: string }>()
+
   const nameFor = (productId: string) =>
     items.results.find((item) => item.product_id === productId)?.name ?? productId
 
@@ -397,24 +444,25 @@ export async function getStoreOrder(env: Env, sessionId: string): Promise<StoreO
       quantity: item.quantity,
     })),
     downloads: downloads.results.map((row) => ({ name: nameFor(row.product_id), token: row.token })),
+    printful: printful ? { status: printful.status, tracking: JSON.parse(printful.tracking_json) } : null,
   }
 }
 
 /** File behind a download token, or null when the token is unknown/used up. */
-export async function redeemDownload(
+export async function findDownload(
   env: Env,
   token: string,
-): Promise<{ file: string; downloads: number } | null> {
-  const row = await env.DB.prepare(
-    `SELECT file, downloads FROM store_downloads WHERE token = ?1`,
+): Promise<{ file: string; object_key: string | null; session_id: string } | null> {
+  return env.DB.prepare(
+    `SELECT file, object_key, session_id FROM store_downloads WHERE token = ?1 AND downloads < ?2`,
   )
-    .bind(token)
-    .first<{ file: string; downloads: number }>()
-  if (!row || row.downloads >= DOWNLOAD_LIMIT) return null
+    .bind(token, DOWNLOAD_LIMIT)
+    .first<{ file: string; object_key: string | null; session_id: string }>()
+}
 
-  await env.DB.prepare(`UPDATE store_downloads SET downloads = downloads + 1 WHERE token = ?1`)
-    .bind(token)
-    .run()
-
-  return { file: row.file, downloads: row.downloads + 1 }
+export async function consumeDownload(env: Env, token: string): Promise<boolean> {
+  const result = await env.DB.prepare(
+    'UPDATE store_downloads SET downloads = downloads + 1 WHERE token = ?1 AND downloads < ?2',
+  ).bind(token, DOWNLOAD_LIMIT).run()
+  return result.meta.changes === 1
 }

@@ -1,20 +1,27 @@
 import type { Stripe } from 'stripe'
-import { getStripe, createDonationCheckout, createStoreCheckout, verifyWebhookEvent } from './stripe'
+import {
+  getStripe, getStripeLiveMode, createDonationCheckout, createStoreCheckout, itemName, verifyWebhookEvent,
+  type StoreCartItem,
+} from './stripe'
 import {
   getCredits,
   getStoreOrder,
   getSummary,
+  loadCheckoutSnapshot,
   markSubscriptionCanceled,
   recordCompletedCheckout,
   recordMonthlyRenewal,
   recordStoreOrder,
-  redeemDownload,
+  saveCheckoutSnapshot,
+  type StoreOrderItemInput,
 } from './db'
 import { MAX_AMOUNT, MIN_AMOUNT, TIERS, tierForAmount } from './config'
+import { serveDownload } from './downloads'
+import { syncPrintfulOrders } from './printful'
 import {
   activeProducts,
   needsShipping,
-  productById,
+  legacyProductById,
   shippingRegionById,
   SHIPPING_REGIONS,
 } from './catalog'
@@ -45,6 +52,37 @@ async function allowRequest(env: Env, request: Request): Promise<boolean> {
 const classError = (message: string, status: number, cors: Record<string, string>) =>
   json({ error: message }, cors, status)
 
+async function readBoundedText(request: Request, limit: number): Promise<string | null> {
+  if (Number(request.headers.get('Content-Length')) > limit) return null
+  if (!request.body) return ''
+  const reader = request.body.getReader()
+  const decoder = new TextDecoder()
+  let bytes = 0
+  let text = ''
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) return text + decoder.decode()
+      bytes += chunk.value.byteLength
+      if (bytes > limit) {
+        await reader.cancel()
+        return null
+      }
+      text += decoder.decode(chunk.value, { stream: true })
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+async function checkoutJson(request: Request): Promise<unknown> {
+  try {
+    return JSON.parse((await readBoundedText(request, 16_000)) ?? '')
+  } catch {
+    return null
+  }
+}
+
 /**
  * Origin match for site-owned endpoints. Entries are exact origins, or a
  * leading `*.` wildcard for one level of subdomain: `https://*.allour.wiki`
@@ -57,7 +95,8 @@ function matchesAllowedOrigin(entry: string, origin: string): boolean {
   if (!origin.startsWith(`${scheme}://`)) return false
   const originHost = origin.slice(scheme.length + 3)
   const suffix = host.slice(1) // ".allour.wiki"
-  return originHost.endsWith(suffix) && !originHost.includes('/') && originHost.length > suffix.length
+  const label = originHost.endsWith(suffix) ? originHost.slice(0, -suffix.length) : ''
+  return /^[a-z0-9-]+$/i.test(label)
 }
 
 function originIsAllowed(env: Env, requestOrigin: string | null): boolean {
@@ -196,50 +235,71 @@ function parseCartMetadata(raw: string | undefined): CartLine[] {
 }
 
 interface StoreCheckoutBody {
-  items: CartLine[]
+  items: StoreCartItem[]
   handle: string
   region: string
 }
 
-function parseStoreCheckoutBody(raw: unknown): StoreCheckoutBody | string {
+function availableProducts(env: Env) {
+  return activeProducts({
+    printful: Boolean(env.PRINTFUL_API_TOKEN?.trim()) || !getStripeLiveMode(env),
+    downloads: Boolean(env.DOWNLOADS),
+  })
+}
+
+function parseStoreCheckoutBody(raw: unknown, env: Env): StoreCheckoutBody | string {
   if (typeof raw !== 'object' || raw === null) return 'Body must be a JSON object.'
   const body = raw as Record<string, unknown>
   if (!Array.isArray(body.items) || body.items.length === 0) return 'Cart is empty.'
   if (body.items.length > MAX_CART_LINES) return 'Too many distinct items in one order.'
 
   const seen = new Set<string>()
-  const items: CartLine[] = []
+  const items: StoreCartItem[] = []
+  const products = availableProducts(env)
   for (const entry of body.items) {
     if (typeof entry !== 'object' || entry === null) return 'Cart item must be an object.'
-    const { id, quantity, size } = entry as Record<string, unknown>
-    const product = typeof id === 'string' ? productById(id) : undefined
-    if (typeof id !== 'string' || !product) return 'Unknown product.'
-    if (!Number.isInteger(quantity) || (quantity as number) < 1 || (quantity as number) > MAX_QUANTITY) {
+    const { id, quantity, size, variantId } = entry as Record<string, unknown>
+    const product = products.find((candidate) => candidate.id === id)
+    if (!product) return 'Unknown product.'
+    if (typeof quantity !== 'number' || !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) {
       return `Quantity must be between 1 and ${MAX_QUANTITY}.`
     }
 
-    let chosenSize: string | undefined
-    if (product.sizes?.length) {
-      if (typeof size !== 'string' || !product.sizes.includes(size)) {
-        return `Choose a size for ${product.name}.`
-      }
-      chosenSize = size
-    } else if (size !== undefined) {
+    const variant = product.printfulVariants?.find((candidate) => candidate.id === variantId)
+    const chosenSize = typeof size === 'string' && product.sizes?.includes(size) ? size : undefined
+    if (product.kind === 'pod' && !variant) return `Choose an option for ${product.name}.`
+    if (product.kind !== 'pod' && variantId !== undefined) return `Invalid option for ${product.name}.`
+    if (!variant && product.sizes?.length && !chosenSize) return `Choose a size for ${product.name}.`
+    if (size !== undefined && !chosenSize) {
       return `${product.name} does not come in sizes.`
     }
+    if (variant && size !== undefined) return `Choose one option for ${product.name}.`
 
-    const key = `${id}~${chosenSize ?? ''}`
+    const key = `${product.id}~${variant?.id ?? chosenSize ?? ''}`
     if (seen.has(key)) return 'Duplicate product in cart.'
     seen.add(key)
-    items.push({ id, quantity: quantity as number, ...(chosenSize ? { size: chosenSize } : {}) })
+    items.push({ product, quantity, size: chosenSize, variant })
   }
 
   const region = cleanString(body.region, 40)
-  if (needsShipping(items.map((line) => productById(line.id)!)) && !shippingRegionById(region)) {
+  if (needsShipping(items.map((line) => line.product)) && !shippingRegionById(region)) {
     return 'Choose a shipping region.'
   }
 
   return { items, handle: cleanString(body.handle, 120), region }
+}
+
+function checkoutItem(item: StoreCartItem): StoreOrderItemInput {
+  const option = item.variant?.id ?? item.size
+  return {
+    productId: option ? `${item.product.id}~${option}` : item.product.id,
+    name: itemName(item),
+    kind: item.product.kind,
+    amount: item.product.amount,
+    quantity: item.quantity,
+    downloadKey: item.product.kind === 'digital' ? item.product.downloadKey : undefined,
+    printfulSyncVariantId: item.variant?.syncVariantId,
+  }
 }
 
 /** Shipping details shape has moved between Stripe API versions. */
@@ -248,18 +308,53 @@ function storeShipping(session: Stripe.Checkout.Session): unknown {
     collected_information?: { shipping_details?: unknown }
     shipping_details?: unknown
   }
-  return withCollected.collected_information?.shipping_details ?? withCollected.shipping_details ?? null
+  const details = withCollected.collected_information?.shipping_details ?? withCollected.shipping_details
+  return details && typeof details === 'object'
+    ? { ...details, phone: session.customer_details?.phone ?? null }
+    : null
+}
+
+async function paidStoreItems(
+  env: Env,
+  stripe: Stripe,
+  session: Stripe.Checkout.Session,
+): Promise<StoreOrderItemInput[]> {
+  const snapshotId = session.metadata?.store_checkout
+  if (snapshotId) {
+    const items = await loadCheckoutSnapshot(env, snapshotId)
+    if (!items?.length) throw new Error('Paid checkout snapshot is missing.')
+    return items
+  }
+
+  // Sessions opened before snapshots used a compact cart in Stripe metadata.
+  // Read the line names and unit prices from Stripe, even if the catalog changed.
+  const cart = parseCartMetadata(session.metadata?.cart)
+  const { data, has_more: hasMore } = await stripe.checkout.sessions.listLineItems(session.id, {
+    limit: MAX_CART_LINES + 1,
+  })
+  if (!cart.length || hasMore || data.length !== cart.length) throw new Error('Legacy checkout cart mismatch.')
+  return cart.map(({ id, quantity, size }, index) => {
+    const product = legacyProductById(id)
+    const line = data[index]
+    if (!product || line.quantity !== quantity || line.price?.unit_amount == null) {
+      throw new Error('Legacy checkout line mismatch.')
+    }
+    return {
+      productId: size ? `${id}~${size}` : id,
+      name: line.description ?? itemName({ product, size, quantity }),
+      kind: product.kind,
+      amount: line.price.unit_amount,
+      quantity,
+      downloadKey: product.downloadKey,
+    }
+  })
 }
 
 async function handleWebhook(request: Request, env: Env): Promise<Response> {
-  const rawBody = await request.text()
-  // Webhook auth is the signature, but reading an unbounded body first is a
-  // DoS handle; real Stripe events are orders of magnitude smaller.
-  if (rawBody.length > 400_000) {
-    return json({ error: 'Payload too large.' }, {}, 413)
-  }
   const signature = request.headers.get('stripe-signature')
   if (!signature) return classError('Missing stripe-signature header.', 400, {})
+  const rawBody = await readBoundedText(request, 400_000)
+  if (rawBody === null) return classError('Payload too large.', 413, {})
 
   const stripe = getStripe(env)
   let event: Stripe.Event
@@ -273,6 +368,10 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
     )
   }
 
+  if (event.livemode !== getStripeLiveMode(env)) {
+    return classError('Webhook and checkout are configured for different Stripe modes.', 400, {})
+  }
+
   const currency = (env.CURRENCY ?? 'usd').toLowerCase()
 
   try {
@@ -284,43 +383,18 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
         if (session.payment_status === 'unpaid') break
 
         if (session.metadata?.store === '1') {
-          const ordered = parseCartMetadata(session.metadata.cart)
-            .map((line) => {
-              const product = productById(line.id)
-              // Ignore sizes the product does not offer (old metadata, tampering).
-              const size = product?.sizes?.length
-                ? product.sizes.find((option) => option === line.size)
-                : undefined
-              return { product, quantity: line.quantity, size }
-            })
-            .filter((line): line is {
-              product: NonNullable<ReturnType<typeof productById>>
-              quantity: number
-              size: string | undefined
-            } => Boolean(line.product))
-          if (ordered.length) {
-            await recordStoreOrder(env, {
-              eventId: event.id,
-              sessionId: session.id,
-              customerId: typeof session.customer === 'string' ? session.customer : null,
-              email: session.customer_details?.email ?? null,
-              amount: session.amount_total ?? 0,
-              currency: session.currency ?? currency,
-              shipping: storeShipping(session),
-              items: ordered.map(({ product, quantity, size }) => ({
-                // A size is a separate order line, so the DB key stays unique.
-                productId: size ? `${product.id}~${size}` : product.id,
-                name: size ? `${product.name} — ${size}` : product.name,
-                kind: product.kind,
-                amount: product.amount,
-                quantity,
-              })),
-              downloads: ordered
-                .filter(({ product }) => product.kind === 'digital' && product.file)
-                .map(({ product }) => ({ productId: product.id, file: product.file as string })),
-              createdAt: isoFromUnix(event.created),
-            })
-          }
+          await recordStoreOrder(env, {
+            eventId: event.id,
+            liveMode: event.livemode,
+            sessionId: session.id,
+            customerId: typeof session.customer === 'string' ? session.customer : null,
+            email: session.customer_details?.email ?? null,
+            amount: session.amount_total ?? 0,
+            currency: session.currency ?? currency,
+            shipping: storeShipping(session),
+            items: await paidStoreItems(env, stripe, session),
+            createdAt: isoFromUnix(event.created),
+          })
           break
         }
 
@@ -328,6 +402,7 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
         const donor = donorFromMetadata(session.metadata)
         await recordCompletedCheckout(env, {
           eventId: event.id,
+          liveMode: event.livemode,
           sessionId: session.id,
           customerId: session.customer,
           subscriptionId: typeof session.subscription === 'string' ? session.subscription : null,
@@ -349,6 +424,7 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
         if (typeof subscription !== 'string') break
         await recordMonthlyRenewal(env, {
           eventId: event.id,
+          liveMode: event.livemode,
           customerId: invoice.customer,
           subscriptionId: subscription,
           amount: invoice.amount_paid,
@@ -358,12 +434,12 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
         break
       }
       case 'customer.subscription.deleted': {
-        await markSubscriptionCanceled(env, event.data.object.id)
+        await markSubscriptionCanceled(env, event.data.object.id, event.livemode)
         break
       }
       case 'customer.subscription.updated': {
         if (event.data.object.status === 'canceled') {
-          await markSubscriptionCanceled(env, event.data.object.id)
+          await markSubscriptionCanceled(env, event.data.object.id, event.livemode)
         }
         break
       }
@@ -381,6 +457,10 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
 }
 
 export default {
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    await syncPrintfulOrders(env)
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
     const origin = request.headers.get('Origin')
@@ -388,7 +468,8 @@ export default {
     const publicCors = corsHeaders(env, origin, true)
 
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: { ...siteCors, ...publicCors } })
+      const restricted = ['/api/config', '/api/store/checkout', '/api/donations/checkout'].includes(url.pathname)
+      return new Response(null, { status: 204, headers: restricted ? siteCors : publicCors })
     }
 
     try {
@@ -404,7 +485,7 @@ export default {
             tiers: TIERS,
             minAmount: MIN_AMOUNT,
             maxAmount: MAX_AMOUNT,
-            products: activeProducts().map(({ id, name, description, amount, kind, image, sizes }) => ({
+            products: availableProducts(env).map(({ id, name, description, amount, kind, image, sizes, printfulVariants }) => ({
               id,
               name,
               description,
@@ -412,6 +493,7 @@ export default {
               kind,
               ...(image ? { image } : {}),
               ...(sizes?.length ? { sizes } : {}),
+              ...(printfulVariants?.length ? { variants: printfulVariants.map(({ id, label }) => ({ id, label })) } : {}),
             })),
             shippingRegions: SHIPPING_REGIONS.map(({ id, label, amount }) => ({
               id,
@@ -428,7 +510,7 @@ export default {
         if (!(await allowRequest(env, request))) {
           return classError('Too many requests.', 429, siteCors)
         }
-        const parsed = parseCheckoutBody(await request.json().catch(() => null))
+        const parsed = parseCheckoutBody(await checkoutJson(request))
         if (typeof parsed === 'string') return classError(parsed, 400, siteCors)
 
         const stripe = getStripe(env)
@@ -450,16 +532,21 @@ export default {
         if (!(await allowRequest(env, request))) {
           return classError('Too many requests.', 429, siteCors)
         }
-        const parsed = parseStoreCheckoutBody(await request.json().catch(() => null))
+        const parsed = parseStoreCheckoutBody(await checkoutJson(request), env)
         if (typeof parsed === 'string') return classError(parsed, 400, siteCors)
 
-        const items = parsed.items.map((line) => ({
-          product: productById(line.id)!,
-          quantity: line.quantity,
-          ...(line.size ? { size: line.size } : {}),
-        }))
+        const items = parsed.items
+        const checkoutItems = items.map(checkoutItem)
+        const downloadKeys = new Set(checkoutItems.flatMap(({ downloadKey }) => downloadKey ? [downloadKey] : []))
+        const objects = await Promise.all([...downloadKeys].map((key) => env.DOWNLOADS?.head(key)))
+        if (objects.some((object) => !object)) {
+          return classError('A digital item is temporarily unavailable.', 409, siteCors)
+        }
+        const checkoutId = await saveCheckoutSnapshot(env, checkoutItems)
         const checkoutUrl = await createStoreCheckout(getStripe(env), {
           items,
+          checkoutId,
+          automaticTax: env.STORE_AUTOMATIC_TAX === 'true',
           currency: (env.CURRENCY ?? 'usd').toLowerCase(),
           siteUrl: (env.SITE_URL ?? 'https://allour.wiki').replace(/\/+$/, ''),
           shippingRegionId: parsed.region || undefined,
@@ -471,46 +558,38 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/store/order') {
         const sessionId = url.searchParams.get('session_id') ?? ''
         if (!/^cs_[A-Za-z0-9_]+$/.test(sessionId)) {
-          return classError('Invalid session id.', 400, publicCors)
+          return classError('Invalid session id.', 400, { ...publicCors, 'Cache-Control': 'no-store' })
         }
         const order = await getStoreOrder(env, sessionId)
-        if (!order) return classError('Order not found yet.', 404, publicCors)
+        if (!order) return classError('Order not found yet.', 404, { ...publicCors, 'Cache-Control': 'no-store' })
         return json(
           {
             amount: order.amount,
             currency: order.currency,
             createdAt: order.createdAt,
             items: order.items,
+            printful: order.printful,
             downloads: order.downloads.map((download) => ({
               name: download.name,
               url: `${url.origin}/api/store/download?token=${download.token}`,
             })),
           },
-          publicCors,
+          { ...publicCors, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' },
         )
       }
 
       if (request.method === 'GET' && url.pathname === '/api/store/download') {
         const token = url.searchParams.get('token') ?? ''
         if (!/^[a-f0-9]{32}$/.test(token)) return classError('Invalid download link.', 400, publicCors)
-        const download = await redeemDownload(env, token)
-        if (!download) return classError('This download link has expired.', 404, publicCors)
-        return new Response(null, {
-          status: 302,
-          headers: {
-            Location: download.file,
-            'Cache-Control': 'no-store',
-            'X-Content-Type-Options': 'nosniff',
-          },
-        })
+        return await serveDownload(env, token)
       }
 
       if (request.method === 'GET' && url.pathname === '/api/donations/summary') {
-        return json(await getSummary(env, (env.CURRENCY ?? 'usd').toLowerCase()), publicCors)
+        return json(await getSummary(env, (env.CURRENCY ?? 'usd').toLowerCase(), getStripeLiveMode(env)), publicCors)
       }
 
       if (request.method === 'GET' && url.pathname === '/api/donations/credits') {
-        return json(await getCredits(env, (env.CURRENCY ?? 'usd').toLowerCase()), publicCors)
+        return json(await getCredits(env, (env.CURRENCY ?? 'usd').toLowerCase(), getStripeLiveMode(env)), publicCors)
       }
 
       if (request.method === 'POST' && url.pathname === '/api/webhook') {

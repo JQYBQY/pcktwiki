@@ -18,6 +18,8 @@ describe('resolveHostRedirect', () => {
     expect(resolveHostRedirect('oseanstudio.allour.wiki', '/wikis')).toBeNull()
     expect(resolveHostRedirect('oseanstudio.allour.wiki', '/store')).toBeNull()
     expect(resolveHostRedirect('oseanstudio.allour.wiki', '/store/thanks')).toBeNull()
+    expect(resolveHostRedirect('oseanstudio.allour.wiki', '/store/help')).toBeNull()
+    expect(resolveHostRedirect('joyboy.wiki', '/privacy')).toBeNull()
     expect(resolveHostRedirect('oseanstudio.allour.wiki', '/by/oseanstudio')).toBeNull()
     expect(
       resolveHostRedirect('oseanstudio.allour.wiki', '/@oseanstudio.bsky.social/my-wiki'),

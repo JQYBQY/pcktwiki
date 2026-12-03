@@ -246,7 +246,7 @@ export const useLichenStore = defineStore('lichen', () => {
     if (!parsed || parsed.collection !== 'wiki.lichen.wiki') return
 
     try {
-      const profile = await getActorProfile(getPublicAgent(), parsed.did)
+      const profile = await getActorProfile(await getPublicAgent(), parsed.did)
       const sourceHandle = profile.handle
       if (!sourceHandle) return
 
@@ -336,20 +336,13 @@ export const useLichenStore = defineStore('lichen', () => {
 
   function startFirehose(ownerDid: string) {
     stopFirehose()
-    firehoseUnsub.value = subscribeFirehose((commit) => {
-      if (commit.did !== ownerDid) return
-
+    firehoseUnsub.value = subscribeFirehose(ownerDid, (commit) => {
       if (commit.collection === 'wiki.lichen.noteRevision' && commit.record) {
         const noteRef = String(commit.record.noteRef ?? '')
         const note = notes.value.find((item) => item.uri === noteRef)
         if (!note) return
 
-        const applied = applyFirehoseRevision(
-          revisions.value,
-          commit,
-          note.content,
-          note.latestRevisionUri,
-        )
+        const applied = applyFirehoseRevision(revisions.value, commit)
         if (!applied) return
 
         revisions.value = applied.revisions
@@ -601,7 +594,6 @@ export const useLichenStore = defineStore('lichen', () => {
     let pendingNotes: LichenNoteWithContent[] | null = null
 
     const fetchAndApply = async (): Promise<void> => {
-      const profileAgent = getPublicAgent()
       const cached =
         handle && wikiSlug ? getPublicWikiCache(handle, wikiSlug) : null
       const cacheHit =
@@ -640,7 +632,7 @@ export const useLichenStore = defineStore('lichen', () => {
         listPolicies(agent, ownerDid).catch(() => []),
         listPageGrants(agent, ownerDid).catch(() => []),
         listApprovedMedia(agent, ownerDid).catch(() => []),
-        getActorProfile(profileAgent, ownerDid),
+        getPublicAgent().then((profileAgent) => getActorProfile(profileAgent, ownerDid)),
         listStandardPublications(agent, ownerDid).catch(() => [] as StandardSitePublication[]),
         listStandardDocuments(agent, ownerDid).catch(() => [] as StandardSiteDocument[]),
       ])
@@ -683,10 +675,8 @@ export const useLichenStore = defineStore('lichen', () => {
         cachedFrom.value = cacheHit.fetchedAt
       } else {
         const filteredNotes = noteRecords.filter((note: LichenNoteRecord) => note.wikiRef === wiki.uri)
-        revisions.value = revisionResult.records.filter((revision: LichenRevisionRecord) => {
-          const note = noteRecords.find((item: LichenNoteRecord) => item.uri === revision.noteRef)
-          return note?.wikiRef === wiki.uri
-        })
+        const noteUris = new Set(filteredNotes.map((note) => note.uri))
+        revisions.value = revisionResult.records.filter((revision) => noteUris.has(revision.noteRef))
         // The window covered the whole chain → this load has full history and
         // ensureFullHistory() is a no-op until the next wiki change.
         fullHistoryLoaded.value = revisionResult.complete
@@ -705,7 +695,7 @@ export const useLichenStore = defineStore('lichen', () => {
               wiki,
               noteRecords: filteredNotes,
               revisionRecords: revisions.value,
-              notesWithContent: notes.value,
+              notesWithContent: pendingNotes,
               fetchedAt: Date.now(),
             },
             {
@@ -1650,11 +1640,13 @@ export const useLichenStore = defineStore('lichen', () => {
     agent: Agent,
     theme: LichenWikiRecord['theme'] | WikiThemeFields,
   ): Promise<void> {
-    if (!currentWiki.value) return
+    const target = currentWiki.value
+    if (!target) return
     const fields: WikiThemeFields =
       theme === undefined || typeof theme === 'string' ? { theme } : theme
-    await updateWikiTheme(agent, currentWiki.value, fields)
+    await updateWikiTheme(agent, target, fields)
     const wiki = currentWiki.value
+    if (wiki?.uri !== target.uri) return
     if ('theme' in fields) wiki.theme = fields.theme
     if ('accentColor' in fields) wiki.accentColor = fields.accentColor
     if ('bgColor' in fields) wiki.bgColor = fields.bgColor
@@ -2647,7 +2639,7 @@ export const useLichenStore = defineStore('lichen', () => {
   async function ensureFullHistory(agent: Agent | null): Promise<void> {
     const wiki = currentWiki.value
     if (!wiki || fullHistoryLoaded.value || fullHistoryLoading.value) return
-    const readAgent = agent ?? getPublicAgent()
+    const readAgent = agent ?? await getPublicAgent()
     fullHistoryLoading.value = true
     try {
       const all = await listRevisions(readAgent, wiki.ownerDid)

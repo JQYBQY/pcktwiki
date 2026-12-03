@@ -2,7 +2,7 @@ import Stripe from 'stripe'
 import type { Env } from './types'
 import { needsShipping, shippingRegionById, type StoreProduct } from './catalog'
 
-let stripe: Stripe | null = null
+let stripe: { key: string; client: Stripe } | null = null
 let cryptoProvider: Stripe.CryptoProvider | null = null
 
 /**
@@ -11,10 +11,23 @@ let cryptoProvider: Stripe.CryptoProvider | null = null
  * SubtleCrypto provider — both cached per isolate.
  */
 export function getStripe(env: Env): Stripe {
-  stripe ??= new Stripe(env.STRIPE_SECRET_KEY, {
-    httpClient: Stripe.createFetchHttpClient(),
-  })
-  return stripe
+  getStripeLiveMode(env)
+  if (stripe?.key !== env.STRIPE_SECRET_KEY) {
+    stripe = {
+      key: env.STRIPE_SECRET_KEY,
+      client: new Stripe(env.STRIPE_SECRET_KEY, { httpClient: Stripe.createFetchHttpClient() }),
+    }
+  }
+  return stripe.client
+}
+
+export function getStripeLiveMode(env: Env): boolean {
+  const publishable = /^pk_(test|live)_/.exec(env.STRIPE_PUBLISHABLE_KEY)
+  const secret = /^(?:sk|rk)_(test|live)_/.exec(env.STRIPE_SECRET_KEY)
+  if (!publishable || publishable[1] !== secret?.[1]) {
+    throw new Error('Stripe publishable and secret keys must be configured for the same mode.')
+  }
+  return publishable[1] === 'live'
 }
 
 export function verifyWebhookEvent(
@@ -99,10 +112,13 @@ export interface StoreCartItem {
   quantity: number
   /** Chosen apparel size; only for products that declare `sizes`. */
   size?: string
+  variant?: NonNullable<StoreProduct['printfulVariants']>[number]
 }
 
 export interface StoreCheckoutInput {
   items: StoreCartItem[]
+  checkoutId: string
+  automaticTax: boolean
   currency: string
   /** Public site origin, e.g. https://pckt.wiki */
   siteUrl: string
@@ -113,8 +129,9 @@ export interface StoreCheckoutInput {
 }
 
 /** Line-item name with the size appended, e.g. "Joy — M". */
-function itemName(item: StoreCartItem): string {
-  return item.size ? `${item.product.name} — ${item.size}` : item.product.name
+export function itemName(item: StoreCartItem): string {
+  const option = item.variant?.label ?? item.size
+  return option ? `${item.product.name} — ${option}` : item.product.name
 }
 
 /**
@@ -128,10 +145,7 @@ export async function createStoreCheckout(
   input: StoreCheckoutInput,
 ): Promise<string> {
   const { items, currency, siteUrl } = input
-  const cart = items
-    .map(({ product, quantity, size }) => `${product.id}${size ? `~${size}` : ''}:${quantity}`)
-    .join(',')
-  const metadata: Record<string, string> = { store: '1', cart }
+  const metadata: Record<string, string> = { store: '1', store_checkout: input.checkoutId }
   if (input.buyerHandle) metadata.buyer_handle = input.buyerHandle
 
   const ships = needsShipping(items.map((item) => item.product))
@@ -153,6 +167,7 @@ export async function createStoreCheckout(
       },
     })),
     customer_creation: 'always',
+    ...(input.automaticTax ? { automatic_tax: { enabled: true } } : {}),
     allow_promotion_codes: true,
     billing_address_collection: 'auto',
     ...(ships && region
@@ -177,7 +192,7 @@ export async function createStoreCheckout(
     metadata,
     success_url: `${siteUrl}/store/thanks?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${siteUrl}/store`,
-  })
+  }, { idempotencyKey: `store:${input.checkoutId}` })
 
   if (!session.url) throw new Error('Stripe did not return a Checkout URL.')
   return session.url

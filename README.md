@@ -96,7 +96,7 @@ Constellation backlinks) and published by the owner from the wiki's
 - **Offline edit queue** — PWA queues saves and syncs to your PDS when back online
 
 ### Platform
-- **Access control** — public/private wikis with membership roles
+- **Visibility** — public or unlisted wikis with in-app membership roles. Published records remain readable from public AT Protocol repositories.
 - **Firehose sync** — Jetstream WebSocket updates while viewing a wiki
 - **PWA** — installable, offline shell, GitHub Pages deploy
 
@@ -158,6 +158,10 @@ npm run dev
 npm run build:mirrors   # optional: build public/mirrors/*.json fallbacks
 ```
 
+Ordinary builds use the committed guest feed snapshot. Set
+`REFRESH_GUEST_FEED_SNAPSHOT=1` when you deliberately want to refresh it from
+the network during a build.
+
 Use `http://127.0.0.1:5173` (not `localhost`) for AT Protocol OAuth loopback —
 dev signs in with AT Protocol's loopback client, so no deployment URL is needed.
 
@@ -200,6 +204,9 @@ Serve `dist/` with an SPA fallback to `index.html` (`dist/404.html` is a copy, w
 is what makes deep links work on GitHub Pages). See [`.env.example`](.env.example)
 for the other build-time options.
 
+The [Cloudflare frontend Worker](infra/allour-site/README.md) serves the same
+build and returns HTTP 200 for canonical wiki links.
+
 ### Why the URL matters
 
 Signing in uses AT Protocol OAuth, where the client id *is* a URL: your PDS fetches
@@ -227,6 +234,10 @@ their name or company, in the style of fund.blender.org. The wiki itself is
 static, so payments run through a tiny companion API (Cloudflare Worker + D1)
 that fronts Stripe; see [`worker/README.md`](worker/README.md) for setup. Without
 `VITE_DONATIONS_API_URL` the page and its nav link simply don't ship.
+
+The optional store supports self-fulfilled items, private digital downloads,
+and Printful apparel. The same Worker runbook covers checkout, fulfilment,
+and the catalog inputs needed to activate tees and hoodies.
 
 ## Reference
 

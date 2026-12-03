@@ -70,7 +70,7 @@ async function refresh() {
     items.value = (await listDockItems(wiki.value.ownerDid)).filter(
       (i) => i.wikiRef === wiki.value!.uri,
     )
-    const agent = auth.agent ?? getPublicAgent()
+    const agent = auth.agent ?? await getPublicAgent()
     for (const item of items.value) {
       if (item.buttonRef && !linkedButtons.value[item.buttonRef]) {
         const button = await getDockButton(agent, item.buttonRef)
@@ -177,7 +177,7 @@ async function previewAdd() {
     return
   }
   try {
-    const button = await getDockButton(auth.agent ?? getPublicAgent(), uri)
+    const button = await getDockButton(auth.agent ?? await getPublicAgent(), uri)
     if (!button) {
       addError.value = 'That button does not exist.'
       return
@@ -218,7 +218,7 @@ async function loadBrowse() {
   browsing.value = true
   browseLoaded.value = true
   try {
-    const agent = auth.agent ?? getPublicAgent()
+    const agent = auth.agent ?? await getPublicAgent()
     const followed = getWatchlist().map((entry) => ({
       did: entry.wikiUri.replace(/^at:\/\//, '').split('/')[0] ?? '',
       label: entry.handle,

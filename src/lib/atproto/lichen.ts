@@ -253,6 +253,7 @@ export async function listRecentRevisions(
 ): Promise<{ records: LichenRevisionRecord[]; complete: boolean }> {
   const max = options.max ?? 400
   const records: LichenRevisionRecord[] = []
+  const notesSeen = new Set<string>()
   const snapshotSeen = new Set<string>()
   let cursor: string | undefined
   let exhausted = false
@@ -280,6 +281,7 @@ export async function listRecentRevisions(
         createdAt: String(value.createdAt ?? new Date().toISOString()),
       }
       records.push(mapped)
+      notesSeen.add(noteRef)
       if (mapped.snapshot !== undefined || !mapped.parentRevision) snapshotSeen.add(noteRef)
     }
     cursor = response.data.cursor
@@ -289,17 +291,7 @@ export async function listRecentRevisions(
     }
     // Every note touched in the window is anchored → older records cannot
     // change how any page renders, so stop here.
-    if (records.length > 0 && snapshotSeen.size > 0) {
-      const pending = new Set(records.map((r) => r.noteRef))
-      let anchored = true
-      for (const noteRef of pending) {
-        if (!snapshotSeen.has(noteRef)) {
-          anchored = false
-          break
-        }
-      }
-      if (anchored) break
-    }
+    if (notesSeen.size > 0 && notesSeen.size === snapshotSeen.size) break
   }
 
   // `complete` means every revision record was fetched. Anchored early-stops

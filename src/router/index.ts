@@ -20,6 +20,7 @@ const FaqPage = () => import('@/pages/FaqPage.vue')
 const DonatePage = () => import('@/pages/DonatePage.vue')
 const StorePage = () => import('@/pages/StorePage.vue')
 const StoreThanksPage = () => import('@/pages/StoreThanksPage.vue')
+const SiteInformationPage = () => import('@/pages/SiteInformationPage.vue')
 const GlobalSearchPage = () => import('@/pages/GlobalSearchPage.vue')
 const DashboardPage = () => import('@/pages/DashboardPage.vue')
 const CreateWikiPage = () => import('@/pages/CreateWikiPage.vue')
@@ -105,6 +106,16 @@ const router = createRouter({
       path: '/store/thanks',
       name: 'store-thanks',
       component: StoreThanksPage,
+    },
+    {
+      path: '/store/help',
+      name: 'store-help',
+      component: SiteInformationPage,
+    },
+    {
+      path: '/privacy',
+      name: 'privacy',
+      component: SiteInformationPage,
     },
     {
       path: '/search',

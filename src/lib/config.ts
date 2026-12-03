@@ -1,8 +1,3 @@
-import {
-  AtprotoDohHandleResolver,
-  type HandleResolver,
-} from '@atproto/oauth-client-browser'
-import { buildAtprotoLoopbackClientMetadata } from '@atproto/oauth-types'
 // Single source for the scope — vite.config.ts reads the same constant when it
 // generates client-metadata.json, so the served document and the request the
 // app makes cannot drift apart (the PDS compares them and fails the
@@ -45,18 +40,6 @@ function currentRedirectUri(): string {
   )
 }
 
-/** DNS-over-HTTPS resolver — works for handles on any PDS, including custom domains. */
-let handleResolver: HandleResolver | null = null
-
-export function getHandleResolver(): HandleResolver {
-  if (!handleResolver) {
-    handleResolver = new AtprotoDohHandleResolver({
-      dohEndpoint: 'https://dns.google/resolve',
-    })
-  }
-  return handleResolver
-}
-
 export function getOAuthConfig() {
   const isDev = import.meta.env.DEV
   if (isDev) {
@@ -77,7 +60,8 @@ export function getOAuthConfig() {
  * Loopback OAuth metadata for local dev. No client-metadata.json is fetched over
  * the network, so dev works without any deployment URL configured.
  */
-export function getDevLoopbackClientMetadata() {
+export async function getDevLoopbackClientMetadata() {
+  const { buildAtprotoLoopbackClientMetadata } = await import('@atproto/oauth-types')
   const { redirectUri } = getOAuthConfig()
   return buildAtprotoLoopbackClientMetadata({
     redirect_uris: [redirectUri],

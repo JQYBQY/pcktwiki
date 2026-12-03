@@ -1,5 +1,5 @@
 import { fileURLToPath, URL } from 'node:url'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 
 export default defineConfig({
   // Mirrors the constant vite.config.ts injects, so modules that read the
@@ -16,6 +16,7 @@ export default defineConfig({
   test: {
     // Pure logic only — no DOM needed for the modules under test.
     environment: 'node',
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'worker/test/**/*.test.ts', 'infra/**/*.test.js'],
+    exclude: [...configDefaults.exclude, '**/._*'],
   },
 })

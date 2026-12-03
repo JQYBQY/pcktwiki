@@ -3,6 +3,13 @@ export interface Env {
   STRIPE_SECRET_KEY: string
   STRIPE_PUBLISHABLE_KEY: string
   STRIPE_WEBHOOK_SECRET: string
+  /** Store-scoped token, or an account token with PRINTFUL_STORE_ID set. */
+  PRINTFUL_API_TOKEN?: string
+  PRINTFUL_STORE_ID?: string
+  PRINTFUL_AUTO_CONFIRM?: string
+  DOWNLOADS?: R2Bucket
+  /** Enable after configuring Stripe Tax for the live selling markets. */
+  STORE_AUTOMATIC_TAX?: string
   /** Comma-separated origins allowed to call config/checkout, e.g. "https://pckt.wiki,http://127.0.0.1:5173". */
   ALLOWED_ORIGINS: string
   /** ISO currency code for all donations and products, lowercase (e.g. "usd"). */

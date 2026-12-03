@@ -28,7 +28,7 @@ export async function getActorAvatar(handle: string): Promise<string | null> {
   const promise = (async () => {
     try {
       const did = await resolveHandleToDid(handle)
-      const profile = await getActorProfile(getPublicAgent(), did)
+      const profile = await getActorProfile(await getPublicAgent(), did)
       const url = profile.avatar ?? null
       cache.set(key, url)
       return url

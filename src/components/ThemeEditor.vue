@@ -40,6 +40,7 @@ const theme = computed({
   get: () => props.modelValue,
   set: (value: PcktTheme) => emit('update:modelValue', value),
 })
+const contentFont = computed(() => theme.value.fontFamily || DEFAULT_PCKT_THEME.fontFamily || 'Lora')
 
 const surfaceRegions: ThemeRegion[] = ['bg', 'card', 'sidebar', 'header']
 const themeName = ref('Custom theme')
@@ -326,9 +327,10 @@ function applyPaste() {
       <select
         id="font"
         class="select"
-        :value="theme.fontFamily ?? 'Literata'"
+        :value="contentFont"
         @change="updateField('fontFamily', ($event.target as HTMLSelectElement).value)"
       >
+        <option v-if="!FONT_OPTIONS.some((font) => font === contentFont)" :value="contentFont">{{ contentFont }}</option>
         <option v-for="font in FONT_OPTIONS" :key="font" :value="font">
           {{ font }}
         </option>

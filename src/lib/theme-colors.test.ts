@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contentFontStack, safeHexColor } from '@/lib/theme-colors'
+import { contentFontStack, contentFontVariation, safeHexColor } from '@/lib/theme-colors'
 
 describe('safeHexColor', () => {
   it('accepts 3- and 6-digit hex', () => {
@@ -18,6 +18,17 @@ describe('safeHexColor', () => {
 })
 
 describe('contentFontStack', () => {
+  it.each([
+    ['Allo Sharp', 0], ['Allo Friendly', 50], ['Allo Round', 100],
+  ])('maps %s to the shared font and its roundness', (font, roundness) => {
+    expect(contentFontStack(font)).toBe("'Allo', system-ui, sans-serif")
+    expect(contentFontVariation(font)).toBe(`"ROND" ${roundness}`)
+  })
+
+  it('uses the system-ui generic and clears the Allo axis for other fonts', () => {
+    expect(contentFontStack('system-ui')).toBe('system-ui, sans-serif')
+    expect(contentFontVariation('Lora')).toBeUndefined()
+  })
   it('keeps ordinary font names', () => {
     expect(contentFontStack('iA Writer Mono S')).toBe(`'iA Writer Mono S', 'Lora', Georgia, serif`)
   })

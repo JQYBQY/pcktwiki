@@ -1,3 +1,5 @@
+import { isHandleWikiPath } from '../wiki-routes.js'
+
 /**
  * Cloudflare Worker: username subdomains for allour.wiki / pckt.wiki, plus
  * custom-domain handles such as joyboy.wiki.
@@ -24,7 +26,7 @@ const CUSTOM = {
 }
 
 /** Labels that belong to infrastructure, not people. */
-const RESERVED = new Set(['www', 'api', 'assets', 'static', 'cdn'])
+const RESERVED = new Set(['www', 'app', 'api', 'assets', 'static', 'cdn'])
 
 export default {
   async fetch(request) {
@@ -56,7 +58,7 @@ async function proxy(request, url, targetOrigin, label) {
   const proxied = new Request(target.toString(), request)
   proxied.headers.set('X-Allour-Subdomain', label)
 
-  const response = await fetch(proxied)
+  const response = await fetch(proxied, { redirect: 'manual' })
 
   // Keep redirects on the public host instead of leaking visitors to the apex.
   const location = response.headers.get('location')
@@ -67,6 +69,15 @@ async function proxy(request, url, targetOrigin, label) {
       location.replace(targetOrigin, `https://${url.hostname}`),
     )
     return rewritten
+  }
+
+  // Pages serves the app as its HTML 404. Short wiki links need that shell
+  // while missing files keep the upstream status.
+  if (response.status === 404 && response.headers.get('Content-Type')?.startsWith('text/html')
+    && (request.method === 'GET' || request.method === 'HEAD') && isHandleWikiPath(url.pathname)) {
+    const headers = new Headers(response.headers)
+    headers.set('Cache-Control', 'no-cache')
+    return new Response(response.body, { status: 200, headers })
   }
 
   return response

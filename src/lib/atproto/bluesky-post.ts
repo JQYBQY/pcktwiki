@@ -1,4 +1,4 @@
-import { RichText, type Agent } from '@atproto/api'
+import type { Agent } from '@atproto/api'
 import DiffMatchPatch from 'diff-match-patch'
 
 import {
@@ -255,6 +255,7 @@ export async function postWikiPageToBluesky(
   }
 
   const text = buildPostText(opts.title, opts.noteUrl, hashtags)
+  const { RichText } = await import('@atproto/api')
   const rt = new RichText({ text })
   rt.detectFacetsWithoutResolution()
 
@@ -305,6 +306,7 @@ export async function createImagePosts(
   if (!opts.images.length) return { uris: [] }
 
   const text = buildPostText(opts.title, opts.noteUrl, opts.hashtags)
+  const { RichText } = await import('@atproto/api')
   const rt = new RichText({ text })
   rt.detectFacetsWithoutResolution()
 

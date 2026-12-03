@@ -4,7 +4,6 @@ import { RouterView } from 'vue-router'
 import AppHeader from '@/components/AppHeader.vue'
 import KeyboardShortcutsHelp from '@/components/KeyboardShortcutsHelp.vue'
 import { useDynamicFavicon } from '@/composables/useDynamicFavicon'
-import { useGuestFeed } from '@/composables/useGuestFeed'
 import { provideKeyboardNav } from '@/composables/useKeyboardNavProvider'
 import { useKeyboardBrowse } from '@/composables/useKeyboardBrowse'
 import { useAuthStore } from '@/stores/auth'
@@ -12,17 +11,12 @@ import { useLichenStore } from '@/stores/lichen'
 
 const auth = useAuthStore()
 const lichen = useLichenStore()
-const guestFeed = useGuestFeed()
 const appShellRef = ref<HTMLElement | null>(null)
 
 useDynamicFavicon()
 const keyboardNav = provideKeyboardNav()
 
 onMounted(() => {
-  if (!auth.isAuthenticated) {
-    void guestFeed.load()
-  }
-
   window.addEventListener('online', () => {
     if (auth.agent) void lichen.processOfflineQueue(auth.agent)
   })

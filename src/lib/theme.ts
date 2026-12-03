@@ -1,6 +1,6 @@
 import type { PcktTheme } from '@/types/lichen'
 import { DEFAULT_PCKT_THEME, PCKT_THEME_KEY } from '@/types/lichen'
-import { accentHover, adjustColor, contentFontStack, hexToRgba } from '@/lib/theme-colors'
+import { accentHover, adjustColor, contentFontStack, contentFontVariation, hexToRgba } from '@/lib/theme-colors'
 
 export type ResolvedThemeMode = 'light' | 'dark'
 
@@ -20,6 +20,19 @@ function setOrClear(root: HTMLElement, prop: string, value: string | undefined |
 
 export const DEFAULT_ACCENT_LIGHT = '#3366cc'
 
+export function applyContentFont(fontFamily: string | undefined): void {
+  const root = document.documentElement
+  root.style.setProperty('--pckt-theme-content-font', contentFontStack(fontFamily))
+  setOrClear(root, '--pckt-theme-content-variation', contentFontVariation(fontFamily))
+}
+
+/** A preview sits above the saved theme, including when a live wiki refresh applies it. */
+export function previewContentFont(fontFamily?: string): void {
+  const root = document.documentElement
+  setOrClear(root, '--pckt-preview-content-font', fontFamily ? contentFontStack(fontFamily) : undefined)
+  setOrClear(root, '--pckt-preview-content-variation', fontFamily ? contentFontVariation(fontFamily) ?? 'normal' : undefined)
+}
+
 export function applyWikiTheme(theme?: PcktTheme): void {
   const merged = { ...DEFAULT_PCKT_THEME, ...theme }
   const root = document.documentElement
@@ -38,7 +51,7 @@ export function applyWikiTheme(theme?: PcktTheme): void {
     root.style.removeProperty('--pckt-link')
     root.style.removeProperty('--pckt-accent-soft')
   }
-  root.style.setProperty('--pckt-font-content', contentFontStack(merged.fontFamily))
+  applyContentFont(merged.fontFamily)
 
   setOrClear(root, '--pckt-bg', merged.bgColor)
   // Prefer an explicit card/sidebar color, otherwise stay flat with the page bg.

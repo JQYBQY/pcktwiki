@@ -46,7 +46,7 @@ async function loadButton() {
     return
   }
   try {
-    const fetched = await getDockButton(getPublicAgent(), buttonUri.value)
+    const fetched = await getDockButton(await getPublicAgent(), buttonUri.value)
     if (!fetched) {
       error.value = 'That button does not exist (or was removed by its creator).'
     } else {

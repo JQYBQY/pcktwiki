@@ -72,7 +72,7 @@ export async function resolveHandle(did: string): Promise<string> {
   const cached = getCachedHandle(did)
   if (cached) return cached
   try {
-    const profile = await getActorProfile(getPublicAgent(), did)
+    const profile = await getActorProfile(await getPublicAgent(), did)
     if (profile.handle) {
       setCachedHandle(did, profile.handle)
       return profile.handle

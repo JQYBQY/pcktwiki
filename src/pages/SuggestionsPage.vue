@@ -36,7 +36,7 @@ async function resolveAuthor(did: string): Promise<void> {
   try {
     authorProfiles.value = {
       ...authorProfiles.value,
-      [did]: await getActorProfile(getPublicAgent(), did),
+      [did]: await getActorProfile(await getPublicAgent(), did),
     }
   } catch {
     // keep the null placeholder

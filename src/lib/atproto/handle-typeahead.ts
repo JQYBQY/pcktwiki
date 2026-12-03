@@ -14,7 +14,7 @@ export async function searchHandleSuggestions(
   const q = query.trim().replace(/^@/, '')
   if (q.length < 2) return []
 
-  const agent = getPublicAgent()
+  const agent = await getPublicAgent()
   const result = await agent.searchActorsTypeahead({ q, limit })
 
   return result.data.actors.map((actor) => ({

@@ -15,9 +15,11 @@
     {
       "binding": "DB",
       "database_name": "donations",
-      "database_id": "9e8d83d6-b415-4a55-8e6f-3f10e2433448"
+      "database_id": "9e8d83d6-b415-4a55-8e6f-3f10e2433448",
+      "migrations_dir": "db/migrations"
     }
   ],
+  "triggers": { "crons": ["*/15 * * * *"] },
   // Fixed-window per-IP guard on /api/config and /api/donations/checkout
   // (20 requests/minute) so checkout-session creation can't be spammed.
   "ratelimits": [
@@ -31,7 +33,7 @@
     // Comma-separated origins allowed to call /api/config,
     // /api/donations/checkout and /api/store/checkout. `https://*.allour.wiki`
     // covers username subdomains.
-    "ALLOWED_ORIGINS": "https://pckt.wiki,https://allour.wiki,https://*.allour.wiki,https://joyboy.wiki,http://127.0.0.1:5173",
+    "ALLOWED_ORIGINS": "https://pckt.wiki,https://allour.wiki,https://*.allour.wiki,https://joyboy.wiki,https://www.joyboy.wiki,http://127.0.0.1:5173",
     "CURRENCY": "usd",
     "SITE_NAME": "pckt.wiki",
     // Used for Checkout return URLs: /store/thanks and /store.

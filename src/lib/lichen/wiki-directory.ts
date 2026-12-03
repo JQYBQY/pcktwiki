@@ -1,12 +1,10 @@
-import { Agent } from '@atproto/api'
 import { listWikis } from '@/lib/atproto/lichen'
-import { resolveDidDoc } from '@/lib/atproto/pds'
+import { getRepoReadAgent, resolveDidDoc } from '@/lib/atproto/pds'
 import { listReposByCollection } from '@/lib/atproto/relay'
 import { WIKI_DIRECTORY_CONCURRENCY, WIKI_DIRECTORY_TTL_MS } from '@/lib/cache-constants'
 import { runSettledWithConcurrency } from '@/lib/concurrency'
 import { accentColorForSlug, listFeaturedWikiReferences } from '@/lib/lichen/featured-wiki-loader'
 import { COLLECTIONS } from '@/lib/lichen/collections'
-import { createRetryFetch } from '@/lib/http-retry'
 import type { LichenWikiRecord } from '@/types/lichen'
 
 /**
@@ -98,8 +96,8 @@ function toDirectoryWiki(wiki: LichenWikiRecord, did: string, handle: string): D
 }
 
 async function loadRepoWikis(did: string): Promise<DirectoryWiki[]> {
-  const { pdsUrl, handle } = await resolveDidDoc(did)
-  const agent = new Agent({ service: pdsUrl, fetch: createRetryFetch() })
+  const { handle } = await resolveDidDoc(did)
+  const agent = await getRepoReadAgent(did)
   const wikis = await listWikis(agent, did)
 
   return wikis.filter(isPublishedWiki).map((wiki) => toDirectoryWiki(wiki, did, handle ?? did))
@@ -221,8 +219,7 @@ function writeStats(entry: { values: Record<string, DirectoryStats>; fetchedAt: 
 }
 
 async function loadRepoStats(did: string): Promise<DirectoryStats> {
-  const { pdsUrl } = await resolveDidDoc(did)
-  const agent = new Agent({ service: pdsUrl, fetch: createRetryFetch() })
+  const agent = await getRepoReadAgent(did)
   const { listNotes } = await import('@/lib/atproto/lichen')
   const notes = await listNotes(agent, did)
   let lastActivity: string | null = null

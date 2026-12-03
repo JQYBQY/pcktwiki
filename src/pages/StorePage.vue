@@ -28,7 +28,7 @@ const currency = ref('usd')
 const products = ref<StoreProduct[]>([])
 const shippingRegions = ref<ShippingRegion[]>([])
 const quantities = ref<Record<string, number>>({})
-const sizes = ref<Record<string, string>>({})
+const selectedOptions = ref<Record<string, string>>({})
 const region = ref('')
 const loading = ref(configured)
 const loadError = ref<string | null>(null)
@@ -36,32 +36,34 @@ const checkoutError = ref<string | null>(null)
 const redirecting = ref(false)
 
 const title = 'pckt.wiki store'
-const description = 'Stickers, prints, tees and digital packs from pckt.wiki.'
+const description = 'Merch and digital goods from pckt.wiki.'
 
 useShareMeta({
   title: computed(() => title),
   description: computed(() => description),
 })
 
-/** The size currently selected for a product, if it has sizes. */
-function chosenSize(product: StoreProduct): string | undefined {
-  if (!product.sizes?.length) return undefined
-  return sizes.value[product.id] ?? product.sizes[0]
+function productOptions(product: StoreProduct): Array<{ id: string; label: string }> {
+  return product.variants ?? product.sizes?.map((size) => ({ id: size, label: size })) ?? []
 }
 
-/** Cart lines are per product + size, so each size is its own line. */
-function lineKey(product: StoreProduct): string {
-  const size = chosenSize(product)
-  return size ? `${product.id}~${size}` : product.id
+function lineKey(product: StoreProduct, option = selectedOptions.value[product.id]): string {
+  return option ? `${product.id}~${option}` : product.id
 }
 
 const cart = computed(() =>
   products.value.flatMap((product) => {
-    const key = lineKey(product)
-    const quantity = quantities.value[key] ?? 0
-    return quantity > 0
-      ? [{ key, product, size: chosenSize(product), quantity }]
-      : []
+    const options = productOptions(product)
+    return (options.length ? options : [{ id: '', label: '' }]).flatMap((option) => {
+      const key = lineKey(product, option.id)
+      const quantity = quantities.value[key] ?? 0
+      if (quantity < 1) return []
+      return [{
+        key, product, label: option.label, quantity,
+        size: product.sizes?.length && !product.variants ? option.id : undefined,
+        variantId: product.variants?.length ? option.id : undefined,
+      }]
+    })
   }),
 )
 
@@ -95,9 +97,8 @@ async function load() {
     currency.value = config.currency
     products.value = config.products
     shippingRegions.value = config.shippingRegions
-    region.value = config.shippingRegions[0]?.id ?? ''
-    sizes.value = Object.fromEntries(
-      config.products.map((product) => [product.id, product.sizes?.[0] ?? '']),
+    selectedOptions.value = Object.fromEntries(
+      config.products.map((product) => [product.id, productOptions(product)[0]?.id ?? '']),
     )
   } catch (err) {
     loadError.value = err instanceof Error ? err.message : 'Could not load the store.'
@@ -120,6 +121,7 @@ async function checkout() {
         id: line.product.id,
         quantity: line.quantity,
         ...(line.size ? { size: line.size } : {}),
+        ...(line.variantId ? { variantId: line.variantId } : {}),
       })),
       auth.handle ?? undefined,
       needsShipping.value ? region.value : undefined,
@@ -141,9 +143,7 @@ onMounted(load)
         <RouterLink to="/" class="store-back muted">← Home</RouterLink>
         <h1 class="store-title">Store</h1>
         <p class="store-lead muted">
-          Things you can hold, wear, or download. Payments run through Stripe; physical orders are
-          packed by hand or printed on demand, and digital goods arrive as a download link the
-          moment the payment clears.
+          Merch and digital goods from pckt.wiki.
         </p>
       </header>
 
@@ -179,11 +179,11 @@ onMounted(load)
               <p class="store-card-description">{{ product.description }}</p>
               <p class="store-card-price">{{ price(product.amount) }}</p>
 
-              <label v-if="product.sizes?.length" class="store-size">
-                <span>Size</span>
-                <select v-model="sizes[product.id]">
-                  <option v-for="option in product.sizes" :key="option" :value="option">
-                    {{ option }}
+              <label v-if="productOptions(product).length" class="store-size">
+                <span>{{ product.variants?.length ? 'Style and size' : 'Size' }}</span>
+                <select v-model="selectedOptions[product.id]">
+                  <option v-for="option in productOptions(product)" :key="option.id" :value="option.id">
+                    {{ option.label }}
                   </option>
                 </select>
               </label>
@@ -212,26 +212,31 @@ onMounted(load)
               <li v-for="line in cart" :key="line.key">
                 <span>
                   {{ line.quantity }} × {{ line.product.name
-                  }}<template v-if="line.size"> — {{ line.size }}</template>
+                  }}<template v-if="line.label"> — {{ line.label }}</template>
                 </span>
-                <span>{{ price(line.product.amount * line.quantity) }}</span>
+                <span>
+                  {{ price(line.product.amount * line.quantity) }}
+                  <button type="button" :aria-label="`Remove ${line.product.name} ${line.label} from cart`" @click="setQuantity(line.key, 0)">
+                    Remove
+                  </button>
+                </span>
               </li>
             </ul>
             <label v-if="needsShipping && shippingRegions.length" class="store-region">
               <span>Ship to</span>
               <select v-model="region">
+                <option disabled value="">Choose a shipping region</option>
                 <option v-for="entry in shippingRegions" :key="entry.id" :value="entry.id">
                   {{ entry.label }} — {{ price(entry.amount) }}
                 </option>
               </select>
             </label>
             <p class="store-cart-total">
-              <span>Total</span>
+              <span>{{ needsShipping && !selectedRegion ? 'Subtotal' : 'Estimated total' }}</span>
               <strong>{{ price(grandTotal) }}</strong>
             </p>
-            <p v-if="needsShipping" class="store-cart-hint muted">
-              Includes shipping to {{ selectedRegion?.label ?? 'the selected region' }}.
-              Address is confirmed at checkout.
+            <p v-if="selectedRegion && needsShipping" class="store-cart-hint muted">
+              Includes shipping to {{ selectedRegion.label }}. Checkout confirms your address and final total.
             </p>
             <p v-if="checkoutError" class="store-cart-error" role="alert">{{ checkoutError }}</p>
             <button
@@ -243,11 +248,10 @@ onMounted(load)
               {{ redirecting ? 'Opening checkout…' : `Checkout (${cartCount})` }}
             </button>
           </template>
-          <p class="store-cart-footnote muted">
-            Card details never touch pckt.wiki.
-          </p>
+          <RouterLink class="store-cart-footnote muted" to="/store/help">Shipping, returns, and order help</RouterLink>
         </aside>
       </div>
+      <p v-if="!products.length"><RouterLink to="/store/help">Order help</RouterLink></p>
     </div>
   </div>
 </template>

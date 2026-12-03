@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { stripOAuthCallbackParams } from '@/lib/atproto/oauth-callback'
+import { readOAuthCallbackParams, stripOAuthCallbackParams } from '@/lib/atproto/oauth-callback'
+
+describe('readOAuthCallbackParams', () => {
+  it('skips OAuth initialization for ordinary guest navigation', () => {
+    expect(readOAuthCallbackParams('?tab=notes', '#history')).toBeNull()
+    expect(readOAuthCallbackParams('?state=show', '#another-section')).toBeNull()
+  })
+
+  it('recognizes both supported callback formats', () => {
+    expect(readOAuthCallbackParams('', '#code=abc&state=xyz')?.get('code')).toBe('abc')
+    expect(readOAuthCallbackParams('?error=access_denied&state=xyz', '')?.get('error')).toBe('access_denied')
+  })
+})
 
 describe('stripOAuthCallbackParams', () => {
   it('removes a fragment callback, which is the client default', () => {

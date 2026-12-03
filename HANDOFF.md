@@ -1,5 +1,9 @@
 # pckt.wiki / allour.wiki — handoff
 
+The dated notes below describe the sandbox deployment at handoff. See
+[worker/README.md](worker/README.md) for the current migration, checkout,
+Printful, and private download setup.
+
 Written 2026-11-27. Everything here was verified against the live site and the
 Cloudflare/Stripe accounts on that date. No secret values appear in this file.
 
@@ -149,7 +153,7 @@ npx wrangler secret put STRIPE_WEBHOOK_SECRET
 
 ```sh
 cd worker
-npx wrangler d1 execute donations --remote --file=db/schema.sql
+npm run db:schema
 ```
 
 Tables: `supporters`, `donations`, `store_orders`, `store_order_items`,
@@ -519,7 +523,7 @@ shows the store (not a wiki page); `joyboy.allour.wiki/` rewrites to
 | `worker/src/stripe.ts` | Donation + store Checkout creation |
 | `worker/src/db.ts` | Orders, download tokens, donation ledger |
 | `worker/wrangler.jsonc` | D1, routes, `ALLOWED_ORIGINS`, `SITE_URL` |
-| `worker/db/schema.sql` | D1 schema |
+| `worker/db/migrations/` | D1 schema and migrations |
 | `infra/allour-subdomains/worker.js` | Subdomain/custom-domain reverse proxy |
 | `.github/workflows/deploy.yml` | Pages build + deploy, repo variables |
 | `public/featured-wikis-snapshot.json` | Featured wikis snapshot (7 entries) |

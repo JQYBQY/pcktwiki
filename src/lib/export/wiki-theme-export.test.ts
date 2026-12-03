@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { buildThemeOverrides } from '@/lib/export/wiki-static-site'
+import { describe, expect, it, vi } from 'vitest'
+import { buildStaticWikiSite, buildThemeOverrides } from '@/lib/export/wiki-static-site'
 import { buildBundleChrome } from '@/lib/export/wiki-bundle-media'
 import type { LichenWikiRecord } from '@/types/lichen'
 
@@ -48,6 +48,20 @@ describe('static site theme overrides', () => {
   it('emits a font stack with fallbacks', () => {
     const css = buildThemeOverrides(wiki({ fontFamily: 'Literata' }))
     expect(css).toContain(`--pckt-font-content: 'Literata', 'Lora', Georgia, serif;`)
+  })
+
+  it('bundles Allo and its license when that wiki uses an Allo preset', async () => {
+    vi.stubGlobal('fetch', async () => new Response('font asset'))
+    try {
+      const { files } = await buildStaticWikiSite(wiki({ fontFamily: 'Allo Round' }), [])
+      const css = new TextDecoder().decode(files['assets/site.css'])
+      expect(css).toContain('"ROND" 100')
+      expect(css).toContain('./fonts/allo/AlloVariable.woff2')
+      expect(files['assets/fonts/allo/AlloVariable.woff2']).toBeDefined()
+      expect(files['assets/fonts/allo/OFL.txt']).toBeDefined()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 

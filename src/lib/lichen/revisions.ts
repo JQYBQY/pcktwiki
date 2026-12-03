@@ -41,6 +41,8 @@ interface ReplayOptions {
   stopAt?: string
   /** Skip revisions that do not chain onto the last applied one. */
   enforceParentChain?: boolean
+  /** Only compute the current content, not every historical version. */
+  headOnly?: boolean
 }
 
 /**
@@ -66,52 +68,33 @@ function replayChain(
   let content = ''
   let latestRevisionUri: string | null = null
 
-  for (const revision of ordered) {
-    if (revision.diffFormat !== 'diff-match-patch') {
-      // Still honor an authoritative snapshot on an otherwise unreadable revision.
-      if (typeof revision.snapshot === 'string') {
-        content = normalizeLF(revision.snapshot)
-        damaged.length = 0
-        states.push({ revision, content })
-        latestRevisionUri = revision.uri
-        if (options.stopAt && revision.uri === options.stopAt) break
-        continue
-      }
-      damaged.push(revision)
-      continue
+  let start = 0
+  if (options.headOnly) {
+    for (let index = ordered.length - 1; index > 0; index--) {
+      if (typeof ordered[index].snapshot !== 'string') continue
+      start = index
+      break
     }
-    if (
-      options.enforceParentChain &&
+  }
+  for (let index = start; index < ordered.length; index++) {
+    const revision = ordered[index]
+    const parentMismatch = options.enforceParentChain &&
       revision.parentRevision &&
       latestRevisionUri &&
       revision.parentRevision !== latestRevisionUri
-    ) {
-      // Snapshots are authoritative — apply them even when the parent pointer is
-      // wrong so "Keep this version" cannot be skipped on reload.
-      if (typeof revision.snapshot === 'string') {
-        content = normalizeLF(revision.snapshot)
-        damaged.length = 0
-        states.push({ revision, content })
-        latestRevisionUri = revision.uri
-        if (options.stopAt && revision.uri === options.stopAt) break
-        continue
-      }
-      damaged.push(revision)
-      continue
-    }
-
-    const next = tryApplyDiff(content, revision.diff)
-    if (next === null) damaged.push(revision)
-    else content = normalizeLF(next)
-
-    // Authoritative: overrides whatever the diffs produced up to here, and
-    // accepts the live text so earlier broken links stop counting as damage.
     if (typeof revision.snapshot === 'string') {
       content = normalizeLF(revision.snapshot)
       damaged.length = 0
+    } else if (revision.diffFormat !== 'diff-match-patch' || parentMismatch) {
+      damaged.push(revision)
+      continue
+    } else {
+      const next = tryApplyDiff(content, revision.diff)
+      if (next === null) damaged.push(revision)
+      else content = normalizeLF(next)
     }
 
-    states.push({ revision, content })
+    if (!options.headOnly) states.push({ revision, content })
     latestRevisionUri = revision.uri
     if (options.stopAt && revision.uri === options.stopAt) break
   }
@@ -143,7 +126,7 @@ export function buildNoteContents(
   const result = new Map<string, NoteContentState>()
 
   for (const [noteRef, noteRevisions] of byNote) {
-    const replay = replayChain(orderRevisions(noteRevisions), { enforceParentChain: true })
+    const replay = replayChain(orderRevisions(noteRevisions), { enforceParentChain: true, headOnly: true })
     result.set(noteRef, {
       content: replay.content,
       latestRevisionUri: replay.latestRevisionUri,
@@ -154,13 +137,26 @@ export function buildNoteContents(
   return result
 }
 
+export function replayNoteHead(noteRef: string, revisions: LichenRevisionRecord[]): NoteContentState {
+  const { content, latestRevisionUri, damaged } = replayNote(noteRef, revisions, {
+    enforceParentChain: true,
+    headOnly: true,
+  })
+  return { content, latestRevisionUri, damaged }
+}
+
 export function orderRevisions(revisions: LichenRevisionRecord[]): LichenRevisionRecord[] {
-  const byUri = new Map(revisions.map((revision) => [revision.uri, revision]))
   const roots = revisions.filter((revision) => !revision.parentRevision)
   if (roots.length === 0) {
     return [...revisions].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   }
 
+  const byUri = new Map(revisions.map((revision) => [revision.uri, revision]))
+  const firstChild = new Map<string, LichenRevisionRecord>()
+  for (const revision of byUri.values()) {
+    const parent = revision.parentRevision
+    if (parent !== undefined && !firstChild.has(parent)) firstChild.set(parent, revision)
+  }
   const ordered: LichenRevisionRecord[] = []
   const visited = new Set<string>()
   let current: LichenRevisionRecord | undefined = roots.sort((a, b) =>
@@ -170,7 +166,7 @@ export function orderRevisions(revisions: LichenRevisionRecord[]): LichenRevisio
   while (current && !visited.has(current.uri)) {
     ordered.push(current)
     visited.add(current.uri)
-    current = [...byUri.values()].find((revision) => revision.parentRevision === current!.uri)
+    current = firstChild.get(current.uri)
   }
 
   for (const revision of revisions) {

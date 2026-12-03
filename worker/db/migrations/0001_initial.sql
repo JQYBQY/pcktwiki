@@ -1,5 +1,5 @@
 -- Donations ledger for the pckt.wiki donations worker.
--- Apply with:  npx wrangler d1 execute donations --remote --file=db/schema.sql
+-- Apply through Wrangler D1 migrations. IF NOT EXISTS adopts existing installs.
 
 -- One row per donor identity (Stripe customer). Credit info comes from the
 -- checkout metadata the visitor filled in before paying.

@@ -3,14 +3,16 @@ import vue from '@vitejs/plugin-vue'
 import { VitePWA } from 'vite-plugin-pwa'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import type { Plugin } from 'vite'
 // The OAuth scope has one home. client-metadata.json is generated from it below
 // so the served document and the app can never drift apart.
-import { OAUTH_SCOPE } from './src/lib/lichen/collections'
+import { OAUTH_SCOPE } from './src/lib/lichen/collections.ts'
+import { staticPagesPlugin } from './scripts/static-pages.ts'
 
 // Dropbox-synced node_modules makes Vite's dep optimizer hang (white screen).
 const viteCacheDir = join(tmpdir(), 'pcktwiki-vite')
+const projectRoot = import.meta.dirname
 
 /**
  * Where this build will be served from. Everything origin- or path-dependent
@@ -21,7 +23,7 @@ const viteCacheDir = join(tmpdir(), 'pcktwiki-vite')
  * custom domain (https://my.wiki/) or a GitHub Pages project page
  * (https://user.github.io/repo/), which is served under a subpath.
  */
-const DEFAULT_SITE_URL = 'https://pckt.wiki/'
+const DEFAULT_SITE_URL = 'https://allour.wiki/'
 
 // Both real environment variables and a local .env file, so `VITE_SITE_URL=… npm
 // run build` and a checked-out .env behave the same. See .env.example.
@@ -75,7 +77,12 @@ const extraRedirectUris = (siteEnv.VITE_OAUTH_REDIRECT_URIS ?? '')
     if (!url.pathname.endsWith('/')) url.pathname += '/'
     return url.href
   })
-const redirectUris = [siteUrl.href, ...extraRedirectUris.filter((uri) => uri !== siteUrl.href)]
+const redirectUris = [...new Set([
+  siteUrl.href,
+  ...extraRedirectUris,
+  ...(extraRedirectUris.includes('https://joyboy.wiki/') ? ['https://www.joyboy.wiki/'] : []),
+])]
+const hasCommerce = Boolean(siteEnv.VITE_DONATIONS_API_URL?.trim())
 
 /**
  * A custom domain needs a CNAME file; *.github.io does not (and writing one
@@ -112,8 +119,7 @@ function siteConfigPlugin(): Plugin {
         client_name: siteName,
         client_uri: siteUrl.href,
         logo_uri: `${siteUrl.href}android-chrome-512x512.png`,
-        policy_uri: siteUrl.href,
-        tos_uri: siteUrl.href,
+        policy_uri: new URL('privacy/', siteUrl).href,
         redirect_uris: redirectUris,
         scope: OAUTH_SCOPE,
         grant_types: ['authorization_code', 'refresh_token'],
@@ -246,7 +252,7 @@ function guestFeedSnapshotPlugin(): Plugin {
       root = config.root
     },
     async buildStart() {
-      if (process.env.SKIP_GUEST_FEED_SNAPSHOT === '1') return
+      if (process.env.REFRESH_GUEST_FEED_SNAPSHOT !== '1' || process.env.SKIP_GUEST_FEED_SNAPSHOT === '1') return
 
       const outPath = resolve(root, 'public/guest-feed-snapshot.json')
       if (existsSync(outPath)) {
@@ -264,11 +270,12 @@ function guestFeedSnapshotPlugin(): Plugin {
 
       const snapshotTimeoutMs = 120_000
       let server: Awaited<ReturnType<(typeof import('vite'))['createServer']>> | null = null
+      let timeout: ReturnType<typeof setTimeout> | undefined
 
       try {
         const { createServer } = await import('vite')
         server = await createServer({
-          configFile: resolve(__dirname, 'vite.snapshot.config.ts'),
+          configFile: resolve(projectRoot, 'vite.snapshot.config.ts'),
           root,
           logLevel: 'error',
         })
@@ -280,7 +287,7 @@ function guestFeedSnapshotPlugin(): Plugin {
         const core = await Promise.race([
           mod.fetchGuestFeedCore(),
           new Promise<never>((_, reject) => {
-            setTimeout(() => reject(new Error('guest feed snapshot timed out')), snapshotTimeoutMs)
+            timeout = setTimeout(() => reject(new Error('guest feed snapshot timed out')), snapshotTimeoutMs)
           }),
         ])
         const snapshot = mod.buildGuestFeedSnapshot(core, [], false)
@@ -290,6 +297,7 @@ function guestFeedSnapshotPlugin(): Plugin {
       } catch (error) {
         console.warn('[guest-feed-snapshot] skipped:', error)
       } finally {
+        clearTimeout(timeout)
         await server?.close()
       }
     },
@@ -326,7 +334,7 @@ export default defineConfig({
     fs: {
       // node_modules is often symlinked to a local cache outside the Dropbox project root.
       allow: [
-        resolve(__dirname),
+        projectRoot,
         viteCacheDir,
         resolve(process.env.HOME ?? '', 'Library/Caches/pcktwiki'),
       ],
@@ -337,6 +345,7 @@ export default defineConfig({
     siteConfigPlugin(),
     mockPdsPlugin(),
     guestFeedSnapshotPlugin(),
+    staticPagesPlugin(siteUrl, hasCommerce),
     VitePWA({
       devOptions: {
         enabled: false,
@@ -387,12 +396,22 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // Keep the app entry available offline after updating the AT Protocol SDK.
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2,json}'],
+        globIgnores: ['**/node_modules/**/*', 'fonts/allo/*.woff2'],
         navigateFallback: `${base}index.html`,
         // The PDS fetches this document directly; it must never be answered
         // with the app shell.
-        navigateFallbackDenylist: [new RegExp(`^${escapeRegExp(base)}client-metadata\\.json$`)],
+        navigateFallbackDenylist: [
+          new RegExp(`^${escapeRegExp(base)}(?:client-metadata\\.json|store/thanks/?)(?:\\?|$)`),
+        ],
         runtimeCaching: [
+          {
+            urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.endsWith('/fonts/allo/AlloVariable.woff2'),
+            handler: 'StaleWhileRevalidate',
+            options: { cacheName: 'allo-font' },
+          },
           {
             urlPattern: /^https:\/\/plc\.directory\//i,
             handler: 'StaleWhileRevalidate',
@@ -455,16 +474,6 @@ export default defineConfig({
         ],
       },
     }),
-    {
-      name: 'copy-404',
-      closeBundle() {
-        const indexPath = resolve(__dirname, 'dist/index.html')
-        const notFoundPath = resolve(__dirname, 'dist/404.html')
-        if (existsSync(indexPath)) {
-          copyFileSync(indexPath, notFoundPath)
-        }
-      },
-    },
   ],
   resolve: {
     // One CodeMirror identity — Silkdown decorations break with duplicates.
@@ -483,20 +492,20 @@ export default defineConfig({
       {
         find: '@silkdown/core/theme.css',
         replacement: resolve(
-          __dirname,
+          projectRoot,
           'node_modules/silkdown-monorepo/packages/core/dist/theme.css',
         ),
       },
       {
         find: '@silkdown/core',
         replacement: resolve(
-          __dirname,
+          projectRoot,
           'node_modules/silkdown-monorepo/packages/core/dist/index.js',
         ),
       },
       {
         find: '@',
-        replacement: resolve(__dirname, 'src'),
+        replacement: resolve(projectRoot, 'src'),
       },
     ],
   },

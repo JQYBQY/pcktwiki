@@ -8,6 +8,14 @@ const CALLBACK_KEYS = [
   'error_uri',
 ]
 
+export function readOAuthCallbackParams(search: string, hash: string): URLSearchParams | null {
+  for (const query of [hash.slice(1), search]) {
+    const params = new URLSearchParams(query)
+    if (params.has('state') && (params.has('code') || params.has('error'))) return params
+  }
+  return null
+}
+
 /**
  * Remove OAuth callback params from an absolute URL, leaving every other query
  * value and the hash untouched. Returns `null` when there was nothing to remove.

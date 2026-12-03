@@ -42,7 +42,7 @@ async function resolveSource() {
   }
 
   try {
-    const profile = await getActorProfile(getPublicAgent(), info.did)
+    const profile = await getActorProfile(await getPublicAgent(), info.did)
     if (profile.handle) {
       setCachedHandle(info.did, profile.handle)
       sourceHandle.value = profile.handle

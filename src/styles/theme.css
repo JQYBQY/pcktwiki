@@ -43,7 +43,9 @@
   --pckt-font-ui: 'Atkinson Hyperlegible', sans-serif;
   --pckt-font-serif: Lora, serif;
   --pckt-font-mono: 'iA Writer Mono S', monospace;
-  --pckt-font-content: var(--pckt-font-serif);
+  --pckt-font-content: var(--pckt-preview-content-font, var(--pckt-theme-content-font, var(--pckt-font-serif)));
+  --pckt-font-content-variation: var(--pckt-preview-content-variation, var(--pckt-theme-content-variation, normal));
+  font-variation-settings: var(--pckt-font-content-variation);
   --pckt-tracking-wide: 0.05em;
   --pckt-radius: 16px;
   --pckt-radius-sm: 10px;

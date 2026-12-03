@@ -19,13 +19,13 @@ The design copies two proven setups:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/config` | Stripe publishable key, currency, tiers, amount limits |
+| GET | `/api/config` | Stripe publishable key, tiers, available products and shipping regions |
 | POST | `/api/donations/checkout` | Create an Embedded Checkout Session → `{ clientSecret }` |
 | GET | `/api/donations/summary` | Total raised, supporter count, monthly total, recent activity |
 | GET | `/api/donations/credits` | Corporate / individual / past / one-time supporter lists |
 | POST | `/api/store/checkout` | Create a hosted Checkout Session for a cart → `{ url }` |
-| GET | `/api/store/order?session_id=…` | Items and download links for a paid order |
-| GET | `/api/store/download?token=…` | Redeem a download token (redirects to the file) |
+| GET | `/api/store/order?session_id=…` | Paid order items, download links and Printful tracking |
+| GET | `/api/store/download?token=…` | Stream a file from the private downloads bucket |
 | POST | `/api/webhook` | Stripe webhook target (signature-verified) |
 
 `/api/donations/summary` and `/api/donations/credits` are public reads.
@@ -43,7 +43,7 @@ price in cents, and a `kind`:
 | `kind` | Fulfilment |
 | --- | --- |
 | `physical` | You pack and post it. Checkout collects a shipping address. |
-| `pod` | Print-on-demand partner produces and ships it. Checkout collects a shipping address. |
+| `pod` | Printful produces and ships it. Checkout collects a shipping address and the buyer picks a synced variant. |
 | `digital` | No shipping. The buyer gets a download token after payment. |
 
 Only rows without `active: false` are listed and orderable. Checkout sends
@@ -51,10 +51,53 @@ inline `price_data`, so no Products or Prices need to exist in the Stripe
 dashboard before the first sale — and a tampered cart cannot change a price,
 because the browser only sends ids and quantities.
 
-Digital files are served through `/api/store/download?token=…`. Each token is
-random, belongs to one order and one product, and stops working after
-`DOWNLOAD_LIMIT` uses (`src/db.ts`). Point `file` at a public URL (R2, a
-release asset, or `https://pckt.wiki/downloads/…`).
+Checkout saves the prices, options and fulfilment details before creating the
+Stripe session. Catalog changes apply to new checkouts. A mixed cart uses
+one regional shipping rate and can ship in separate packages.
+
+### Printful tees and hoodies
+
+1. Create the products in Printful and sync the design for each size and color.
+   Assign the store's **sync variant ID** to each choice in
+   `src/catalog.ts`. A variant has this shape:
+   `{ id: 'black-m', label: 'Black / M', syncVariantId: 123456 }`.
+   Confirm the final retail prices, availability, destinations, and shipping
+   cost before activating the catalog entries.
+2. Set `PRINTFUL_API_TOKEN` as a Worker secret with order read/write
+   access. For an account-level token, set `PRINTFUL_STORE_ID` to the intended
+   store. Configure Printful billing before confirming orders.
+3. When Stripe reports a paid live order, the Worker queues its Printful
+   items. A scheduled check runs every 15 minutes and creates one draft per
+   paid order. Review and confirm the draft in Printful. Set
+   `PRINTFUL_AUTO_CONFIRM=true` to opt into automatic confirmation and the
+   associated Printful production charges.
+4. The Worker checks active orders for tracking every 30 minutes when there
+   is no backlog. Buyers can see tracking on their order page. Sandbox
+   payments stay in the local order ledger. Automated tests cover the
+   provider interaction using mocked Printful responses.
+
+Inspect jobs in D1:
+
+```sql
+SELECT external_id, printful_id, status, attempts, last_error
+FROM store_printful_orders
+WHERE status IN ('queued', 'draft', 'needs_attention', 'failed');
+```
+
+If Printful reports a failure, check the order in Printful before retrying.
+After correcting a failed or paused order, reset `attempts = 0` and
+`next_attempt_at = 0` for its `external_id` to resume syncing. Before issuing
+a refund, check and cancel Printful fulfilment where possible. Stripe refunds
+and Printful cancellations are operated separately.
+
+### Private downloads
+
+Create an R2 bucket with public access disabled, bind it as `DOWNLOADS` in
+Wrangler, and set each digital product's `downloadKey` to its R2 object key.
+Checkout checks the file exists. The order page gives the buyer a link that
+streams the file through the Worker and allows up to 25 redemptions.
+If a buyer loses the link, verify their Stripe receipt and checkout email
+and resend their private `/store/thanks?session_id=…` URL.
 
 The storefront is `/store`; Stripe returns to `/store/thanks`. Both hide
 unless `VITE_DONATIONS_API_URL` is set, same as the donate page.
@@ -76,8 +119,13 @@ Copy the `database_id` from the output into `wrangler.jsonc`, then create the
 tables:
 
 ```sh
-npx wrangler d1 execute donations --remote --file=db/schema.sql
+npm run db:schema
 ```
+
+Apply migrations before deploying the new Worker. They adopt existing
+installations and classify their historical donations as sandbox rows,
+matching this project's deployed Stripe mode. Operators with historical
+live donations must classify those records for their own account.
 
 ### 2. Add your Stripe keys as secrets
 
@@ -123,8 +171,12 @@ checkout in `SITE_URL`, then redeploy. In the site repo, set:
 VITE_DONATIONS_API_URL=https://<your-worker-url>
 ```
 
-and rebuild/redeploy the site. The **Donate** nav link appears automatically;
-without this variable the site simply ships without a donate page.
+and rebuild/redeploy the site. The **Donate** and **Store** links appear
+automatically. Configure `VITE_SUPPORT_EMAIL`, `VITE_STORE_TERMS_URL`, and
+`VITE_STORE_RETURNS_URL` for the support contact and approved policies. For
+GitHub Pages set the corresponding `STORE_SUPPORT_EMAIL`, `STORE_TERMS_URL`,
+and `STORE_RETURNS_URL` repository variables. Enable
+`STORE_AUTOMATIC_TAX=true` after configuring Stripe Tax.
 
 ## Testing
 
@@ -137,8 +189,10 @@ in steps 2–3, then run `npx wrangler dev` locally (apply the schema with
 stripe listen --forward-to localhost:8787/api/webhook
 ```
 
-Test-mode donations and test-mode credits are separate from live data —
-switching keys switches datasets.
+The ledger filters donation metrics and credits by Stripe mode. When
+switching to live keys, configure the live webhook with its own signing
+secret and confirm the customer email settings. Use a manual receipt
+in the sandbox and verify automatic delivery once live.
 
 ## How the pieces fit together
 
@@ -174,9 +228,8 @@ switching keys switches datasets.
   with a link; the Blender-style logo wall is a natural next step (add a logo
   URL column to `supporters` and render it in
   `SupportersCredits.vue`).
-- **Receipts**: Stripe emails receipts automatically for one-time payments;
-  enable subscription invoices under *Settings → Billing → Subscriptions and
-  emails*.
+- **Receipts**: enable successful-payment and refund emails for live payments
+  in Stripe. Configure subscription invoice emails in Stripe Billing.
 
 ## Privacy notes
 

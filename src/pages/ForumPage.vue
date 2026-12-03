@@ -125,7 +125,7 @@ async function load() {
     return
   }
   try {
-    topics.value = await listForumTopics(auth.agent ?? getPublicAgent(), wiki.uri)
+    topics.value = await listForumTopics(auth.agent ?? await getPublicAgent(), wiki.uri)
     for (const topic of topics.value) {
       if (excerpts.value[topic.rootPost]) continue
       const tree = await fetchThread(topic.rootPost, 0)

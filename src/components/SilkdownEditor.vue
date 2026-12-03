@@ -87,6 +87,8 @@ function buildExtensions(
         minHeight: '100%',
       },
       '.cm-content': {
+        fontFamily: 'var(--pckt-font-content)',
+        fontVariationSettings: 'var(--pckt-font-content-variation)',
         padding: '0.6875rem 1rem',
         // Fill the editor chrome so empty space below the last line is still clickable.
         minHeight: props.minHeight ?? '11rem',

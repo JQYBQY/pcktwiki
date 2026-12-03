@@ -33,6 +33,7 @@ const links = computed(() => {
     { id: 'home', label: 'Home', to: '/', routeName: 'home', dot: 'yellow' },
     { id: 'learn', label: 'Learn', to: '/learn', routeName: 'learn', dot: 'red' },
     { id: 'faq', label: 'FAQ', to: '/faq', routeName: 'faq', dot: 'blue' },
+    { id: 'privacy', label: 'Privacy', to: '/privacy', routeName: 'privacy', dot: 'green' },
   ]
   if (!props.isHome) {
     items.splice(2, 0, {
@@ -46,6 +47,7 @@ const links = computed(() => {
   // The donate page only ships when the donations worker is configured.
   if (isDonationsConfigured() || import.meta.env.DEV) {
     items.push({ id: 'donate', label: 'Donate', to: '/donate', routeName: 'donate', dot: 'red' })
+    items.push({ id: 'store', label: 'Store', to: '/store', routeName: 'store', dot: 'yellow' })
   }
   return items
 })
