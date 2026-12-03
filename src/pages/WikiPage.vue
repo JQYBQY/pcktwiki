@@ -130,7 +130,8 @@ watch(
   { immediate: true },
 )
 
-const requestedSlug = computed(() => noteSlug.value ?? 'home')
+const wikiHomeSlug = computed(() => lichen.currentWiki?.homeSlug || 'home')
+const requestedSlug = computed(() => noteSlug.value ?? wikiHomeSlug.value)
 
 async function startCreatePage() {
   const normalized = normalizeArticleSlug(requestedSlug.value)
@@ -149,7 +150,7 @@ const currentNote = computed(() => {
 })
 
 /** Forks are a property of the wiki, so they belong on its front page only. */
-const isWikiHome = computed(() => currentNote.value?.slug === 'home')
+const isWikiHome = computed(() => currentNote.value?.slug === wikiHomeSlug.value)
 
 const noteNotFound = computed(
   () =>

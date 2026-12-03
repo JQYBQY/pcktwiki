@@ -152,7 +152,7 @@ export async function remixWiki(
   options: { name?: string; forkHandle: string } = { forkHandle: '' },
 ): Promise<LichenWikiRecord> {
   const { loadPublicWikiData } = await import('@/lib/lichen/load-public-wiki')
-  const source = await loadPublicWikiData(sourceHandle, sourceSlug, { force: true })
+  const source = await loadPublicWikiData(sourceHandle, sourceSlug, { force: true, includeAppView: true })
   if (!source.wiki) throw new Error('That wiki could not be loaded for remixing')
 
   const { uniqueSlug } = await import('@/lib/atproto/lichen')

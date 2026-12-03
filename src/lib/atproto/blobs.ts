@@ -17,7 +17,12 @@ export async function uploadBlob(
 }
 
 export function isBlobUrl(url: string): boolean {
-  return url.startsWith('blob:') || url.includes('/xrpc/com.atproto.sync.getBlob')
+  return url.startsWith('blob:') || url.includes('/xrpc/com.atproto.sync.getBlob') || !!parseLichenBlob(url)
+}
+
+function parseLichenBlob(url: string) {
+  const match = /^(?:https:\/\/lichen\.wiki)?\/blob\/(did:[a-z]+:[A-Za-z0-9._:%-]+)\/([a-zA-Z0-9]+)$/.exec(url)
+  return match ? { did: match[1], cid: match[2] } : null
 }
 
 /**
@@ -65,6 +70,12 @@ export function buildBlobUrl(pdsUrl: string, did: string, cid: string): string {
 export function resolveBlobSrcSync(url: string, did: string | undefined): string | null {
   const trimmed = url.trim()
   if (!trimmed) return null
+  const lichenBlob = parseLichenBlob(trimmed)
+  if (lichenBlob) {
+    const pds = getCachedPdsUrl(lichenBlob.did)
+    return pds ? buildBlobUrl(pds, lichenBlob.did, lichenBlob.cid)
+      : `https://lichen.wiki/blob/${lichenBlob.did}/${lichenBlob.cid}`
+  }
   if (/^https?:\/\//i.test(trimmed)) return trimmed
   if (!did || !isAtprotoBlobUrl(trimmed)) return null
   const cid = blobCid(trimmed)
@@ -79,6 +90,8 @@ export function resolveBlobSrcSync(url: string, did: string | undefined): string
  * Absolute http(s) URLs pass through unchanged.
  */
 export async function resolveBlobDisplayUrl(did: string, image: unknown): Promise<string | null> {
+  const lichenBlob = typeof image === 'string' ? parseLichenBlob(image) : null
+  if (lichenBlob) return buildBlobUrl(await resolvePdsUrl(lichenBlob.did), lichenBlob.did, lichenBlob.cid)
   if (typeof image === 'string' && /^https?:\/\//i.test(image)) return image
   const cid = blobCid(image)
   if (!cid) return null

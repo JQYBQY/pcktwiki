@@ -133,6 +133,8 @@ export interface LichenWikiRecord {
   /** Reading column width for wiki content. */
   layoutWidth?: 'narrow' | 'medium' | 'wide'
   createdAt: string
+  homeSlug?: string
+  translations?: string[]
   /** AT-URI of the source wiki.lichen.wiki record this wiki was forked from. */
   forkedFrom?: string
   /** When this wiki was forked from its source. */
@@ -172,6 +174,7 @@ export interface LichenNoteRecord {
 export interface LichenNoteWithContent extends LichenNoteRecord {
   content: string
   latestRevisionUri: string | null
+  status?: 'live' | 'deleted'
   /**
    * How many of this note's revisions could not be replayed since the last
    * authoritative snapshot. Above zero, the live content is missing those edits.
@@ -195,6 +198,8 @@ export interface LichenRevisionRecord {
   diff: string
   diffFormat: string
   message?: string
+  title?: string
+  status?: 'live' | 'deleted'
   createdAt: string
   /** Blobs referenced by this revision's content (kept so getBlob works). */
   blobs?: Array<Record<string, unknown>>
@@ -218,23 +223,7 @@ export interface LichenMemberRequestRecord {
   createdAt: string
 }
 
-export interface StandardSiteDocument {
-  uri: string
-  cid: string
-  title?: string
-  path?: string
-  description?: string
-  content?: string
-  publishedAt?: string
-  updatedAt?: string
-}
-
-export interface StandardSitePublication {
-  uri: string
-  name?: string
-  description?: string
-  url?: string
-}
+export type { StandardSiteDocument, StandardSitePublication } from '@pocket-app/publishing'
 
 export interface ActorProfile {
   displayName?: string

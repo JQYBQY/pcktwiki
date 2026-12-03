@@ -3,11 +3,13 @@ import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
+import { blobRefToJson, uploadBlob } from '@/lib/atproto/blobs'
 import { normalizeHandle } from '@/lib/config'
 import { slugifyHeading } from '@/lib/lichen/wikilinks'
 import { convertHtmlText, convertWikipediaInput, type WikipediaImportResult } from '@/lib/import/wikipedia'
 import { openZim, type ZimArchive, type ZimArticle } from '@/lib/import/zim'
 import { convertZimArticle } from '@/lib/import/zim-import'
+import { readMarkdownNote } from '@/lib/import/markdown'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 
@@ -40,11 +42,30 @@ const importingArticle = ref('')
 const slugPreview = computed(() => slugifyHeading(title.value) || 'imported-page')
 const sourceIsZim = computed(() => (result.value?.sourceName ?? '').startsWith('ZIM'))
 
-const zimArticles = computed<ZimArticle[]>(() =>
-  zim.value ? zim.value.listArticles(zimQuery.value, 24) : [],
-)
-const zimArticleCount = computed(() => zim.value?.articleCount ?? 0)
+const zimArticles = ref<ZimArticle[]>([])
+const searchingZim = ref(false)
+const zimSearchError = ref('')
+const zimArticleCount = computed(() => zim.value?.articleCount)
 const zimEntryCount = computed(() => zim.value?.entryCount ?? 0)
+
+watch([zim, zimQuery], ([archive, query], _, onCleanup) => {
+  zimArticles.value = []
+  zimSearchError.value = ''
+  searchingZim.value = !!archive
+  if (!archive) return
+  let active = true
+  const timer = setTimeout(async () => {
+    try {
+      const rows = await archive.listArticles(query, 24)
+      if (active) zimArticles.value = rows
+    } catch (error) {
+      if (active) zimSearchError.value = error instanceof Error ? error.message : 'Could not search this archive.'
+    } finally {
+      if (active) searchingZim.value = false
+    }
+  }, query ? 180 : 0)
+  onCleanup(() => { active = false; clearTimeout(timer) })
+})
 
 async function load() {
   await loadWikiByHandle(lichen, {
@@ -120,7 +141,12 @@ async function importFile(file: File) {
       applyResult(convertHtmlText(await file.text(), baseName(file.name)))
       return
     }
-    if (name.endsWith('.txt') || name.endsWith('.md')) {
+    if (name.endsWith('.md') || name.endsWith('.markdown')) {
+      const note = readMarkdownNote(await file.text(), file.name)
+      applyResult({ title: note.title, markdown: note.content, imageUrls: [], warnings: [] })
+      return
+    }
+    if (name.endsWith('.txt')) {
       applyResult(await convertWikipediaInput(await file.text(), { fallbackTitle: baseName(file.name) }))
       return
     }
@@ -160,11 +186,13 @@ async function onFileChange(event: Event) {
 }
 
 async function importZimArticle(article: ZimArticle) {
-  if (!zim.value) return
+  const archive = zim.value
+  if (!archive) return
   importingArticle.value = article.path
   convertError.value = ''
   try {
-    applyResult(await convertZimArticle(zim.value, article))
+    const converted = await convertZimArticle(archive, article)
+    if (zim.value === archive) applyResult(converted)
   } catch (err) {
     convertError.value =
       err instanceof Error ? err.message : 'Could not read that article from the archive.'
@@ -192,11 +220,28 @@ async function copyMarkdown() {
 
 /** Publish straight into the wiki when signed in; otherwise copy is the path. */
 async function createPage() {
-  if (!result.value || !auth.agent) return
+  const agent = auth.agent
+  const converted = result.value
+  const wikiUri = lichen.currentWiki?.uri
+  if (!converted || !agent || !wikiUri || publishing.value) return
   publishing.value = true
   publishError.value = ''
   try {
-    const note = await lichen.createNote(auth.agent, title.value, result.value.markdown)
+    let content = converted.markdown
+    const blobs: Array<Record<string, unknown>> = []
+    if (sourceIsZim.value) {
+      const images = [...new Set(converted.imageUrls.filter((url) => /^data:image\/(?:jpeg|png|webp|gif);base64,/.test(url)))]
+      for (const url of images) {
+        const data = await fetch(url).then((response) => response.blob())
+        const image = await uploadBlob(agent, new File([data], 'archive-image', { type: data.type }))
+        const ref = blobRefToJson(image.blob)
+        if (!ref) throw new Error('The image upload returned no blob reference.')
+        blobs.push(ref)
+        content = content.replaceAll(url, `/blob/${agent.assertDid}/${image.ref}`)
+      }
+    }
+    if (lichen.currentWiki?.uri !== wikiUri || auth.agent !== agent) return
+    const note = await lichen.createNote(agent, title.value, content, blobs)
     await router.push(`/@${handle.value}/${wikiSlug.value}/${note.slug}`)
   } catch (err) {
     publishError.value = err instanceof Error ? err.message : 'Could not create the page.'
@@ -236,12 +281,12 @@ async function createPage() {
           ref="fileInput"
           class="file-input"
           type="file"
-          accept=".zim,.html,.htm,.txt,.md"
+          accept=".zim,.html,.htm,.txt,.md,.markdown"
           @change="onFileChange"
         />
         <strong>{{ readingFile ? 'Reading file…' : 'Drop a file here' }}</strong>
         <span class="muted">
-          .zim archives (Kiwix Wikipedia, wiki.gg mirrors), saved .html pages, or .txt exports —
+          Kiwix .zim archives, Markdown .md files, saved .html pages, or .txt exports —
           or click to choose one.
         </span>
       </div>
@@ -252,7 +297,7 @@ async function createPage() {
           <div>
             <strong>{{ zim.fileName }}</strong>
             <span class="muted">
-              · {{ zimArticleCount.toLocaleString() }} articles of
+              · <template v-if="zimArticleCount != null">{{ zimArticleCount.toLocaleString() }} articles of </template>
               {{ zimEntryCount.toLocaleString() }} entries
             </span>
           </div>
@@ -281,7 +326,9 @@ async function createPage() {
             </button>
           </li>
         </ul>
-        <p v-if="!zimArticles.length" class="muted zim-empty">No articles match that search.</p>
+        <p v-if="searchingZim" class="muted zim-empty" role="status">Searching the archive…</p>
+        <p v-else-if="zimSearchError" class="error-text" role="alert">{{ zimSearchError }}</p>
+        <p v-else-if="!zimArticles.length" class="muted zim-empty">No articles match that search.</p>
       </section>
 
       <label class="field-label" for="import-input">Or paste a URL, text, wikitext or HTML</label>

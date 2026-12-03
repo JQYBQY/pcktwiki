@@ -1,0 +1,71 @@
+{
+	"lexicon": 1,
+	"id": "wiki.lichen.noteSnapshot",
+	"defs": {
+		"main": {
+			"type": "record",
+			"description": "A contributor's full copy of a note as they last saved it. Revisions define the note. The rkey is the note's rkey.",
+			"key": "tid",
+			"record": {
+				"type": "object",
+				"required": [
+					"noteRef",
+					"wikiRef",
+					"slug",
+					"title",
+					"content",
+					"atRevision",
+					"createdAt"
+				],
+				"properties": {
+					"noteRef": {
+						"type": "string",
+						"format": "at-uri",
+						"description": "AT-URI of the note record."
+					},
+					"wikiRef": {
+						"type": "string",
+						"format": "at-uri",
+						"description": "AT-URI of the note's wiki record."
+					},
+					"slug": {
+						"type": "string",
+						"maxGraphemes": 256,
+						"maxLength": 2560,
+						"description": "The note's slug."
+					},
+					"title": {
+						"type": "string",
+						"maxGraphemes": 256,
+						"maxLength": 2560,
+						"description": "The note's title at atRevision."
+					},
+					"status": {
+						"type": "string",
+						"maxLength": 32,
+						"knownValues": [
+							"live",
+							"deleted"
+						],
+						"description": "The note's status at atRevision. A copy that leaves it out is of a live note."
+					},
+					"content": {
+						"type": "string",
+						"maxLength": 1000000,
+						"description": "The note's whole body at atRevision."
+					},
+					"atRevision": {
+						"type": "string",
+						"format": "at-uri",
+						"description": "AT-URI of the head revision when this copy was saved."
+					},
+					"createdAt": {
+						"type": "string",
+						"format": "datetime",
+						"description": "When this copy was saved."
+					}
+				}
+			}
+		}
+	}
+}

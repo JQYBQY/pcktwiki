@@ -46,6 +46,7 @@ function rewriteArticleLinks(doc: Document, articlePath: string): void {
     if (!href || href.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(href)) continue
     try {
       const url = new URL(href, `${ZIM_ORIGIN}/${articlePath}`)
+      if (url.origin !== ZIM_ORIGIN) continue
       const path = decodeURIComponent(url.pathname).replace(/^\/+/, '')
       const title = path.replace(/^(?:A|C|I)\//, '').split('/').pop()
       if (!title) continue
@@ -82,7 +83,7 @@ export async function convertZimArticle(
     img.removeAttribute('srcset')
     img.removeAttribute('sizes')
 
-    if (!src || src.startsWith('data:') || /^https?:/i.test(src)) {
+    if (!src || src.startsWith('data:') || /^(?:https?:)?\/\//i.test(src)) {
       // Mini ZIMs replace artwork with inline SVG alt-text placeholders; they
       // carry no picture, so drop them instead of bloating the note.
       if (src.startsWith('data:')) dropImage(img)
@@ -94,8 +95,8 @@ export async function convertZimArticle(
       continue
     }
 
-    const resource = await zim.readResource(resolveZimMediaPath(article.path, src))
-    if (!resource || !resource.mimeType.startsWith('image/')) {
+    const resource = await zim.readResource(resolveZimMediaPath(article.path, src)).catch(() => null)
+    if (!resource || !/^image\/(?:jpeg|png|webp|gif)$/.test(resource.mimeType)) {
       dropImage(img)
       skipped += 1
       continue
@@ -116,7 +117,7 @@ export async function convertZimArticle(
 
   if (embedded) {
     warnings.push(
-      `${embedded} image${embedded === 1 ? '' : 's'} embedded from the archive. Re-upload them to your PDS if you want them to live outside the note.`,
+      `${embedded} image${embedded === 1 ? '' : 's'} from the archive will be uploaded with the page.`,
     )
   }
   if (skipped) {
@@ -136,5 +137,6 @@ export async function convertZimArticle(
     title: result.title || article.title,
     sourceName: `ZIM · ${zim.fileName}`,
     sourceUrl: article.path,
+    markdown: `${result.markdown.trimEnd()}\n\n---\n\nImported from the Kiwix archive \`${zim.fileName.replaceAll('\`', '')}\`.\n`,
   }
 }

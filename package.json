@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "workspaces": ["packages/atproto", "packages/wiki", "packages/publishing"],
   "overrides": {
     "workbox-build": {
       "glob": "^14.0.7"
@@ -15,13 +16,17 @@
     "test:watch": "vitest",
     "build:mirrors": "node scripts/build-wiki-mirror.mjs",
     "preview": "vite preview",
-    "postinstall": "node scripts/build-silkdown.mjs",
-    "prebuild": "node scripts/build-silkdown.mjs",
-    "predev": "node scripts/build-silkdown.mjs",
-    "pretest": "node scripts/build-silkdown.mjs",
+    "build:libs": "tsc -b packages/atproto packages/wiki packages/publishing",
+    "postinstall": "node scripts/build-silkdown.mjs && npm run build:libs",
+    "prebuild": "node scripts/build-silkdown.mjs && npm run build:libs",
+    "predev": "node scripts/build-silkdown.mjs && npm run build:libs",
+    "pretest": "node scripts/build-silkdown.mjs && npm run build:libs",
     "build:featured": "node scripts/build-featured-snapshot.mjs"
   },
   "dependencies": {
+    "@pocket-app/atproto": "0.1.0",
+    "@pocket-app/wiki": "0.1.0",
+    "@pocket-app/publishing": "0.1.0",
     "@atcute/jetstream": "^2.0.0",
     "@atcute/tid": "^1.1.2",
     "@atproto/api": "^0.20.11",
@@ -39,7 +44,6 @@
     "diff-match-patch": "^1.0.5",
     "dompurify": "^3.4.8",
     "fflate": "^0.8.3",
-    "fzstd": "^0.1.1",
     "idb": "^8.0.3",
     "markdown-it": "^14.2.0",
     "motion-v": "^2.3.0",

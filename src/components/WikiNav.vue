@@ -9,6 +9,7 @@ import {
 } from 'vue'
 import type { LichenNoteWithContent } from '@/types/lichen'
 import { RouterLink } from 'vue-router'
+import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
@@ -52,6 +53,8 @@ const hiddenNotes = computed(() =>
 const reorderable = computed(
   () => Boolean(props.canManage) && editMode.active.value,
 )
+const lichenSidebar = computed(() => props.sidebarOrder === undefined && !reorderable.value
+  ? props.notes.find((note) => note.slug === '_sidebar')?.content : undefined)
 
 const basePath = computed(
   () => `/@${encodeURIComponent(props.ownerHandle)}/${encodeURIComponent(props.wikiSlug)}`,
@@ -245,7 +248,11 @@ onUnmounted(() => {
 
     <!-- Wikipedia renders sidebar sections as a plain heading over a link
          list — no collapsible button chrome, on desktop or mobile. -->
-    <section class="wiki-nav-pages">
+    <MarkdownRenderer v-if="lichenSidebar" class="lichen-sidebar"
+      :source="lichenSidebar" :wiki-slug="wikiSlug" :owner-handle="ownerHandle"
+      :owner-did="lichen.currentWiki?.ownerDid" :wiki-notes="notes"
+    />
+    <section v-else class="wiki-nav-pages">
       <h2 class="wiki-nav-heading">Pages</h2>
       <div
         ref="navListRef"

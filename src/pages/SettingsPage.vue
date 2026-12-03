@@ -261,11 +261,28 @@ async function checkDomainDns() {
   }
 }
 
-async function exportWiki() {
-  if (!lichen.currentWiki) return
-  await downloadWikiExport(lichen.currentWiki, lichen.notes, lichen.revisions, {
-    ownerHandle: handle.value,
-  })
+const exporting = ref<'backup' | 'zim' | 'obsidian' | null>(null)
+const exportError = ref('')
+
+async function exportWiki(format: 'backup' | 'zim' | 'obsidian' = 'backup') {
+  const wiki = lichen.currentWiki
+  if (!wiki || exporting.value) return
+  exporting.value = format
+  exportError.value = ''
+  try {
+    const notes = [...lichen.notes]
+    if (format === 'backup') {
+      await downloadWikiExport(wiki, notes, lichen.revisions, { ownerHandle: handle.value })
+    } else {
+      const { downloadObsidianVault, downloadZimWiki } = await import('@/lib/export/wiki-portable')
+      if (format === 'obsidian') await downloadObsidianVault(wiki, notes)
+      else await downloadZimWiki(wiki, notes, handle.value)
+    }
+  } catch (error) {
+    exportError.value = error instanceof Error ? error.message : 'Could not export this wiki.'
+  } finally {
+    exporting.value = null
+  }
 }
 
 async function saveTheme() {
@@ -519,18 +536,25 @@ async function purgeWikiNow() {
       </section>
 
       <section v-if="canManageWiki" class="card section">
-        <h2>Backup</h2>
+        <h2>Import and export</h2>
         <p class="muted">
           Full export includes pages, images, header links and icons, top navbar links,
           subheader links and icons, header image, theme, plus a browsable
           <code>site/</code> folder. Import into this wiki or restore on another account.
         </p>
         <div class="backup-actions">
-          <button type="button" class="btn btn-secondary" @click="exportWiki">
-            Export full backup
+          <button type="button" class="btn btn-secondary" :disabled="!!exporting" @click="exportWiki('backup')">
+            {{ exporting === 'backup' ? 'Exporting…' : 'Export full backup' }}
+          </button>
+          <button type="button" class="btn btn-secondary" :disabled="!!exporting" @click="exportWiki('obsidian')">
+            {{ exporting === 'obsidian' ? 'Exporting…' : 'Export Obsidian vault' }}
+          </button>
+          <button type="button" class="btn btn-secondary" :disabled="!!exporting" @click="exportWiki('zim')">
+            {{ exporting === 'zim' ? 'Exporting…' : 'Export Kiwix ZIM' }}
           </button>
           <WikiImportButton />
         </div>
+        <p v-if="exportError" class="error-text" role="alert">{{ exportError }}</p>
       </section>
 
       <WikiMediaLibrary :notes="lichen.notes" :can-edit="canManageWiki" />

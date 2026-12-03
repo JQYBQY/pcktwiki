@@ -12,6 +12,7 @@ export function articleNotesForSidebar(
 ): LichenNoteWithContent[] {
   const bySlug = new Map<string, LichenNoteWithContent>()
   for (const note of notes) {
+    if (note.slug === '_sidebar') continue
     if (isTalkSlug(note.slug) || isBranchSlug(note.slug)) continue
     if (!bySlug.has(note.slug)) bySlug.set(note.slug, note)
   }

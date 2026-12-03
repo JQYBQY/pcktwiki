@@ -283,7 +283,10 @@ export async function parseWikiZip(
   const unzipped = unzipSync(buffer)
 
   const manifestRaw = unzipped['manifest.json']
-  if (!manifestRaw) throw new Error('Invalid bundle: missing manifest.json')
+  if (!manifestRaw) {
+    const { parseMarkdownVault } = await import('@/lib/import/markdown')
+    return parseMarkdownVault(unzipped, file.name.replace(/(?:\.obsidian)?\.zip$/i, ''))
+  }
   const manifest = JSON.parse(strFromU8(manifestRaw)) as WikiBundleManifest
 
   const chromeRaw = unzipped['wiki.json']

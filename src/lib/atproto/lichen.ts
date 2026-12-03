@@ -1,5 +1,6 @@
 import type { Agent } from '@atproto/api'
 import * as TID from '@atcute/tid'
+import { parseAtRecordUri, repoRecords } from '@pocket-app/atproto'
 import { blobRefToJson } from '@/lib/atproto/blobs'
 import { COLLECTIONS } from '@/lib/lichen/collections'
 import { createDiff } from '@/lib/lichen/diff'
@@ -138,6 +139,9 @@ function mapWikiRecordFields(
     fontFamily: value.fontFamily as string | undefined,
     layoutWidth: value.layoutWidth as LichenWikiRecord['layoutWidth'],
     createdAt: String(value.createdAt ?? new Date().toISOString()),
+    homeSlug: typeof value.homeSlug === 'string' ? value.homeSlug : undefined,
+    translations: Array.isArray(value.translations) ? value.translations.filter((item): item is string =>
+      typeof item === 'string' && parseAtRecordUri(item)?.collection === COLLECTIONS.wiki) : undefined,
     forkedFrom: value.forkedFrom as string | undefined,
     forkedAt: value.forkedAt as string | undefined,
     headerLinks: mapHeaderLinks(value.headerLinks),
@@ -157,24 +161,9 @@ export async function listRecords<T>(
   map: (uri: string, cid: string, rkey: string, value: RecordValue) => T,
 ): Promise<T[]> {
   const items: T[] = []
-  let cursor: string | undefined
-
-  do {
-    const response = await agent.com.atproto.repo.listRecords({
-      repo: did,
-      collection,
-      limit: 100,
-      cursor,
-    })
-
-    for (const record of response.data.records) {
-      items.push(
-        map(record.uri, record.cid ?? '', record.uri.split('/').pop() ?? '', record.value as RecordValue),
-      )
-    }
-
-    cursor = response.data.cursor
-  } while (cursor)
+  for await (const record of repoRecords(agent, did, collection)) {
+    items.push(map(record.uri, record.cid ?? '', record.uri.split('/').pop() ?? '', record.value as RecordValue))
+  }
 
   return items
 }
@@ -204,7 +193,11 @@ export async function getWikiBySlug(
 }
 
 export async function listNotes(agent: Agent, did: string): Promise<LichenNoteRecord[]> {
-  return listRecords(agent, did, COLLECTIONS.note, (uri, cid, _rkey, value) => ({
+  return listRecords(agent, did, COLLECTIONS.note, (uri, cid, _rkey, value) => mapNote(uri, cid, value))
+}
+
+function mapNote(uri: string, cid: string, value: RecordValue): LichenNoteRecord {
+  return {
     uri,
     cid,
     slug: String(value.slug ?? ''),
@@ -216,11 +209,32 @@ export async function listNotes(agent: Agent, did: string): Promise<LichenNoteRe
     createdAt: String(value.createdAt ?? new Date().toISOString()),
     // Prefer subheaderLinks; fall back to briefly-used headerLinks on notes.
     subheaderLinks: mapHeaderLinks(value.subheaderLinks ?? value.headerLinks),
-  }))
+  }
+}
+
+export async function readNoteRecord(agent: Agent, uri: string): Promise<LichenNoteRecord | null> {
+  const ref = parseAtRecordUri(uri)
+  if (ref?.collection !== COLLECTIONS.note) return null
+  const { data } = await agent.com.atproto.repo.getRecord({ repo: ref.did, collection: ref.collection, rkey: ref.rkey })
+  return mapNote(data.uri, data.cid ?? '', data.value as RecordValue)
 }
 
 export async function listRevisions(agent: Agent, did: string): Promise<LichenRevisionRecord[]> {
-  return listRecords(agent, did, COLLECTIONS.noteRevision, (uri, cid, _rkey, value) => ({
+  const [revisions, snapshots] = await Promise.all([
+    listRecords(agent, did, COLLECTIONS.noteRevision, (uri, cid, _rkey, value) => mapRevision(uri, cid, value)),
+    listRecords(agent, did, COLLECTIONS.noteSnapshot, (_uri, _cid, _rkey, value) => value).catch(() => []),
+  ])
+  const byRevision = new Map(revisions.map((revision) => [revision.uri, revision]))
+  for (const entry of snapshots) {
+    if (typeof entry.atRevision !== 'string' || typeof entry.content !== 'string') continue
+    const revision = byRevision.get(entry.atRevision)
+    if (revision && revision.noteRef === entry.noteRef) revision.snapshot ??= entry.content
+  }
+  return revisions
+}
+
+function mapRevision(uri: string, cid: string, value: RecordValue): LichenRevisionRecord {
+  return {
     uri,
     cid,
     noteRef: String(value.noteRef ?? ''),
@@ -228,12 +242,21 @@ export async function listRevisions(agent: Agent, did: string): Promise<LichenRe
     diff: String(value.diff ?? ''),
     diffFormat: String(value.diffFormat ?? 'diff-match-patch'),
     message: value.message as string | undefined,
+    title: typeof value.title === 'string' ? value.title : undefined,
+    status: value.status === 'live' || value.status === 'deleted' ? value.status : undefined,
     snapshot: typeof value.snapshot === 'string' ? value.snapshot : undefined,
     createdAt: String(value.createdAt ?? new Date().toISOString()),
     blobs: Array.isArray(value.blobs)
       ? (value.blobs as Array<Record<string, unknown>>)
       : undefined,
-  }))
+  }
+}
+
+export async function readRevisionRecord(agent: Agent, uri: string): Promise<LichenRevisionRecord | null> {
+  const ref = parseAtRecordUri(uri)
+  if (ref?.collection !== COLLECTIONS.noteRevision) return null
+  const { data } = await agent.com.atproto.repo.getRecord({ repo: ref.did, collection: ref.collection, rkey: ref.rkey })
+  return mapRevision(data.uri, data.cid ?? '', data.value as RecordValue)
 }
 
 /**
@@ -268,21 +291,11 @@ export async function listRecentRevisions(
     })
     for (const record of response.data.records) {
       const value = record.value as RecordValue
-      const noteRef = String(value.noteRef ?? '')
-      const mapped: LichenRevisionRecord = {
-        uri: record.uri,
-        cid: record.cid ?? '',
-        noteRef,
-        parentRevision: value.parentRevision as string | undefined,
-        diff: String(value.diff ?? ''),
-        diffFormat: String(value.diffFormat ?? 'diff-match-patch'),
-        message: value.message as string | undefined,
-        snapshot: typeof value.snapshot === 'string' ? value.snapshot : undefined,
-        createdAt: String(value.createdAt ?? new Date().toISOString()),
-      }
+      const mapped = mapRevision(record.uri, record.cid ?? '', value)
+      const noteRef = mapped.noteRef
       records.push(mapped)
       notesSeen.add(noteRef)
-      if (mapped.snapshot !== undefined || !mapped.parentRevision) snapshotSeen.add(noteRef)
+      if (mapped.snapshot !== undefined || mapped.diffFormat === 'full-text' || !mapped.parentRevision) snapshotSeen.add(noteRef)
     }
     cursor = response.data.cursor
     if (!cursor) {
@@ -506,9 +519,11 @@ export async function writeRevisionRecord(
   withSnapshot = false,
   /** Blobs referenced by this revision's markdown (keeps getBlob working). */
   blobs?: Array<Record<string, unknown>>,
+  title?: string,
 ): Promise<LichenRevisionRecord> {
   const createdAt = new Date().toISOString()
-  const diff = createDiff(oldContent, newContent)
+  const diff = withSnapshot ? newContent : createDiff(oldContent, newContent)
+  const diffFormat = withSnapshot ? 'full-text' : 'diff-match-patch'
   const snapshot = withSnapshot ? newContent : undefined
   const blobRecords = (blobs ?? [])
     .map((item) => blobRefToJson(item))
@@ -516,11 +531,11 @@ export async function writeRevisionRecord(
   const record = typedRecord(COLLECTIONS.noteRevision, {
     noteRef,
     diff,
-    diffFormat: 'diff-match-patch',
+    diffFormat,
     createdAt,
     ...(parentRevision ? { parentRevision } : {}),
     ...(message ? { message } : {}),
-    ...(snapshot !== undefined ? { snapshot } : {}),
+    ...(title ? { title } : {}),
     ...(blobRecords.length ? { blobs: blobRecords } : {}),
   })
 
@@ -537,8 +552,9 @@ export async function writeRevisionRecord(
     noteRef,
     parentRevision: parentRevision ?? undefined,
     diff,
-    diffFormat: 'diff-match-patch',
+    diffFormat,
     message,
+    title,
     snapshot,
     createdAt,
   }
@@ -555,7 +571,7 @@ export async function writeVerbatimRevision(
     LichenRevisionRecord,
     'noteRef' | 'diff' | 'diffFormat' | 'createdAt'
   > &
-    Partial<Pick<LichenRevisionRecord, 'parentRevision' | 'message' | 'snapshot'>>,
+    Partial<Pick<LichenRevisionRecord, 'parentRevision' | 'message' | 'snapshot' | 'title' | 'status'>>,
   rkey = TID.now().toString(),
   repoDid?: string,
 ): Promise<LichenRevisionRecord> {
@@ -567,6 +583,8 @@ export async function writeVerbatimRevision(
     ...(revision.parentRevision ? { parentRevision: revision.parentRevision } : {}),
     ...(revision.message ? { message: revision.message } : {}),
     ...(revision.snapshot !== undefined ? { snapshot: revision.snapshot } : {}),
+    ...(revision.title ? { title: revision.title } : {}),
+    ...(revision.status ? { status: revision.status } : {}),
   })
 
   const response = await agent.com.atproto.repo.putRecord({
@@ -585,6 +603,8 @@ export async function writeVerbatimRevision(
     diffFormat: revision.diffFormat,
     message: revision.message,
     snapshot: revision.snapshot,
+    title: revision.title,
+    status: revision.status,
     createdAt: revision.createdAt,
   }
 }
@@ -777,6 +797,8 @@ function wikiRecordFields(wiki: LichenWikiRecord): RecordValue {
     language: wiki.language,
     createdAt: wiki.createdAt,
     ...(wiki.description ? { description: wiki.description } : {}),
+    ...(wiki.homeSlug ? { homeSlug: wiki.homeSlug } : {}),
+    ...(wiki.translations ? { translations: wiki.translations } : {}),
     ...(wiki.theme ? { theme: wiki.theme } : {}),
     ...(wiki.accentColor ? { accentColor: wiki.accentColor } : {}),
     ...(wiki.bgColor ? { bgColor: wiki.bgColor } : {}),

@@ -174,7 +174,7 @@ async function runImport() {
     type="button"
     class="btn btn-ghost btn-sm"
     :disabled="loadingBundle || importing"
-    title="Import pages from a .pcktwiki.zip backup into this wiki"
+    title="Import a wiki backup or a ZIP of Markdown and attachments"
     @click="openDialog"
   >
     {{ loadingBundle ? 'Reading…' : 'Import' }}
@@ -301,7 +301,7 @@ async function runImport() {
       </template>
 
       <p v-else class="muted import-empty">
-        Choose a <code>.pcktwiki.zip</code> export to pick pages from.
+        Choose a wiki backup, Obsidian vault ZIP or ZIP of Markdown files.
       </p>
 
       <p v-if="errorText" class="error-text">{{ errorText }}</p>

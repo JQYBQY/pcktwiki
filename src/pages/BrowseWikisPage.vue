@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import WikiAvatar from '@/components/WikiAvatar.vue'
 import GuestFeedList from '@/components/guest-feed/GuestFeedList.vue'
 import { useGuestFeed } from '@/composables/useGuestFeed'
@@ -8,10 +8,12 @@ import GlobalWikiSearch from '@/components/GlobalWikiSearch.vue'
 import { wikiPath } from '@/data/featured-wikis'
 import { useFeaturedWikis } from '@/composables/useFeaturedWikis'
 import { useWatchlist } from '@/composables/useWatchlist'
-import { discoverRecentWikis, type DiscoveredWiki } from '@/lib/constellation/wiki-discovery'
 import {
+  getCachedWikiDirectory,
+  loadIndexedLichenWikis,
   loadDirectoryStats,
   loadWikiDirectory,
+  mergeWikiDiscoveries,
   type DirectoryWiki,
 } from '@/lib/lichen/wiki-directory'
 import { listBookmarks } from '@/lib/lichen/bookmarks'
@@ -24,20 +26,30 @@ import { useAuthStore } from '@/stores/auth'
  * right rail of ways in (hot, fresh, subscribed, starred).
  */
 
-type ExploreChip = 'explore' | 'hot' | 'fresh' | 'featured'
+type ExploreChip = 'explore' | 'hot' | 'fresh' | 'featured' | 'blogs' | 'following'
+const BlogDiscovery = defineAsyncComponent(() => import('@/components/BlogDiscovery.vue'))
 
 const { stats, sortedWikis } = useFeaturedWikis()
 const auth = useAuthStore()
 const router = useRouter()
-const chip = ref<ExploreChip>('explore')
+const route = useRoute()
+const chip = computed<ExploreChip>(() =>
+  CHIPS.find((item) => item.id === route.query.tab)?.id ?? 'explore',
+)
+const blogTab = computed(() => chip.value === 'blogs' || chip.value === 'following')
+const visibleCount = ref(18)
 
 const guestFeed = useGuestFeed()
 const { wikis: subscribedWikis, sync: syncWatchlist } = useWatchlist()
 
-const discovered = ref<DiscoveredWiki[]>([])
-const directory = ref<DirectoryWiki[]>([])
+const directWikis = ref<DirectoryWiki[]>(getCachedWikiDirectory() ?? [])
+const indexedWikis = ref<DirectoryWiki[]>([])
+const searchedWikis = ref<DirectoryWiki[]>([])
+const directory = computed(() => mergeWikiDiscoveries(indexedWikis.value, directWikis.value))
 const directoryStats = ref<Record<string, { notes: number; lastActivity: string | null }>>({})
 const directoryLoading = ref(false)
+const directoryError = ref(false)
+let directoryRequested = false
 const search = ref('')
 const remixing = ref('')
 const remixDone = ref('')
@@ -49,37 +61,36 @@ const today = new Date().toLocaleDateString(undefined, {
   day: 'numeric',
 })
 
-onMounted(() => {
-  void guestFeed.load()
-  void discoverRecentWikis().then((items) => {
-    discovered.value = items
-  })
-  void loadLiveDirectory()
-  void syncWatchlist()
-  if (auth.agent && auth.did) {
-    void listBookmarks(auth.agent, auth.did)
-      .then((rows) => {
-        starred.value = rows.map((row) => ({
-          uri: row.uri,
-          wikiRef: row.wikiRef,
-        }))
-      })
-      .catch(() => {})
-  }
-})
+void syncWatchlist()
+watch(() => auth.agent, async (agent) => {
+  starred.value = []
+  if (!agent) return
+  const rows = await listBookmarks(agent, agent.assertDid).catch(() => [])
+  if (auth.agent === agent) starred.value = rows
+}, { immediate: true })
 
 async function loadLiveDirectory() {
   directoryLoading.value = true
+  directoryError.value = false
+  const index = loadIndexedLichenWikis().then((wikis) => {
+    indexedWikis.value = wikis
+    return true
+  }).catch(() => false)
   try {
     const wikis = await loadWikiDirectory()
-    directory.value = wikis
-    const dids = [...new Set(wikis.map((w) => w.did).filter(Boolean))]
+    directWikis.value = wikis
+    await index
+    const dids = [...new Set(directory.value.filter((wiki) => !wiki.lastActivity).map((wiki) => wiki.did).filter(Boolean))]
     directoryStats.value = await loadDirectoryStats(dids)
   } catch {
-    // the directory simply stays empty on failure
+    directoryError.value = !await index
   } finally {
     directoryLoading.value = false
   }
+}
+
+function wikiActivity(wiki: DirectoryWiki) {
+  return wiki.lastActivity ?? directoryStats.value[wiki.did]?.lastActivity ?? ''
 }
 
 function relativeTime(iso: string | null | undefined): string {
@@ -122,7 +133,7 @@ const dailyIntro = computed(() => {
 const hotCount = computed(
   () =>
     directory.value.filter((wiki) => {
-      const at = directoryStats.value[wiki.did]?.lastActivity
+      const at = wikiActivity(wiki)
       return !!at && Date.now() - Date.parse(at) < 7 * 86_400_000
     }).length,
 )
@@ -140,13 +151,52 @@ const CHIPS: Array<{ id: ExploreChip; label: string; icon: string; count: () => 
   { id: 'hot', label: 'Hot', icon: '🔥', count: () => hotCount.value },
   { id: 'fresh', label: 'Fresh', icon: '✦', count: () => freshCount.value },
   { id: 'featured', label: 'Featured', icon: '⭐', count: () => sortedWikis.value.length },
+  { id: 'blogs', label: 'Blogs', icon: '✎', count: () => 0 },
+  { id: 'following', label: 'Following', icon: '＋', count: () => 0 },
 ]
+
+watch(chip, (tab) => {
+  visibleCount.value = 18
+  if (tab === 'explore') void guestFeed.load()
+  if (!blogTab.value && tab !== 'featured' && !directoryRequested) {
+    directoryRequested = true
+    void loadLiveDirectory()
+  }
+}, { immediate: true })
+watch([search, chip], ([value, tab], _, onCleanup) => {
+  visibleCount.value = 18
+  searchedWikis.value = []
+  const query = value.trim()
+  if (tab !== 'explore' || query.length < 2) return
+  const controller = new AbortController()
+  const timer = setTimeout(() => {
+    void loadIndexedLichenWikis(query, controller.signal).then((wikis) => {
+      if (!controller.signal.aborted) searchedWikis.value = wikis
+    }).catch(() => {})
+  }, 250)
+  onCleanup(() => { clearTimeout(timer); controller.abort() })
+})
+
+function selectTab(id: ExploreChip) {
+  void router.replace({ query: { ...route.query, tab: id === 'explore' ? undefined : id } })
+}
 
 /* -------------------------------- Directory ------------------------------- */
 
 const allWikis = computed(() => {
   const query = search.value.trim().toLowerCase()
-  let rows = directory.value.filter((wiki) => {
+  const source: DirectoryWiki[] = chip.value === 'featured' ? sortedWikis.value.map((wiki) => ({
+    did: '',
+    handle: wiki.handle,
+    slug: wiki.slug,
+    name: wiki.name,
+    description: wiki.description,
+    pdsHost: '',
+    accentColor: wiki.accentColor,
+    createdAt: wiki.createdAt ?? '',
+    noteCount: wiki.noteCount,
+  })) : mergeWikiDiscoveries([...indexedWikis.value, ...searchedWikis.value], directWikis.value)
+  let rows = source.filter((wiki) => {
     if (!query) return true
     return (
       wiki.name.toLowerCase().includes(query) ||
@@ -158,31 +208,21 @@ const allWikis = computed(() => {
   if (chip.value === 'hot') {
     rows = rows
       .filter((wiki) => {
-        const at = directoryStats.value[wiki.did]?.lastActivity
-        return !!at && Date.now() - Date.parse(at) < 30 * 86_400_000
+        const at = wikiActivity(wiki)
+        return !!at && Date.now() - Date.parse(at) < 7 * 86_400_000
       })
       .sort(
         (a, b) =>
-          (directoryStats.value[b.did]?.notes ?? 0) -
-          (directoryStats.value[a.did]?.notes ?? 0),
+          (b.noteCount ?? directoryStats.value[b.did]?.notes ?? 0) -
+          (a.noteCount ?? directoryStats.value[a.did]?.notes ?? 0),
       )
   } else if (chip.value === 'fresh') {
-    rows = [...rows].sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
-  } else if (chip.value === 'featured') {
-    rows = sortedWikis.value.map((wiki) => ({
-      did: '',
-      handle: wiki.handle,
-      slug: wiki.slug,
-      name: wiki.name,
-      description: wiki.description,
-      pdsHost: '',
-      accentColor: wiki.accentColor,
-      createdAt: wiki.createdAt ?? '',
-    }))
-  } else {
+    rows = rows.filter((wiki) => Date.now() - Date.parse(wiki.createdAt) < 30 * 86_400_000)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  } else if (chip.value === 'explore') {
     rows = rows.sort((a, b) => {
-      const aAt = directoryStats.value[a.did]?.lastActivity ?? ''
-      const bAt = directoryStats.value[b.did]?.lastActivity ?? ''
+      const aAt = wikiActivity(a)
+      const bAt = wikiActivity(b)
       return bAt.localeCompare(aAt) || a.name.localeCompare(b.name)
     })
   }
@@ -244,34 +284,34 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
 <template>
   <div class="explore">
     <div class="explore-inner">
-      <div class="explore-main" data-kb-section aria-label="Explore wikis">
-        <div class="explore-chip-row">
-          <div class="explore-chips" role="tablist" aria-label="Explore sections">
+        <nav class="explore-chip-row" aria-label="Explore sections">
+          <div class="explore-chips">
             <button
               v-for="item in CHIPS"
               :key="item.id"
               type="button"
               class="explore-chip"
               :class="{ active: chip === item.id }"
-              role="tab"
-              :aria-selected="chip === item.id"
-              @click="chip = item.id"
+              :aria-pressed="chip === item.id"
+              @click="selectTab(item.id)"
             >
               <span class="explore-chip-icon" aria-hidden="true">{{ item.icon }}</span>
               {{ item.label }}
               <span v-if="item.count()" class="explore-chip-count">{{ item.count() }}</span>
             </button>
           </div>
-          <GlobalWikiSearch class="explore-search" input-id="explore-search" />
-        </div>
+        </nav>
+      <GlobalWikiSearch v-if="!blogTab" class="explore-search" input-id="explore-search" />
+      <div class="explore-main" data-kb-section aria-label="Explore wikis and blogs">
+        <BlogDiscovery v-if="blogTab" :mode="chip === 'following' ? 'following' : 'discover'" />
+        <template v-else>
 
         <!-- Wiki of the day -->
-        <section v-if="wikiOfTheDay" class="daily" aria-label="Wiki of the day">
+        <section v-if="chip === 'explore' && wikiOfTheDay" class="daily" aria-label="Wiki of the day">
           <div class="daily-head">
             <h1 class="daily-title">Wiki of the day</h1>
             <span class="daily-date">{{ today }}</span>
           </div>
-          <p class="daily-sub">A wiki worth your time today</p>
           <article
             class="daily-card"
             :style="{ '--daily-accent': wikiOfTheDay.accentColor }"
@@ -290,7 +330,7 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
                   Wiki
                 </span>
                 <span class="daily-updated">
-                  {{ dailyIntro ? '' : '' }}updated {{ relativeTime(wikiOfTheDay.updatedAt) }}
+                  Updated {{ relativeTime(wikiOfTheDay.updatedAt) }}
                 </span>
               </div>
               <h2 class="daily-name">
@@ -329,11 +369,10 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
         </section>
 
         <!-- From the community -->
-        <section class="community" aria-label="From the community">
+        <section v-if="chip === 'explore'" class="community" aria-label="From the community">
           <div class="section-head">
             <h2 class="section-title">From the community</h2>
           </div>
-          <p class="section-sub">What's landing on pckt right now</p>
           <div v-if="guestFeed.loading.value" class="muted section-loading">
             Loading community activity…
           </div>
@@ -361,22 +400,26 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
                   ? 'Newest wikis — created in the last month'
                   : chip === 'featured'
                     ? 'Hand-curated starting points'
-                    : 'Every public wiki the relay knows about, newest activity first'
+                    : 'Public Lichen wikis found on the AT Protocol network'
             }}
           </p>
           <input
             v-model="search"
             class="input directory-search"
             type="search"
-            placeholder="Search every public wiki on the network…"
+            placeholder="Filter by wiki, author or topic"
             aria-label="Search the wiki directory"
           />
-          <div v-if="directoryLoading" class="muted section-loading">Crawling the network…</div>
+          <p v-if="directoryError && chip !== 'featured'" class="muted" role="status">
+            The live wiki directory could not be loaded.
+            <button class="btn btn-secondary btn-sm" type="button" @click="loadLiveDirectory">Retry</button>
+          </p>
+          <div v-if="directoryLoading && !allWikis.length && chip !== 'featured'" class="muted section-loading" role="status">Loading public wikis…</div>
           <template v-else>
             <p v-if="remixDone" class="muted">{{ remixDone }}</p>
             <p v-if="remixError" class="error-text">{{ remixError }}</p>
             <ul class="directory-grid">
-              <li v-for="wiki in allWikis" :key="`${wiki.handle}-${wiki.slug}`">
+              <li v-for="wiki in allWikis.slice(0, visibleCount)" :key="`${wiki.handle}-${wiki.slug}`">
                 <div class="directory-item">
                   <RouterLink :to="wikiPath(wiki.handle, wiki.slug)" class="directory-item-main">
                     <WikiAvatar
@@ -390,8 +433,9 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
                       <span class="directory-item-name">{{ wiki.name }}</span>
                       <span class="directory-item-meta">
                         @{{ wiki.handle }}
-                        · {{ directoryStats[wiki.did]?.notes ?? 0 }} articles
-                        · updated {{ relativeTime(directoryStats[wiki.did]?.lastActivity) }}
+                        <template v-if="wikiActivity(wiki)">
+                          · Active {{ relativeTime(wikiActivity(wiki)) }}
+                        </template>
                       </span>
                       <span v-if="wiki.description" class="directory-item-desc">{{ wiki.description }}</span>
                     </span>
@@ -411,49 +455,24 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
             <p v-if="!allWikis.length" class="muted">
               {{ search ? `No wikis match “${search}”.` : 'No wikis here yet.' }}
             </p>
+            <button v-if="visibleCount < allWikis.length" class="btn btn-secondary btn-sm more-wikis" type="button" @click="visibleCount += 18">Show more wikis</button>
           </template>
         </section>
+        <BlogDiscovery v-if="chip === 'explore'" mode="preview" />
+        </template>
       </div>
 
       <!-- Right rail -->
       <aside class="explore-rail" aria-label="Explore shortcuts">
         <nav class="rail-nav">
-          <button
-            type="button"
-            class="rail-link"
-            :class="{ active: chip === 'explore' }"
-            @click="chip = 'explore'"
-          >
-            ✳ Explore
-          </button>
-          <button
-            type="button"
-            class="rail-link"
-            :class="{ active: chip === 'hot' }"
-            @click="chip = 'hot'"
-          >
-            🔥 Hot wikis
-          </button>
-          <button
-            type="button"
-            class="rail-link"
-            :class="{ active: chip === 'fresh' }"
-            @click="chip = 'fresh'"
-          >
-            ✦ Fresh wikis
-          </button>
-          <button
-            type="button"
-            class="rail-link"
-            :class="{ active: chip === 'featured' }"
-            @click="chip = 'featured'"
-          >
-            ⭐ Featured
+          <button v-for="item in CHIPS" :key="item.id" type="button" class="rail-link"
+            :class="{ active: chip === item.id }" :aria-pressed="chip === item.id" @click="selectTab(item.id)">
+            <span aria-hidden="true">{{ item.icon }}</span> {{ item.label }}
           </button>
         </nav>
 
         <section class="rail-box">
-          <h3 class="rail-title">Subscribed</h3>
+          <h3 class="rail-title">Watched wikis</h3>
           <ul v-if="subscribedWikis.length" class="rail-list">
             <li v-for="wiki in subscribedWikis.slice(0, 6)" :key="wiki.wikiUri">
               <RouterLink
@@ -491,14 +510,7 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
             <li><strong>{{ stats.contributorCount }}</strong> authors</li>
           </ul>
           <RouterLink to="/wiki/new" class="rail-item rail-item-cta">Create a wiki →</RouterLink>
-          <a
-            href="https://pckt.blog"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="rail-item"
-          >
-            pckt.blog ↗
-          </a>
+          <RouterLink :to="{ name: 'write-blog' }" class="rail-item rail-item-cta">Write a blog post →</RouterLink>
         </section>
       </aside>
     </div>
@@ -517,35 +529,37 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
 }
 
 .explore-inner {
-  max-width: 76rem;
+  max-width: 70rem;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 16rem;
-  gap: 2.5rem;
+  grid-template-columns: minmax(0, 1fr) clamp(15rem, 27%, 19rem);
+  grid-template-areas: 'tabs search' 'main rail';
+  gap: 1.25rem 2rem;
   align-items: start;
 }
 
 .explore-main {
+  grid-area: main;
   min-width: 0;
 }
 
 /* Chips */
 .explore-chip-row {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-bottom: 2rem;
+  grid-area: tabs;
+  min-width: 0;
 }
 
 .explore-chips {
   display: flex;
   gap: 0.5rem;
-  flex-wrap: wrap;
+  overflow-x: auto;
+  padding: 0.125rem 0.125rem 0.5rem;
+  scrollbar-width: thin;
 }
 
 .explore-chip {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 0.4rem;
   padding: 0.45rem 0.85rem;
@@ -585,8 +599,8 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
 }
 
 .explore-search {
-  margin-left: auto;
-  min-width: 12rem;
+  grid-area: search;
+  min-width: 0;
 }
 
 /* Wiki of the day */
@@ -599,6 +613,7 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
   align-items: baseline;
   justify-content: space-between;
   gap: 1rem;
+  margin-bottom: 0.75rem;
 }
 
 .daily-title {
@@ -615,13 +630,6 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
   color: var(--pckt-text-muted);
 }
 
-.daily-sub {
-  margin: 0.15rem 0 1rem;
-  font-family: var(--pckt-font-ui);
-  font-size: 0.875rem;
-  color: var(--pckt-text-muted);
-}
-
 .daily-card {
   overflow: hidden;
   border: 1px solid var(--pckt-border);
@@ -631,12 +639,21 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
 }
 
 .daily-banner {
-  height: 10rem;
+  height: clamp(7rem, 18vw, 13rem);
   background: linear-gradient(
     120deg,
     color-mix(in srgb, var(--daily-accent, var(--pckt-blue)) 55%, transparent),
     color-mix(in srgb, var(--daily-accent, var(--pckt-blue)) 20%, transparent)
   );
+}
+
+.more-wikis {
+  display: block;
+  margin: 1rem auto 0;
+}
+
+.directory + .blog-discovery {
+  margin-top: 3rem;
 }
 
 .daily-body {
@@ -788,6 +805,7 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
 
 /* Right rail */
 .explore-rail {
+  grid-area: rail;
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
@@ -891,9 +909,14 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
   color: var(--pckt-text);
 }
 
-@media (max-width: 960px) {
+@media (max-width: 800px) {
   .explore-inner {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'tabs' 'search' 'main' 'rail';
+  }
+
+  .explore-inner:not(:has(.explore-search)) {
+    grid-template-areas: 'tabs' 'main' 'rail';
   }
 
   .explore-rail {

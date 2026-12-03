@@ -201,6 +201,7 @@ function filterCategories(categories: string[]): string[] {
 interface ParseApiResponse {
   parse?: {
     title?: string
+    revid?: number
     text?: string
     categories?: Array<{ category?: string; '*': string; hidden?: boolean }>
   }
@@ -209,14 +210,16 @@ interface ParseApiResponse {
 
 async function fetchParsedPage(
   source: WikiImportSource,
-): Promise<{ html: string; title: string; categories: string[] }> {
+): Promise<{ html: string; title: string; categories: string[]; revision?: number }> {
   let lastError: unknown = null
+  const oldRevision = new URL(source.articleUrl).searchParams.get('oldid')
+  const page = oldRevision && /^\d+$/.test(oldRevision)
+    ? `oldid=${oldRevision}` : `page=${encodeURIComponent(source.title)}`
 
   for (const apiBase of source.apiBases) {
     const url =
       `${apiBase}?action=parse&format=json&formatversion=2` +
-      `&origin=*&redirects=1&prop=text|displaytitle|categories&cllimit=max&clshow=!hidden&clprop=hidden` +
-      `&page=${encodeURIComponent(source.title)}`
+      `&origin=*&redirects=1&prop=text|displaytitle|categories|revid&${page}`
     try {
       const response = await fetch(url)
       if (!response.ok) {
@@ -239,6 +242,7 @@ async function fetchParsedPage(
         html: data.parse.text,
         title: data.parse.title ?? source.title,
         categories,
+        revision: data.parse.revid,
       }
     } catch (error) {
       lastError = error
@@ -982,12 +986,20 @@ export async function convertWikipediaInput(
   const input = raw.trim()
   const urlInfo = parseWikiUrl(input)
   if (urlInfo) {
-    const { html, title, categories } = await fetchParsedPage(urlInfo)
+    const { html, title, categories, revision } = await fetchParsedPage(urlInfo)
     const result = convertWikipediaHtml(html, title, categories, { origin: urlInfo.origin })
+    const sourceUrl = revision
+      ? `${urlInfo.apiBases[0].replace(/api\.php$/, 'index.php')}?oldid=${revision}`
+      : new URL(urlInfo.articleUrl).href
+    const wiki = urlInfo.siteLabel === 'Wikipedia'
+    const attribution = wiki
+      ? `Adapted from [Wikipedia](<${sourceUrl}>) under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).`
+      : `Adapted from the [source article](<${sourceUrl}>).`
     return {
       ...result,
+      markdown: `${result.markdown.trimEnd()}\n\n---\n\n${attribution}\n`,
       sourceName: urlInfo.siteLabel,
-      sourceUrl: urlInfo.articleUrl,
+      sourceUrl,
     }
   }
   if (looksLikeHtml(input)) {

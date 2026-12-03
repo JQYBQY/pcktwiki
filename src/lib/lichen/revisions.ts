@@ -4,6 +4,8 @@ import { normalizeLF, tryApplyDiff } from '@/lib/lichen/diff'
 export interface NoteContentState {
   content: string
   latestRevisionUri: string | null
+  title?: string
+  status?: LichenRevisionRecord['status']
   /**
    * Revisions whose diff would not apply. Their edits are missing from
    * `content`, so it is not a faithful reconstruction — surface this rather
@@ -34,6 +36,8 @@ export interface ReplayResult {
   content: string
   latestRevisionUri: string | null
   damaged: LichenRevisionRecord[]
+  title?: string
+  status?: LichenRevisionRecord['status']
 }
 
 interface ReplayOptions {
@@ -67,6 +71,8 @@ function replayChain(
   const damaged: LichenRevisionRecord[] = []
   let content = ''
   let latestRevisionUri: string | null = null
+  let title: string | undefined
+  let status: LichenRevisionRecord['status']
 
   let start = 0
   if (options.headOnly) {
@@ -75,6 +81,10 @@ function replayChain(
       start = index
       break
     }
+  }
+  for (let index = 0; index < start; index++) {
+    title = ordered[index].title ?? title
+    status = ordered[index].status ?? status
   }
   for (let index = start; index < ordered.length; index++) {
     const revision = ordered[index]
@@ -85,6 +95,9 @@ function replayChain(
     if (typeof revision.snapshot === 'string') {
       content = normalizeLF(revision.snapshot)
       damaged.length = 0
+    } else if (revision.diffFormat === 'full-text' && !parentMismatch) {
+      content = normalizeLF(revision.diff)
+      damaged.length = 0
     } else if (revision.diffFormat !== 'diff-match-patch' || parentMismatch) {
       damaged.push(revision)
       continue
@@ -94,12 +107,14 @@ function replayChain(
       else content = normalizeLF(next)
     }
 
+    title = revision.title ?? title
+    status = revision.status ?? status
     if (!options.headOnly) states.push({ revision, content })
     latestRevisionUri = revision.uri
     if (options.stopAt && revision.uri === options.stopAt) break
   }
 
-  return { states, content, latestRevisionUri, damaged }
+  return { states, content, latestRevisionUri, damaged, title, status }
 }
 
 /** Replay one note's revisions, reporting anything that would not apply. */
@@ -131,6 +146,8 @@ export function buildNoteContents(
       content: replay.content,
       latestRevisionUri: replay.latestRevisionUri,
       damaged: replay.damaged,
+      title: replay.title,
+      status: replay.status,
     })
   }
 
@@ -138,11 +155,11 @@ export function buildNoteContents(
 }
 
 export function replayNoteHead(noteRef: string, revisions: LichenRevisionRecord[]): NoteContentState {
-  const { content, latestRevisionUri, damaged } = replayNote(noteRef, revisions, {
+  const { content, latestRevisionUri, damaged, title, status } = replayNote(noteRef, revisions, {
     enforceParentChain: true,
     headOnly: true,
   })
-  return { content, latestRevisionUri, damaged }
+  return { content, latestRevisionUri, damaged, title, status }
 }
 
 export function orderRevisions(revisions: LichenRevisionRecord[]): LichenRevisionRecord[] {
@@ -185,6 +202,8 @@ export function attachContentToNotes(
     const damagedUris = state?.damaged.map((revision) => revision.uri) ?? []
     return {
       ...note,
+      title: state?.title ?? note.title,
+      ...(state?.status ? { status: state.status } : {}),
       content: state?.content ?? '',
       latestRevisionUri: state?.latestRevisionUri ?? null,
       ...(damagedUris.length > 0

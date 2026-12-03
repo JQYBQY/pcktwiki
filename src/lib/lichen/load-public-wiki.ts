@@ -9,6 +9,7 @@ import {
 } from '@/lib/lichen/wiki-cache'
 import { assetUrl } from '@/lib/base-url'
 import { isOnline } from '@/lib/offline-queue'
+import { mergeLichenAppViewNotes } from '@/lib/lichen/appview-notes'
 import type { LichenNoteWithContent } from '@/types/lichen'
 
 export type { PublicWikiCacheEntry }
@@ -33,7 +34,7 @@ async function loadMirrorFallback(handle: string, slug: string): Promise<PublicW
 export async function loadPublicWikiData(
   handle: string,
   slug: string,
-  options?: { force?: boolean },
+  options?: { force?: boolean; includeAppView?: boolean },
 ): Promise<PublicWikiCacheEntry> {
   if (!options?.force) {
     const cached = getPublicWikiCache(handle, slug)
@@ -74,16 +75,19 @@ export async function loadPublicWikiData(
     const wikiNotes = allNotes.filter((note) => note.wikiRef === wiki.uri)
     const noteUris = new Set(wikiNotes.map((note) => note.uri))
     const wikiRevisions = allRevisions.filter((revision) => noteUris.has(revision.noteRef))
-    const contents = buildNoteContents(wikiRevisions)
-    const notesWithContent = attachContentToNotes(wikiNotes, contents)
+    const view = options?.includeAppView
+      ? await mergeLichenAppViewNotes(wiki, wikiNotes, wikiRevisions)
+      : { noteRecords: wikiNotes, revisionRecords: wikiRevisions }
+    const contents = buildNoteContents(view.revisionRecords)
+    const notesWithContent = attachContentToNotes(view.noteRecords, contents).filter((note) => note.status !== 'deleted')
 
     const entry: PublicWikiCacheEntry = {
       handle,
       slug,
       did,
       wiki,
-      noteRecords: wikiNotes,
-      revisionRecords: wikiRevisions,
+      noteRecords: view.noteRecords,
+      revisionRecords: view.revisionRecords,
       notesWithContent,
       fetchedAt: Date.now(),
     }

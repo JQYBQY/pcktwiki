@@ -31,7 +31,8 @@ import { useOverlayDismiss } from '@/composables/useOverlayDismiss'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
 import { useWikiThemeMode } from '@/composables/useWikiThemeMode'
 import { useLichenStore } from '@/stores/lichen'
-import { downloadWikiExport } from '@/lib/export/wiki-bundle'
+import { downloadBlob, downloadWikiExport } from '@/lib/export/wiki-bundle'
+import { noteToMarkdown } from '@/lib/export/bundle-frontmatter'
 import WikiImportButton from '@/components/WikiImportButton.vue'
 
 const props = defineProps<{
@@ -54,6 +55,16 @@ const { active: themeModeActive, enter: enterThemeMode } = useWikiThemeMode()
 const watched = ref(isWikiWatched(props.wikiUri))
 const pinned = ref(false)
 const exporting = ref(false)
+
+function exportPageMarkdown() {
+  const note = props.note
+  const markdown = noteToMarkdown({
+    slug: note.slug, title: note.title, createdAt: note.createdAt, navTitle: note.navTitle,
+    subheaderLinks: note.subheaderLinks?.map(({ label, url }) => ({ label, url })),
+  }, note.content)
+  const basename = note.slug.replace(/[^a-z0-9_-]/gi, '-') || 'page'
+  downloadBlob(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }), `${basename}.md`)
+}
 /** Below 1100px the page sidebar is hidden, so this panel is the only nav. */
 const quickNavOpen = ref(false)
 
@@ -337,6 +348,13 @@ defineExpose({
           >
             Open full editor
           </RouterLink>
+          <RouterLink
+            v-if="canEdit" :to="{ name: 'wiki-import', params: { handle: ownerHandle, wikiSlug } }"
+            class="tools-item" role="menuitem" @click="closeMenu"
+          >Import a page</RouterLink>
+          <button type="button" class="tools-item" role="menuitem" @click="exportPageMarkdown(); closeMenu()">
+            Download page Markdown
+          </button>
           <RouterLink
             v-if="canEdit"
             :to="`/@${ownerHandle}/${wikiSlug}/special/rename?from=${encodeURIComponent(note.slug)}`"

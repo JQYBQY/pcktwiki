@@ -1,7 +1,7 @@
 const NON_WIKI_ROOTS = new Set([
   'api', 'assets', 'brand-assets', 'fonts', 'vendor',
   'learn', 'wikis', 'explore', 'faq', 'donate', 'store', 'privacy',
-  'search', 'library', 'feed', 'draft', 'dashboard', 'wiki', 'dock-button',
+  'search', 'library', 'feed', 'draft', 'dashboard', 'wiki', 'dock-button', 'blogs',
 ])
 
 export function isCanonicalWikiPath(path) {

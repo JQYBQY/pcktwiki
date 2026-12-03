@@ -1,0 +1,7 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "rootDir": "./src", "outDir": "./dist", "tsBuildInfoFile": "./dist/tsconfig.tsbuildinfo" },
+  "references": [{ "path": "../atproto" }],
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/._*"]
+}

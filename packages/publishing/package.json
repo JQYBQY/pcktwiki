@@ -1,0 +1,12 @@
+{
+  "name": "@pocket-app/publishing",
+  "version": "0.1.0",
+  "type": "module",
+  "files": ["dist/*.js", "dist/*.d.ts"],
+  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "dependencies": {
+    "@atcute/tid": "^1.1.2",
+    "@atproto/api": "^0.20.11",
+    "@pocket-app/atproto": "0.1.0"
+  }
+}

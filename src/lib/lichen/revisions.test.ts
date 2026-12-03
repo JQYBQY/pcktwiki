@@ -40,6 +40,15 @@ function chain(texts: string[], opts: { snapshotAt?: number[] } = {}): LichenRev
 }
 
 describe('replayNote', () => {
+  it('reads upstream full-text revisions and retains the revision title and status', () => {
+    const revisions = chain(['first', 'second', 'second'])
+    revisions[1] = { ...revisions[1], diffFormat: 'full-text', diff: 'second', title: 'Renamed' }
+    revisions[2] = { ...revisions[2], status: 'deleted' }
+    expect(buildNoteContents(revisions).get(NOTE)).toMatchObject({
+      content: 'second', title: 'Renamed', status: 'deleted', damaged: [],
+    })
+  })
+
   it('reconstructs content from a clean chain', () => {
     const revisions = chain(['first', 'first and second', 'first and second and third'])
     const result = replayNote(NOTE, revisions)

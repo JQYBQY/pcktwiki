@@ -75,6 +75,17 @@ const router = createRouter({
       component: BrowseWikisPage,
     },
     {
+      path: '/blogs/write',
+      name: 'write-blog',
+      component: () => import('@/pages/WriteBlogPage.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/blogs/:did/:publication/:post?',
+      name: 'read-blog',
+      component: () => import('@/pages/BlogReadPage.vue'),
+    },
+    {
       // Username subdomains land here: oseanstudio.allour.wiki → /by/oseanstudio
       path: '/by/:sub',
       name: 'handle-profile',

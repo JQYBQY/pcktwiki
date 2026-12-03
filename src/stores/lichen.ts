@@ -16,7 +16,6 @@ import {
   parseAtUri,
   putWikiAtSlug,
   updateMembershipRole,
-  updateNoteTitle,
   updateNoteNavTitle,
   updateNoteSlug,
   updateNoteSubheaderLinks,
@@ -39,6 +38,8 @@ import {
   normalizeArticleSlug,
 } from '@/lib/atproto/lichen'
 import { mapWithConcurrency } from '@/lib/concurrency'
+import { getReadAgentForRepo } from '@/lib/atproto/auth'
+import { loadLichenRevisionAncestors, mergeLichenAppViewNotes, mergePrivateWikiNotes } from '@/lib/lichen/appview-notes'
 import {
   canEdit,
   canManage,
@@ -537,6 +538,7 @@ export const useLichenStore = defineStore('lichen', () => {
     const visible: LichenNoteWithContent[] = []
     const hidden: LichenNoteWithContent[] = []
     for (const note of records) {
+      if (note.status === 'deleted') continue
       (archived.includes(note.slug) ? hidden : visible).push(note)
     }
     notes.value = visible
@@ -671,15 +673,25 @@ export const useLichenStore = defineStore('lichen', () => {
         notes.value = attachContentToNotes(
           cacheHit.noteRecords,
           buildNoteContents(cacheHit.revisionRecords),
-        )
+        ).filter((note) => note.status !== 'deleted')
         cachedFrom.value = cacheHit.fetchedAt
       } else {
-        const filteredNotes = noteRecords.filter((note: LichenNoteRecord) => note.wikiRef === wiki.uri)
+        const ownNotes = noteRecords.filter((note: LichenNoteRecord) => note.wikiRef === wiki.uri)
+        const knownUris = new Set(ownNotes.map((note) => note.uri))
+        const ownRevisions = revisionResult.records.filter((revision) => knownUris.has(revision.noteRef))
+        const view = wiki.visibility === 'private'
+          ? await mergePrivateWikiNotes(wiki, ownNotes, ownRevisions, membershipRecords, viewerDid)
+          : await mergeLichenAppViewNotes(wiki, ownNotes, ownRevisions)
+        if (seq !== loadSeq) return
+        const filteredNotes = view.noteRecords
         const noteUris = new Set(filteredNotes.map((note) => note.uri))
-        revisions.value = revisionResult.records.filter((revision) => noteUris.has(revision.noteRef))
+        const byUri = new Map(revisionResult.records.filter((revision) => noteUris.has(revision.noteRef)).map((revision) => [revision.uri, revision]))
+        for (const revision of view.revisionRecords) byUri.set(revision.uri, revision)
+        revisions.value = [...byUri.values()]
         // The window covered the whole chain → this load has full history and
         // ensureFullHistory() is a no-op until the next wiki change.
-        fullHistoryLoaded.value = revisionResult.complete
+        fullHistoryLoaded.value = revisionResult.complete &&
+          revisions.value.every((revision) => !revision.parentRevision || byUri.has(revision.parentRevision))
 
         const contents = buildNoteContents(revisions.value)
         pendingNotes = attachContentToNotes(filteredNotes, contents)
@@ -861,13 +873,15 @@ export const useLichenStore = defineStore('lichen', () => {
     }
   }
 
-  async function createNote(agent: Agent, title: string, content = ''): Promise<LichenNoteWithContent> {
+  async function createNote(
+    agent: Agent, title: string, content = '', blobs?: Array<Record<string, unknown>>,
+  ): Promise<LichenNoteWithContent> {
     if (!currentWiki.value) throw new Error('No wiki selected')
     const slug = uniqueSlug(
       title,
       notes.value.map((note) => note.slug),
     )
-    return createNoteWithSlug(agent, slug, title, content)
+    return createNoteWithSlug(agent, slug, title, content, 'Initial revision', blobs)
   }
 
   async function createNoteWithSlug(
@@ -910,7 +924,13 @@ export const useLichenStore = defineStore('lichen', () => {
     if (pending) return pending
 
     const create = (async () => {
-      const remote = await listNotes(agent, wikiRepoDid())
+      const repoDid = agent.assertDid
+      const ownerDid = wikiRepoDid()
+      const [ownerNotes, ownNotes] = await Promise.all([
+        listNotes(repoDid === ownerDid ? agent : await getReadAgentForRepo(ownerDid), ownerDid),
+        repoDid === ownerDid ? Promise.resolve([]) : listNotes(agent, repoDid),
+      ])
+      const remote = [...ownerNotes, ...ownNotes]
       const alreadyThere = remote.find(
         (note) => note.slug === normalized && note.wikiRef === currentWiki.value?.uri,
       )
@@ -955,7 +975,7 @@ export const useLichenStore = defineStore('lichen', () => {
     blobs?: Array<Record<string, unknown>>,
   ): Promise<LichenNoteWithContent> {
     if (!currentWiki.value) throw new Error('No wiki selected')
-    const repoDid = wikiRepoDid()
+    const repoDid = agent.assertDid
     const note = await writeNoteRecord(
       agent,
       slug,
@@ -1037,6 +1057,8 @@ export const useLichenStore = defineStore('lichen', () => {
       const existingRevisions = revisions.value.filter(
         (item) => item.noteRef === note.uri,
       ).length
+      const titleChange = title !== note.title ? title : undefined
+      const snapshot = forceSnapshot || shouldSnapshot(existingRevisions)
       const revision = await writeRevisionRecord(
         agent,
         note.uri,
@@ -1045,15 +1067,13 @@ export const useLichenStore = defineStore('lichen', () => {
         parentRevision,
         message,
         undefined,
-        wikiRepoDid(),
-        forceSnapshot || shouldSnapshot(existingRevisions),
+        agent.assertDid,
+        snapshot,
         blobs,
+        snapshot ? title : titleChange,
       )
 
-      if (title !== note.title) {
-        await updateNoteTitle(agent, note, title)
-        note.title = title
-      }
+      if (titleChange) note.title = titleChange
 
       note.content = content
       note.latestRevisionUri = revision.uri
@@ -1067,15 +1087,16 @@ export const useLichenStore = defineStore('lichen', () => {
       // remains. Prior revision records are deleted from the PDS.
       if (purgeHistory) {
         const stale = revisions.value.filter(
-          (item) => item.noteRef === note.uri && item.uri !== revision.uri,
+          (item) => item.noteRef === note.uri && item.uri !== revision.uri && parseAtUri(item.uri)?.did === agent.assertDid,
         )
         await deleteNoteWithRevisionsPartial(
           agent,
           stale.map((item) => item.uri),
-          wikiRepoDid(),
+          agent.assertDid,
         )
+        const removed = new Set(stale.map((item) => item.uri))
         revisions.value = revisions.value.filter(
-          (item) => item.noteRef !== note.uri || item.uri === revision.uri,
+          (item) => !removed.has(item.uri),
         )
       }
     } catch (err) {
@@ -2639,15 +2660,24 @@ export const useLichenStore = defineStore('lichen', () => {
   async function ensureFullHistory(agent: Agent | null): Promise<void> {
     const wiki = currentWiki.value
     if (!wiki || fullHistoryLoaded.value || fullHistoryLoading.value) return
-    const readAgent = agent ?? await getPublicAgent()
     fullHistoryLoading.value = true
     try {
+      const readAgent = await getReadAgentForRepo(wiki.ownerDid, agent, agent?.accountDid ?? null)
       const all = await listRevisions(readAgent, wiki.ownerDid)
-      fullHistoryLoaded.value = true
-      revisions.value = all.filter((revision) => {
-        const note = notes.value.find((item) => item.uri === revision.noteRef)
-        return note?.wikiRef === wiki.uri
-      })
+      if (currentWiki.value?.uri !== wiki.uri) return
+      const noteUris = new Set(notes.value.filter((note) => note.wikiRef === wiki.uri).map((note) => note.uri))
+      const history = new Map(all.filter((revision) => noteUris.has(revision.noteRef)).map((revision) => [revision.uri, revision]))
+      for (const revision of revisions.value) {
+        if (noteUris.has(revision.noteRef) && !history.has(revision.uri)) history.set(revision.uri, revision)
+      }
+      const complete = await loadLichenRevisionAncestors(history, notes.value)
+      if (currentWiki.value?.uri !== wiki.uri) return
+      fullHistoryLoaded.value = complete
+      const currentUris = new Set(notes.value.map((note) => note.uri))
+      for (const revision of revisions.value) {
+        if (currentUris.has(revision.noteRef) && !history.has(revision.uri)) history.set(revision.uri, revision)
+      }
+      revisions.value = [...history.values()]
       const contents = buildNoteContents(revisions.value)
       notes.value = attachContentToNotes(
         notes.value.map(({ content: _content, latestRevisionUri: _lru, ...record }) => record),

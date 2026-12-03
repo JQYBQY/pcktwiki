@@ -28,7 +28,7 @@
 					"diffFormat": {
 						"type": "string",
 						"maxLength": 32,
-						"knownValues": ["diff-match-patch"],
+						"knownValues": ["diff-match-patch", "full-text"],
 						"description": "Format of the diff string."
 					},
 					"message": {
@@ -40,6 +40,16 @@
 						"type": "string",
 						"maxLength": 1000000,
 						"description": "Full note content as of this revision, written periodically so replay can re-anchor instead of depending on every earlier diff applying cleanly."
+					},
+					"title": {
+						"type": "string",
+						"maxGraphemes": 256,
+						"maxLength": 2560
+					},
+					"status": {
+						"type": "string",
+						"maxLength": 32,
+						"knownValues": ["live", "deleted"]
 					},
 					"createdAt": {
 						"type": "string",

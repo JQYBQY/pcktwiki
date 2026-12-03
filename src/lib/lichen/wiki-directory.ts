@@ -1,3 +1,5 @@
+import { isDiscoverableWiki } from '@pocket-app/wiki'
+import { searchLichenWikis } from '@pocket-app/wiki/discovery'
 import { listWikis } from '@/lib/atproto/lichen'
 import { getRepoReadAgent, resolveDidDoc } from '@/lib/atproto/pds'
 import { listReposByCollection } from '@/lib/atproto/relay'
@@ -23,6 +25,8 @@ export interface DirectoryWiki {
   pdsHost: string
   accentColor: string
   createdAt: string
+  lastActivity?: string
+  noteCount?: number
 }
 
 const STORAGE_KEY = 'pckt.wiki.wiki-directory'
@@ -46,6 +50,35 @@ export function pdsHostFromHandle(handle: string): string {
 
 export function directoryKey(handle: string, slug: string): string {
   return `${handle.toLowerCase()}:${slug}`
+}
+
+export async function loadIndexedLichenWikis(query?: string, signal?: AbortSignal): Promise<DirectoryWiki[]> {
+  const { wikis } = await searchLichenWikis({ query, signal })
+  return wikis.map((wiki) => {
+    const handle = wiki.ownerHandle && /^[a-z0-9.-]+$/i.test(wiki.ownerHandle) ? wiki.ownerHandle : wiki.did
+    return {
+      did: wiki.did, handle, slug: wiki.slug, name: wiki.name, description: wiki.description,
+      pdsHost: pdsHostFromHandle(handle),
+      accentColor: accentColorForSlug(wiki.slug),
+      createdAt: '',
+      lastActivity: wiki.updatedAt,
+      noteCount: wiki.noteCount,
+    }
+  })
+}
+
+export function mergeWikiDiscoveries(indexed: DirectoryWiki[], direct: DirectoryWiki[]): DirectoryWiki[] {
+  const matches = new Map(indexed.map((wiki) => [directoryKey(wiki.did, wiki.slug), wiki]))
+  const handles = new Map(indexed.map((wiki) => [directoryKey(wiki.handle, wiki.slug), wiki]))
+  for (const wiki of direct) {
+    const match = matches.get(directoryKey(wiki.did, wiki.slug)) ?? handles.get(directoryKey(wiki.handle, wiki.slug))
+    if (match && !wiki.did) continue
+    if (match) matches.delete(directoryKey(match.did, match.slug))
+    matches.set(directoryKey(wiki.did || wiki.handle, wiki.slug), {
+      ...wiki, lastActivity: match?.lastActivity, noteCount: match?.noteCount,
+    })
+  }
+  return [...matches.values()]
 }
 
 function readStored(): StoredDirectory | null {
@@ -76,12 +109,6 @@ function writeStored(wikis: DirectoryWiki[]): void {
   }
 }
 
-function isPublishedWiki(wiki: LichenWikiRecord): boolean {
-  // Same rules loadPublicWikiData applies, so the directory never advertises a
-  // wiki that would then refuse to open.
-  return wiki.visibility === 'public' && !wiki.deletedAt && !wiki.redirectSlug
-}
-
 function toDirectoryWiki(wiki: LichenWikiRecord, did: string, handle: string): DirectoryWiki {
   return {
     did,
@@ -100,7 +127,7 @@ async function loadRepoWikis(did: string): Promise<DirectoryWiki[]> {
   const agent = await getRepoReadAgent(did)
   const wikis = await listWikis(agent, did)
 
-  return wikis.filter(isPublishedWiki).map((wiki) => toDirectoryWiki(wiki, did, handle ?? did))
+  return wikis.filter(isDiscoverableWiki).map((wiki) => toDirectoryWiki(wiki, did, handle ?? did))
 }
 
 /**
