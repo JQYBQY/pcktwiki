@@ -7,3 +7,8 @@ compatibility_date = "2026-01-01"
 routes = [
   { pattern = "*.allour.wiki/*", zone_name = "allour.wiki" }
 ]
+
+# After pckt.wiki serves the same app and OAuth metadata, point the legacy
+# username and custom-domain proxy at the new origin:
+# [vars]
+# SITE_ORIGIN = "https://pckt.wiki"

@@ -1,20 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
-import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
-import { useAuthStore } from '@/stores/auth'
-import { useLichenStore } from '@/stores/lichen'
-import { normalizeHandle } from '@/lib/config'
+import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
+import { useWikiRoute } from '@/composables/useWikiRoute'
 import { collectWikiRelations, formatRelationType } from '@/lib/lichen/relations'
 import { isBranchSlug } from '@/lib/lichen/branches'
 import { isTalkSlug } from '@/lib/lichen/content-meta'
 
-const route = useRoute()
-const auth = useAuthStore()
-const lichen = useLichenStore()
-
-const handle = computed(() => normalizeHandle(route.params.handle as string))
-const wikiSlug = computed(() => route.params.wikiSlug as string)
+const { lichen, handle, wikiSlug } = useWikiRoute()
 
 const edges = computed(() => collectWikiRelations(lichen.notes))
 
@@ -53,17 +45,6 @@ const positions = computed(() => {
   return map
 })
 
-async function load() {
-  await loadWikiByHandle(lichen, {
-    handle: handle.value,
-    wikiSlug: wikiSlug.value,
-    viewerDid: auth.did,
-    authAgent: auth.agent,
-  })
-}
-
-onMounted(load)
-watch(() => route.fullPath, load)
 </script>
 
 <template>

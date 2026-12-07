@@ -37,6 +37,8 @@ describe('resolveHostRedirect', () => {
 
   it('supports the pckt.wiki root as well', () => {
     expect(resolveHostRedirect('oseanstudio.pckt.wiki', '/')).toBe('/by/oseanstudio')
+    expect(resolveHostRedirect('oseanstudio.pckt.wiki', '/repos')).toBeNull()
+    expect(resolveHostRedirect('joyboy.wiki', '/blogs/write')).toBeNull()
   })
 
   it('treats a custom-domain host as its own handle', () => {

@@ -1,0 +1,78 @@
+/* The storefront's white stage, lavender controls, and charcoal/plum dark theme. */
+:root[data-osean-world-wiki] {
+  --pckt-bg: #ffffff;
+  --pckt-bg-elevated: #ffffff;
+  --pckt-bg-muted: #f6f2fc;
+  --pckt-bg-subtle: #eee7ff;
+  --pckt-header-bg: #ffffff;
+  --pckt-text: #17171c;
+  --pckt-text-muted: #555461;
+  --pckt-text-subtle: #6b6b74;
+  --pckt-border: #b9adcc;
+  --pckt-border-strong: #9e8eb5;
+  --pckt-accent: #6242c5;
+  --pckt-accent-hover: #482998;
+  --pckt-accent-soft: rgb(98 66 197 / 12%);
+  --pckt-link: var(--pckt-accent);
+  --pckt-link-visited: #773d86;
+  --pckt-blue: #0f4fc8;
+  --pckt-blue-hover: #1743a1;
+  --pckt-blue-active: #183981;
+  --pckt-wiki-page-bg: transparent;
+  --osean-circle-opacity: 0.56;
+}
+
+:root[data-osean-world-wiki][data-theme='dark'] {
+  --pckt-bg: #181818;
+  --pckt-bg-elevated: #202020;
+  --pckt-bg-muted: #252225;
+  --pckt-bg-subtle: #332837;
+  --pckt-header-bg: #181818;
+  --pckt-text: #e8e1e9;
+  --pckt-text-muted: #b3aab7;
+  --pckt-text-subtle: #a0a0a0;
+  --pckt-border: #504254;
+  --pckt-border-strong: #796381;
+  --pckt-accent: #c286c6;
+  --pckt-accent-hover: #e0b5e6;
+  --pckt-accent-soft: rgb(194 134 198 / 18%);
+  --pckt-link-visited: #b9a3ec;
+  --pckt-blue: #56bfff;
+  --pckt-blue-hover: #83d2ff;
+  --pckt-blue-active: #a5dcff;
+  --osean-circle-opacity: 0.44;
+}
+
+[data-osean-world-wiki] .app-shell {
+  isolation: isolate;
+}
+
+[data-osean-world-wiki][data-theme='dark'] :is(.btn-primary, .btn-landing) {
+  color: #211923;
+}
+
+:root[data-osean-world-wiki] .btn-ghost {
+  color: var(--pckt-text-muted);
+}
+
+:root[data-osean-world-wiki] :is(.portal-box, .portal-box-header) {
+  border-color: var(--pckt-border);
+}
+
+:root[data-osean-world-wiki][data-theme='dark'] .portal-box {
+  background: var(--pckt-bg-elevated);
+}
+
+[data-osean-world-wiki] :focus-visible {
+  outline-color: var(--pckt-accent);
+}
+
+@media (any-hover: hover) and (any-pointer: fine) and (forced-colors: none) {
+  [data-osean-world-wiki].osean-cursor-active {
+    cursor: var(--osean-cursor), auto;
+  }
+
+  [data-osean-world-wiki].osean-cursor-active :is(a, button, summary, [role='button']):not(:disabled, [aria-disabled='true']) {
+    cursor: var(--osean-cursor), pointer;
+  }
+}

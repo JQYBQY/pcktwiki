@@ -1,31 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
-import { useRoute, RouterLink } from 'vue-router'
-import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
-import { useAuthStore } from '@/stores/auth'
-import { useLichenStore } from '@/stores/lichen'
-import { normalizeHandle } from '@/lib/config'
+import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
+import { useWikiRoute } from '@/composables/useWikiRoute'
 import { listRecentChanges } from '@/lib/lichen/recent-changes'
 import RecentChangesList from '@/components/RecentChangesList.vue'
 
-const route = useRoute()
-const auth = useAuthStore()
-const lichen = useLichenStore()
-
-const handle = computed(() => normalizeHandle(route.params.handle as string))
-const wikiSlug = computed(() => route.params.wikiSlug as string)
-
-async function load() {
-  await loadWikiByHandle(lichen, {
-    handle: handle.value,
-    wikiSlug: wikiSlug.value,
-    viewerDid: auth.did,
-    authAgent: auth.agent,
-  })
-}
-
-onMounted(load)
-watch(() => route.fullPath, load)
+const { lichen, handle, wikiSlug } = useWikiRoute()
 
 const changes = computed(() =>
   listRecentChanges(lichen.revisions, lichen.notes, 50),

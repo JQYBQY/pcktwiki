@@ -9,5 +9,5 @@
     "./zim": { "types": "./dist/zim.d.ts", "import": "./dist/zim.js" },
     "./zim-writer": { "types": "./dist/zim-writer.d.ts", "import": "./dist/zim-writer.js" }
   },
-  "dependencies": { "@noble/hashes": "^2.0.1", "fzstd": "^0.1.1" }
+  "dependencies": { "@noble/hashes": "^2.0.1", "@pocket-app/atproto": "0.1.0", "fzstd": "^0.1.1" }
 }

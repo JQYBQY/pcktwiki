@@ -1,40 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, RouterLink } from 'vue-router'
-import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
-import { useAuthStore } from '@/stores/auth'
-import { useLichenStore } from '@/stores/lichen'
-import { normalizeHandle } from '@/lib/config'
+import { computed, ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import { useWikiRoute } from '@/composables/useWikiRoute'
 import { formatDocumentDate } from '@/lib/standardsite/blog'
 import { rewindPlanIsNoop } from '@/lib/lichen/wiki-versions'
 import { toUserFacingNetworkError } from '@/lib/http-retry'
 import RevisionDiff from '@/components/RevisionDiff.vue'
 
-const route = useRoute()
-const auth = useAuthStore()
-const lichen = useLichenStore()
-
-const handle = computed(() => normalizeHandle(route.params.handle as string))
-const wikiSlug = computed(() => route.params.wikiSlug as string)
+const { auth, lichen, handle, wikiSlug, load } = useWikiRoute(true)
 
 const selectedTime = ref<string | null>(null)
 const restoring = ref(false)
 const errorText = ref<string | null>(null)
 const expanded = ref<Set<string>>(new Set())
-
-async function load() {
-  await loadWikiByHandle(lichen, {
-    handle: handle.value,
-    wikiSlug: wikiSlug.value,
-    viewerDid: auth.did,
-    authAgent: auth.agent,
-  })
-  // This page reads deep history, which page views load newest-first.
-  await lichen.ensureFullHistory(auth.agent)
-}
-
-onMounted(load)
-watch(() => route.fullPath, load)
 
 const canManage = computed(() => lichen.access === 'admin')
 const timeline = computed(() => lichen.getWikiTimeline())

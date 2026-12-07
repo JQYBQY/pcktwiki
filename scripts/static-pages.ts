@@ -5,6 +5,7 @@ import type { Plugin } from 'vite'
 const pages = [
   { path: 'learn', title: 'Learn', description: 'Learn how to build and publish a wiki.' },
   { path: 'wikis', title: 'Browse wikis', description: 'Discover public wikis on the open social web.' },
+  { path: 'repos', title: 'Tangled repositories', description: 'Find and browse public Tangled Git repositories.' },
   { path: 'blogs/write', title: 'Write a blog post', description: 'Publish a blog post from your AT Protocol account.', private: true },
   { path: 'faq', title: 'Frequently asked questions', description: 'Answers about pckt.wiki and AT Protocol.' },
   { path: 'privacy', title: 'Privacy', description: 'How pckt.wiki handles wiki data, donations, and orders.' },

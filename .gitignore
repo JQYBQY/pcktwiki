@@ -37,3 +37,4 @@ dist-ssr
 
 # Local agent tooling (stripe agent setup, etc.)
 .agents/
+.e2e/

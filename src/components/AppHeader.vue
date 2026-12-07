@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { assetUrl } from '@/lib/base-url'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
@@ -9,13 +9,7 @@ import { headerLinkHref, isExternalHeaderLink } from '@/lib/lichen/header-links'
 import PcktSparkLogomark from '@/components/PcktSparkLogomark.vue'
 import LandingSignInCard from '@/components/landing/LandingSignInCard.vue'
 import HeaderNavMenu from '@/components/HeaderNavMenu.vue'
-import HeaderNotifications from '@/components/HeaderNotifications.vue'
-import HeaderProfileMenu from '@/components/HeaderProfileMenu.vue'
 import ThemeModeToggle from '@/components/ThemeModeToggle.vue'
-import WikiHeaderLinks from '@/components/WikiHeaderLinks.vue'
-import WikiEditable from '@/components/WikiEditable.vue'
-import WikiEditFontSelect from '@/components/WikiEditFontSelect.vue'
-import WikiHeaderImageEditor from '@/components/WikiHeaderImageEditor.vue'
 import { blobCid, buildBlobUrl, resolveBlobDisplayUrl } from '@/lib/atproto/blobs'
 import { getCachedPdsUrl } from '@/lib/atproto/handle-cache'
 import { normalizeHandle } from '@/lib/config'
@@ -25,6 +19,13 @@ import { refreshSuffixColor } from '@/lib/pckt-brand-color'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
 import { useWikiThemeMode } from '@/composables/useWikiThemeMode'
 import type { LichenBlobRef, LichenNavLink } from '@/types/lichen'
+
+const HeaderNotifications = defineAsyncComponent(() => import('@/components/HeaderNotifications.vue'))
+const HeaderProfileMenu = defineAsyncComponent(() => import('@/components/HeaderProfileMenu.vue'))
+const WikiHeaderLinks = defineAsyncComponent(() => import('@/components/WikiHeaderLinks.vue'))
+const WikiEditable = defineAsyncComponent(() => import('@/components/WikiEditable.vue'))
+const WikiEditFontSelect = defineAsyncComponent(() => import('@/components/WikiEditFontSelect.vue'))
+const WikiHeaderImageEditor = defineAsyncComponent(() => import('@/components/WikiHeaderImageEditor.vue'))
 
 const auth = useAuthStore()
 const lichen = useLichenStore()

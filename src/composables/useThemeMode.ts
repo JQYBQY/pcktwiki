@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import type { PcktTheme } from '@/types/lichen'
-import { applyWikiTheme, loadLocalTheme, saveLocalTheme } from '@/lib/theme'
+import { applyViewerTheme, loadLocalTheme, saveLocalTheme } from '@/lib/theme'
 
 export type ThemeMode = NonNullable<PcktTheme['mode']>
 
@@ -29,7 +29,7 @@ export function useThemeMode() {
   function setMode(next: ThemeMode) {
     const theme = { ...loadLocalTheme(), mode: next }
     saveLocalTheme(theme)
-    applyWikiTheme(theme)
+    applyViewerTheme(theme)
     mode.value = next
   }
 

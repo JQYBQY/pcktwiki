@@ -127,20 +127,20 @@ export function replayNote(
   return replayChain(ordered, options)
 }
 
-export function buildNoteContents(
-  revisions: LichenRevisionRecord[],
-): Map<string, NoteContentState> {
+export function groupRevisionsByNote(revisions: readonly LichenRevisionRecord[]) {
   const byNote = new Map<string, LichenRevisionRecord[]>()
-
   for (const revision of revisions) {
-    const list = byNote.get(revision.noteRef) ?? []
-    list.push(revision)
-    byNote.set(revision.noteRef, list)
+    const history = byNote.get(revision.noteRef)
+    if (history) history.push(revision)
+    else byNote.set(revision.noteRef, [revision])
   }
+  return byNote
+}
 
+export function buildNoteContents(revisions: LichenRevisionRecord[]): Map<string, NoteContentState> {
   const result = new Map<string, NoteContentState>()
 
-  for (const [noteRef, noteRevisions] of byNote) {
+  for (const [noteRef, noteRevisions] of groupRevisionsByNote(revisions)) {
     const replay = replayChain(orderRevisions(noteRevisions), { enforceParentChain: true, headOnly: true })
     result.set(noteRef, {
       content: replay.content,

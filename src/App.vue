@@ -1,26 +1,43 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { RouterView } from 'vue-router'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watchEffect } from 'vue'
+import { RouterView, useRoute } from 'vue-router'
 import AppHeader from '@/components/AppHeader.vue'
 import KeyboardShortcutsHelp from '@/components/KeyboardShortcutsHelp.vue'
 import { useDynamicFavicon } from '@/composables/useDynamicFavicon'
 import { provideKeyboardNav } from '@/composables/useKeyboardNavProvider'
 import { useKeyboardBrowse } from '@/composables/useKeyboardBrowse'
 import { useAuthStore } from '@/stores/auth'
-import { useLichenStore } from '@/stores/lichen'
+import { isOseanWorldWiki } from '@/lib/osean-world-wiki'
+import { resetAppTheme } from '@/lib/theme'
+import './styles/osean-world-wiki.css'
 
 const auth = useAuthStore()
-const lichen = useLichenStore()
+const OseanWorldEffects = defineAsyncComponent(() => import('@/components/OseanWorldEffects.vue'))
 const appShellRef = ref<HTMLElement | null>(null)
+const route = useRoute()
+const oseanWorldWiki = computed(() => isOseanWorldWiki(route.params.handle, route.params.wikiSlug))
+
+watchEffect((onCleanup) => {
+  if (!oseanWorldWiki.value) return
+  const root = document.documentElement
+  root.setAttribute('data-osean-world-wiki', '')
+  onCleanup(() => {
+    root.removeAttribute('data-osean-world-wiki')
+    resetAppTheme()
+  })
+})
 
 useDynamicFavicon()
 const keyboardNav = provideKeyboardNav()
 
-onMounted(() => {
-  window.addEventListener('online', () => {
-    if (auth.agent) void lichen.processOfflineQueue(auth.agent)
-  })
-})
+async function publishQueuedEdits() {
+  if (!auth.agent) return
+  const { useLichenStore } = await import('@/stores/lichen')
+  if (auth.agent) await useLichenStore().processOfflineQueue(auth.agent)
+}
+
+onMounted(() => window.addEventListener('online', publishQueuedEdits))
+onUnmounted(() => window.removeEventListener('online', publishQueuedEdits))
 
 useKeyboardBrowse({
   id: 'app',
@@ -35,6 +52,7 @@ useKeyboardBrowse({
   <div ref="appShellRef" class="app-shell">
     <AppHeader />
     <main class="app-main">
+      <OseanWorldEffects v-if="oseanWorldWiki" />
       <RouterView />
     </main>
     <KeyboardShortcutsHelp />

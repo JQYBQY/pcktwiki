@@ -1,6 +1,6 @@
 import type { LichenNoteWithContent, LichenRevisionRecord } from '@/types/lichen'
 import { analyzeContentChange, type ChangeAction } from '@/lib/lichen/change-summary'
-import { replayRevisions } from '@/lib/lichen/revisions'
+import { groupRevisionsByNote, replayRevisions } from '@/lib/lichen/revisions'
 
 export interface RecentChange {
   revision: LichenRevisionRecord
@@ -35,6 +35,7 @@ export function listRecentChanges(
   options: RecentChangesOptions = {},
 ): RecentChange[] {
   const noteByUri = new Map(notes.map((note) => [note.uri, note]))
+  const histories = groupRevisionsByNote(revisions)
   const sorted = [...revisions].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const changes: RecentChange[] = []
   const seenNotes = new Set<string>()
@@ -51,7 +52,7 @@ export function listRecentChanges(
     const note = noteByUri.get(revision.noteRef)
     if (!note) continue
 
-    const change = findLatestMeaningfulChange(note, revisions, options)
+    const change = findLatestMeaningfulChange(note, revision, histories.get(note.uri)!, options)
     if (!change) continue
     changes.push(change)
     if (changes.length >= limit) break
@@ -62,6 +63,7 @@ export function listRecentChanges(
 
 function findLatestMeaningfulChange(
   note: LichenNoteWithContent,
+  newest: LichenRevisionRecord,
   revisions: LichenRevisionRecord[],
   options: RecentChangesOptions,
 ): RecentChange | null {
@@ -69,10 +71,6 @@ function findLatestMeaningfulChange(
   if (!states.length) {
     // Unreadable history: keep the newest revision visible rather than hiding
     // the page, but say only that it changed.
-    const newest = [...revisions]
-      .filter((revision) => revision.noteRef === note.uri)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
-    if (!newest) return null
     return {
       revision: newest,
       note,

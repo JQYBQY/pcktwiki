@@ -1,6 +1,7 @@
 import type { PcktTheme } from '@/types/lichen'
 import { DEFAULT_PCKT_THEME, PCKT_THEME_KEY } from '@/types/lichen'
 import { accentHover, adjustColor, contentFontStack, contentFontVariation, hexToRgba } from '@/lib/theme-colors'
+import { OSEAN_WORLD_WIKI_URI } from '@/lib/osean-world-wiki'
 
 export type ResolvedThemeMode = 'light' | 'dark'
 
@@ -11,6 +12,10 @@ export function resolveThemeMode(mode?: PcktTheme['mode']): ResolvedThemeMode {
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   }
   return 'light'
+}
+
+function applyThemeMode(mode?: PcktTheme['mode']): void {
+  document.documentElement.setAttribute('data-theme', resolveThemeMode(mode))
 }
 
 function setOrClear(root: HTMLElement, prop: string, value: string | undefined | null) {
@@ -71,10 +76,16 @@ export function applyWikiTheme(theme?: PcktTheme): void {
   }
   setOrClear(root, '--pckt-header-bg', merged.headerColor ?? merged.bgColor)
 
-  root.setAttribute('data-theme', resolveThemeMode(merged.mode))
+  applyThemeMode(merged.mode)
 
   root.classList.remove('layout-width-narrow', 'layout-width-medium', 'layout-width-wide')
   root.classList.add(`layout-width-${merged.layoutWidth ?? 'medium'}`)
+}
+
+export function applyViewerTheme(theme: PcktTheme): void {
+  // Switching modes on Osean World keeps its active wiki palette in place.
+  if (document.documentElement.hasAttribute('data-osean-world-wiki')) applyThemeMode(theme.mode)
+  else applyWikiTheme(theme)
 }
 
 let systemThemeCleanup: (() => void) | null = null
@@ -85,7 +96,7 @@ export function initSystemThemeListener(): void {
   const handler = () => {
     const local = loadLocalTheme()
     if ((local.mode ?? 'auto') === 'auto') {
-      applyWikiTheme(local)
+      applyViewerTheme(local)
     }
   }
   mq.addEventListener('change', handler)
@@ -112,6 +123,7 @@ export function resetAppTheme(): void {
 
 /** Pull presentation fields off a wiki record into a PcktTheme patch. */
 export function themeFromWiki(wiki: {
+  uri?: string
   theme?: 'light' | 'dark'
   accentColor?: string
   bgColor?: string
@@ -121,9 +133,11 @@ export function themeFromWiki(wiki: {
   fontFamily?: string
   layoutWidth?: PcktTheme['layoutWidth']
 }): PcktTheme {
+  // The Osean World record predates its own palette and stores the old Pocket accent.
+  const isLegacyAccent = wiki.uri === OSEAN_WORLD_WIKI_URI && wiki.accentColor?.toLowerCase() === '#ff5d5b'
   return {
     ...(wiki.theme ? { mode: wiki.theme } : {}),
-    ...(wiki.accentColor ? { accentColor: wiki.accentColor } : {}),
+    ...(wiki.accentColor ? { accentColor: isLegacyAccent ? undefined : wiki.accentColor } : {}),
     ...(wiki.bgColor ? { bgColor: wiki.bgColor } : {}),
     ...(wiki.cardColor ? { cardColor: wiki.cardColor } : {}),
     ...(wiki.sidebarColor ? { sidebarColor: wiki.sidebarColor } : {}),

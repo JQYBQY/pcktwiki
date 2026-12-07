@@ -1,5 +1,7 @@
 # pckt.wiki
 
+See the [feature map and verification commands](docs/verification.md) for browser tests, protocol checks, and the visual change report.
+
 ## Pocket app libraries
 
 The npm workspace exposes framework-independent TypeScript libraries that other Pocket apps can use. Run `npm run build:libs` to generate their ESM and declaration files. The wiki uses the same public package exports that other apps would use.
@@ -15,7 +17,7 @@ The npm workspace exposes framework-independent TypeScript libraries that other 
 - **Tools → Import a page** accepts a Wikipedia link, Markdown file, or selected article from a Kiwix ZIM. **Download page Markdown** exports the current article with its metadata.
 - **Settings → Import and export** opens backups and ZIPs of Markdown or Obsidian vaults. The Obsidian export includes a **Start Here** index, page links, category lists, and local attachments where available. Unzip it and open the folder as an Obsidian vault. The Kiwix export packages the wiki as browsable offline HTML in a `.zim` file. [Obsidian Markdown import](https://obsidian.md/help/import/markdown)
 - Blog follows and posts use public Standard.site records in your PDS. For external readers that verify documents, route the canonical blog and `.well-known` URLs through the frontend Worker in [infra/allour-site](infra/allour-site). [Standard.site verification](https://standard.site/docs/verification/)
-- See [wiki-to-Git sync design](docs/tangled-wiki-sync.md) for a Tangled repo workflow.
+- Search and browse public Git repositories from **Tangled repos** in the menu. Use the [Tangled sync guide](docs/tangled-wiki-sync.md) to connect a repository to a public Lichen wiki.
 
 Your personal wiki on the open social web — a sister app to [pckt.blog](https://pckt.blog), built on the same AT Protocol lexicons as [Lichen](https://lichen.wiki/).
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createDiff } from '@/lib/lichen/diff'
+import { reconstructNoteAtTime } from '@/lib/lichen/wiki-versions'
 import {
   SNAPSHOT_INTERVAL,
   attachContentToNotes,
@@ -40,6 +41,15 @@ function chain(texts: string[], opts: { snapshotAt?: number[] } = {}): LichenRev
 }
 
 describe('replayNote', () => {
+  it('rewinds mixed Lichen patches, full text, and legacy snapshots', () => {
+    const revisions = chain(['first', 'second', 'third'], { snapshotAt: [2] })
+    revisions[1] = { ...revisions[1], diffFormat: 'full-text', diff: 'second' }
+    revisions[2] = { ...revisions[2], diff: CORRUPT_DIFF }
+    expect(reconstructNoteAtTime(NOTE, revisions, revisions[0].createdAt)).toBe('first')
+    expect(reconstructNoteAtTime(NOTE, revisions, revisions[1].createdAt)).toBe('second')
+    expect(reconstructNoteAtTime(NOTE, revisions, revisions[2].createdAt)).toBe('third')
+  })
+
   it('reads upstream full-text revisions and retains the revision title and status', () => {
     const revisions = chain(['first', 'second', 'second'])
     revisions[1] = { ...revisions[1], diffFormat: 'full-text', diff: 'second', title: 'Renamed' }

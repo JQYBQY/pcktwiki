@@ -23,7 +23,7 @@ const projectRoot = import.meta.dirname
  * custom domain (https://my.wiki/) or a GitHub Pages project page
  * (https://user.github.io/repo/), which is served under a subpath.
  */
-const DEFAULT_SITE_URL = 'https://allour.wiki/'
+const DEFAULT_SITE_URL = 'https://pckt.wiki/'
 
 // Both real environment variables and a local .env file, so `VITE_SITE_URL=… npm
 // run build` and a checked-out .env behave the same. See .env.example.

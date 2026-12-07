@@ -79,6 +79,27 @@ afterEach(() => {
   sqlite.close()
 })
 
+it('returns checkout to the allowed wiki host during the domain change', async () => {
+  env.STRIPE_SECRET_KEY = 'sk_test_checkout_origin'
+  env.STRIPE_PUBLISHABLE_KEY = 'pk_test_checkout_origin'
+  env.SITE_URL = 'https://pckt.wiki'
+  env.ALLOWED_ORIGINS = 'https://pckt.wiki,https://allour.wiki,https://joyboy.wiki'
+  const create = vi.spyOn(getStripe(env).checkout.sessions, 'create')
+    .mockResolvedValue({ client_secret: 'test_client_secret' } as never)
+  try {
+    for (const host of ['pckt.wiki', 'allour.wiki', 'joyboy.wiki']) {
+      const response = await worker.fetch(new Request('https://api.allour.wiki/api/donations/checkout', {
+        method: 'POST', headers: { Origin: `https://${host}` },
+        body: JSON.stringify({ amount: 500, interval: 'one_time' }),
+      }), env)
+      expect(response.status).toBe(200)
+      expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ return_url: `https://${host}/donate` }))
+    }
+  } finally {
+    create.mockRestore()
+  }
+})
+
 describe('paid orders', () => {
   it('persists the checkout values before calling Stripe and prices the exact chosen option', async () => {
     const original = structuredClone(sampleOrder.items)

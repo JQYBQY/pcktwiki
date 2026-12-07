@@ -616,15 +616,25 @@ function noteRecordFields(
   >,
 ): RecordValue {
   const navTitle = note.navTitle?.trim()
+  const subheaderLinks = headerLinksToRecord(note.subheaderLinks)
   return typedRecord(COLLECTIONS.note, {
     slug: note.slug,
     title: note.title,
     wikiRef: note.wikiRef,
     createdAt: note.createdAt,
     ...(navTitle ? { navTitle } : {}),
-    ...(headerLinksToRecord(note.subheaderLinks)
-      ? { subheaderLinks: headerLinksToRecord(note.subheaderLinks) }
-      : {}),
+    ...(subheaderLinks ? { subheaderLinks } : {}),
+  })
+}
+
+async function putNoteFields(agent: Agent, note: LichenNoteRecord): Promise<void> {
+  const parsed = parseAtUri(note.uri)
+  if (!parsed) return
+  await agent.com.atproto.repo.putRecord({
+    repo: repoDidFromUri(note.uri, agent.accountDid),
+    collection: COLLECTIONS.note,
+    rkey: parsed.rkey,
+    record: noteRecordFields(note),
   })
 }
 
@@ -637,15 +647,7 @@ export async function updateNoteCreatedAt(
   note: LichenNoteRecord,
   createdAt: string,
 ): Promise<void> {
-  const parsed = parseAtUri(note.uri)
-  if (!parsed) return
-
-  await agent.com.atproto.repo.putRecord({
-    repo: repoDidFromUri(note.uri, agent.accountDid),
-    collection: COLLECTIONS.note,
-    rkey: parsed.rkey,
-    record: noteRecordFields({ ...note, createdAt }) as RecordValue,
-  })
+  await putNoteFields(agent, { ...note, createdAt })
 }
 
 export async function updateNoteTitle(
@@ -653,15 +655,7 @@ export async function updateNoteTitle(
   note: LichenNoteRecord,
   title: string,
 ): Promise<void> {
-  const parsed = parseAtUri(note.uri)
-  if (!parsed) return
-
-  await agent.com.atproto.repo.putRecord({
-    repo: repoDidFromUri(note.uri, agent.accountDid),
-    collection: COLLECTIONS.note,
-    rkey: parsed.rkey,
-    record: noteRecordFields({ ...note, title }) as RecordValue,
-  })
+  await putNoteFields(agent, { ...note, title })
 }
 
 /** Set or clear the sidebar/quick-nav label (`navTitle`). Empty clears it. */
@@ -670,16 +664,7 @@ export async function updateNoteNavTitle(
   note: LichenNoteRecord,
   navTitle: string | undefined,
 ): Promise<void> {
-  const parsed = parseAtUri(note.uri)
-  if (!parsed) return
-
-  const trimmed = navTitle?.trim() || undefined
-  await agent.com.atproto.repo.putRecord({
-    repo: repoDidFromUri(note.uri, agent.accountDid),
-    collection: COLLECTIONS.note,
-    rkey: parsed.rkey,
-    record: noteRecordFields({ ...note, navTitle: trimmed }) as RecordValue,
-  })
+  await putNoteFields(agent, { ...note, navTitle })
 }
 
 /**
@@ -692,15 +677,7 @@ export async function updateNoteSlug(
   note: LichenNoteRecord,
   slug: string,
 ): Promise<void> {
-  const parsed = parseAtUri(note.uri)
-  if (!parsed) return
-
-  await agent.com.atproto.repo.putRecord({
-    repo: repoDidFromUri(note.uri, agent.accountDid),
-    collection: COLLECTIONS.note,
-    rkey: parsed.rkey,
-    record: noteRecordFields({ ...note, slug }) as RecordValue,
-  })
+  await putNoteFields(agent, { ...note, slug })
 }
 
 export async function updateNoteSubheaderLinks(
@@ -708,15 +685,7 @@ export async function updateNoteSubheaderLinks(
   note: LichenNoteRecord,
   subheaderLinks: LichenHeaderLink[],
 ): Promise<void> {
-  const parsed = parseAtUri(note.uri)
-  if (!parsed) return
-
-  await agent.com.atproto.repo.putRecord({
-    repo: repoDidFromUri(note.uri, agent.accountDid),
-    collection: COLLECTIONS.note,
-    rkey: parsed.rkey,
-    record: noteRecordFields({ ...note, subheaderLinks }) as RecordValue,
-  })
+  await putNoteFields(agent, { ...note, subheaderLinks })
 }
 
 export async function deleteNoteRecord(agent: Agent, noteUri: string): Promise<void> {
@@ -861,15 +830,7 @@ export async function updateNoteWikiRef(
   note: LichenNoteRecord,
   wikiRef: string,
 ): Promise<void> {
-  const parsed = parseAtUri(note.uri)
-  if (!parsed) return
-
-  await agent.com.atproto.repo.putRecord({
-    repo: repoDidFromUri(note.uri, agent.accountDid),
-    collection: COLLECTIONS.note,
-    rkey: parsed.rkey,
-    record: noteRecordFields({ ...note, wikiRef }) as RecordValue,
-  })
+  await putNoteFields(agent, { ...note, wikiRef })
 }
 
 export async function updateWikiRecord(

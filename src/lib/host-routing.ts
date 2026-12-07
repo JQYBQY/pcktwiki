@@ -41,6 +41,8 @@ const TOP_LEVEL_ROUTES = new Set([
   'learn',
   'wikis',
   'explore',
+  'repos',
+  'blogs',
   'faq',
   'donate',
   'store',

@@ -1,22 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter, RouterLink } from 'vue-router'
-import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
-import { useAuthStore } from '@/stores/auth'
-import { useLichenStore } from '@/stores/lichen'
-import { normalizeHandle } from '@/lib/config'
+import { computed, nextTick, ref, watch } from 'vue'
+import { RouterLink, useRouter } from 'vue-router'
+import { useWikiRoute } from '@/composables/useWikiRoute'
 import { canEdit } from '@/lib/lichen/collections'
 import { formatDocumentDate } from '@/lib/standardsite/blog'
 import RevisionDiff from '@/components/RevisionDiff.vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 
-const route = useRoute()
+const { route, auth, lichen, handle, wikiSlug, load } = useWikiRoute(true)
 const router = useRouter()
-const auth = useAuthStore()
-const lichen = useLichenStore()
 
-const handle = computed(() => normalizeHandle(route.params.handle as string))
-const wikiSlug = computed(() => route.params.wikiSlug as string)
 const noteSlug = computed(() => route.params.noteSlug as string)
 const focusDamaged = computed(() => route.query.focus === 'damaged')
 
@@ -25,20 +18,6 @@ const compareMode = ref<'snapshot' | 'diff'>('diff')
 const restoring = ref(false)
 const restoreError = ref('')
 const revisionListEl = ref<HTMLElement | null>(null)
-
-async function load() {
-  await loadWikiByHandle(lichen, {
-    handle: handle.value,
-    wikiSlug: wikiSlug.value,
-    viewerDid: auth.did,
-    authAgent: auth.agent,
-  })
-  // This page reads deep history, which page views load newest-first.
-  await lichen.ensureFullHistory(auth.agent)
-}
-
-onMounted(load)
-watch(() => route.fullPath, load)
 
 const note = computed(() => lichen.getNoteBySlug(noteSlug.value))
 const history = computed(() => (note.value ? lichen.getHistory(note.value.uri) : []))
@@ -534,7 +513,7 @@ header h1 {
 
 .tab {
   border: 1px solid var(--pckt-border);
-  background: var(--pckt-bg);
+  background: var(--pckt-wiki-page-bg, var(--pckt-bg));
   padding: 0.35rem 0.75rem;
   border-radius: var(--pckt-radius-pill);
   font-size: 0.8125rem;

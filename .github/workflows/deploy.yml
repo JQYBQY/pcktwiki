@@ -3,6 +3,8 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +13,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'pull_request' && format('pages-pr-{0}', github.event.pull_request.number) || 'pages' }}
   cancel-in-progress: true
 
 jobs:
@@ -19,6 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # Reports the URL this repository's Pages site is actually served from:
       # https://user.github.io/repo/ normally, or the custom domain if one is
@@ -26,20 +30,23 @@ jobs:
       # OAuth client id, the PWA manifest — is derived from it, so a fork needs
       # no configuration to deploy under its own name.
       - id: pages
+        if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5
         with:
           enablement: true
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       # The postinstall stages the vendored silkdown dist (see
       # scripts/build-silkdown.mjs) — no source build, no nested npm install.
       - run: npm ci
       - run: npm ci --prefix worker
       - run: npm test
+      - run: npm run test:tangled
       - run: npm run typecheck --prefix worker
+      - run: npm run test:e2e
       - run: npm run build
         env:
           # A repository variable named SITE_URL overrides the detected URL, for
@@ -54,12 +61,31 @@ jobs:
           VITE_STORE_TERMS_URL: ${{ vars.STORE_TERMS_URL }}
           VITE_STORE_RETURNS_URL: ${{ vars.STORE_RETURNS_URL }}
 
-      - uses: actions/upload-pages-artifact@v3
+      - name: Review changed features
+        if: always() && github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: npm run review:changes -- --base "$BASE_SHA" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification
+          path: |
+            .e2e/code-changes.html
+            .e2e/report.json
+            .e2e/results/
+          include-hidden-files: true
+
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

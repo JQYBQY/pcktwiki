@@ -19,18 +19,3 @@ export function webUrlForNote(handle: string, wikiSlug: string, noteSlug: string
 export function webUrlForWiki(handle: string, wikiSlug: string): string {
   return appUrl(`/@${handle}/${wikiSlug}`)
 }
-
-export function parseAtUriParam(atUri: string): {
-  did: string
-  collection: string
-  rkey: string
-} | null {
-  const normalized = atUri.replace(/^at:\/\//, '')
-  const parts = normalized.split('/')
-  if (parts.length < 3) return null
-  return {
-    did: parts[0],
-    collection: parts[1],
-    rkey: parts.slice(2).join('/'),
-  }
-}

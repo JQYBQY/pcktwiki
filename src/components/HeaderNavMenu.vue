@@ -32,6 +32,7 @@ const links = computed(() => {
   }> = [
     { id: 'home', label: 'Home', to: '/', routeName: 'home', dot: 'yellow' },
     { id: 'learn', label: 'Learn', to: '/learn', routeName: 'learn', dot: 'red' },
+    { id: 'repos', label: 'Tangled repos', to: '/repos', routeName: 'tangled-repos', dot: 'blue' },
     { id: 'faq', label: 'FAQ', to: '/faq', routeName: 'faq', dot: 'blue' },
     { id: 'privacy', label: 'Privacy', to: '/privacy', routeName: 'privacy', dot: 'green' },
   ]

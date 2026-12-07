@@ -1,5 +1,6 @@
 import type { LichenNoteWithContent, LichenRevisionRecord } from '@/types/lichen'
 import { normalizeLF, tryApplyDiff } from '@/lib/lichen/diff'
+import { groupRevisionsByNote, orderRevisions } from '@/lib/lichen/revisions'
 
 /** A single point on the wiki-wide timeline (one note revision). */
 export interface WikiVersionEntry {
@@ -30,32 +31,6 @@ export interface WikiRewindPlan {
   remove: NoteRewindState[]
   /** Notes already matching the target state (no-op). */
   unchanged: NoteRewindState[]
-}
-
-function orderRevisions(revisions: LichenRevisionRecord[]): LichenRevisionRecord[] {
-  const byUri = new Map(revisions.map((revision) => [revision.uri, revision]))
-  const roots = revisions.filter((revision) => !revision.parentRevision)
-  if (roots.length === 0) {
-    return [...revisions].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-  }
-
-  const ordered: LichenRevisionRecord[] = []
-  const visited = new Set<string>()
-  let current: LichenRevisionRecord | undefined = roots.sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt),
-  )[0]
-
-  while (current && !visited.has(current.uri)) {
-    ordered.push(current)
-    visited.add(current.uri)
-    current = [...byUri.values()].find((revision) => revision.parentRevision === current!.uri)
-  }
-
-  for (const revision of revisions) {
-    if (!visited.has(revision.uri)) ordered.push(revision)
-  }
-
-  return ordered.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
 /**
@@ -91,20 +66,31 @@ export function reconstructNoteAtTime(
   revisions: LichenRevisionRecord[],
   timeISO: string,
 ): string | null {
-  const ordered = orderRevisions(revisions.filter((revision) => revision.noteRef === noteRef))
-  let content = ''
-  let applied = false
+  return reconstructAtTime(revisions.filter((revision) => revision.noteRef === noteRef), timeISO)
+}
 
-  for (const revision of ordered) {
+function reconstructAtTime(revisions: LichenRevisionRecord[], timeISO: string): string | null {
+  let content: string | null = null
+  let latestRevision: string | undefined
+
+  for (const revision of orderRevisions(revisions)) {
     if (revision.createdAt > timeISO) break
-    if (revision.diffFormat !== 'diff-match-patch') continue
-    const next = tryApplyDiff(content, revision.diff)
-    if (next === null) continue
+    let next: string | null
+    if (typeof revision.snapshot === 'string') {
+      next = revision.snapshot
+    } else if (revision.diffFormat === 'full-text') {
+      const parent = revision.parentRevision
+      if (latestRevision && parent && parent !== latestRevision) continue
+      next = revision.diff
+    } else if (revision.diffFormat === 'diff-match-patch') {
+      next = tryApplyDiff(content ?? '', revision.diff)
+      if (next === null) continue
+    } else continue
     content = normalizeLF(next)
-    applied = true
+    latestRevision = revision.uri
   }
 
-  return applied ? content : null
+  return content
 }
 
 /**
@@ -117,12 +103,13 @@ export function planWikiRewind(
   revisions: LichenRevisionRecord[],
   targetTime: string,
 ): WikiRewindPlan {
+  const histories = groupRevisionsByNote(revisions)
   const restore: NoteRewindState[] = []
   const remove: NoteRewindState[] = []
   const unchanged: NoteRewindState[] = []
 
   for (const note of notes) {
-    const contentAtTime = reconstructNoteAtTime(note.uri, revisions, targetTime)
+    const contentAtTime = reconstructAtTime(histories.get(note.uri) ?? [], targetTime)
     const existedAtTime = contentAtTime !== null
 
     if (!existedAtTime) {

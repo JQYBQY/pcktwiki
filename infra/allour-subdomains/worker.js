@@ -29,13 +29,14 @@ const CUSTOM = {
 const RESERVED = new Set(['www', 'app', 'api', 'assets', 'static', 'cdn'])
 
 export default {
-  async fetch(request) {
+  async fetch(request, env = {}) {
     const url = new URL(request.url)
     const host = url.hostname.toLowerCase()
 
     // A custom-domain handle: the whole host is the label.
     const customHost = host.startsWith('www.') ? host.slice(4) : host
-    const customTarget = CUSTOM[customHost]
+    const cutoverOrigin = env.SITE_ORIGIN === APEX['pckt.wiki'] ? env.SITE_ORIGIN : null
+    const customTarget = Object.hasOwn(CUSTOM, customHost) ? (cutoverOrigin ?? CUSTOM[customHost]) : null
     if (customTarget) return proxy(request, url, customTarget, customHost)
 
     const apex = Object.keys(APEX).find((domain) => host.endsWith(`.${domain}`))
@@ -46,7 +47,7 @@ export default {
       return new Response('Not found', { status: 404 })
     }
 
-    return proxy(request, url, APEX[apex], label)
+    return proxy(request, url, cutoverOrigin ?? APEX[apex], label)
   },
 }
 

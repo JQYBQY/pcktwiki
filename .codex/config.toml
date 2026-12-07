@@ -1,0 +1,7 @@
+[mcp_servers.atproto]
+command = "npx"
+args = ["--yes", "atproto-mcp@0.6.2"]
+enabled_tools = ["get_user_profile", "get_author_feed", "search_actors"]
+
+[mcp_servers.atproto_docs]
+url = "https://atproto.mcp.kapa.ai/"

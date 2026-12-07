@@ -1,10 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, RouterLink } from 'vue-router'
-import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
-import { useAuthStore } from '@/stores/auth'
-import { useLichenStore } from '@/stores/lichen'
-import { normalizeHandle } from '@/lib/config'
+import { computed, ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import { useWikiRoute } from '@/composables/useWikiRoute'
 import { searchWikiNotes } from '@/lib/lichen/search'
 import { filterNotes, type NoteFilters } from '@/lib/lichen/timeline'
 import { NOTE_TEMPLATES } from '@/lib/lichen/templates'
@@ -12,29 +9,13 @@ import { useReaderPrefs } from '@/composables/useReaderPrefs'
 import { isBranchSlug } from '@/lib/lichen/branches'
 import { isTalkSlug } from '@/lib/lichen/content-meta'
 
-const route = useRoute()
-const auth = useAuthStore()
-const lichen = useLichenStore()
+const { route, lichen, handle, wikiSlug } = useWikiRoute()
 const { hideNonMain } = useReaderPrefs()
 
-const handle = computed(() => normalizeHandle(route.params.handle as string))
-const wikiSlug = computed(() => route.params.wikiSlug as string)
 const query = ref(String(route.query.q ?? ''))
 const template = ref<string>(String(route.query.template ?? ''))
 const status = ref<string>(String(route.query.status ?? ''))
 const canon = ref<string>(String(route.query.canon ?? ''))
-
-async function load() {
-  await loadWikiByHandle(lichen, {
-    handle: handle.value,
-    wikiSlug: wikiSlug.value,
-    viewerDid: auth.did,
-    authAgent: auth.agent,
-  })
-}
-
-onMounted(load)
-watch(() => route.fullPath, load)
 
 const filters = computed<NoteFilters>(() => ({
   template: template.value || null,

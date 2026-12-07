@@ -33,4 +33,16 @@ describe('hosted wiki deep links', () => {
     const asset = await subdomains.fetch(new Request('https://joyboy.wiki/fonts/missing.woff2'))
     expect(asset.status).toBe(404)
   })
+
+  it('supports switching the legacy handle domains to pckt.wiki', async () => {
+    const upstream = vi.fn(async () => new Response(null, {
+      status: 301, headers: { location: 'https://pckt.wiki/repos/' },
+    }))
+    vi.stubGlobal('fetch', upstream)
+    for (const host of ['joyboy.wiki', 'oseanstudio.allour.wiki', 'oseanstudio.pckt.wiki']) {
+      const result = await subdomains.fetch(new Request(`https://${host}/repos`), { SITE_ORIGIN: 'https://pckt.wiki' })
+      expect(upstream.mock.lastCall[0].url).toBe('https://pckt.wiki/repos')
+      expect(result.headers.get('location')).toBe(`https://${host}/repos/`)
+    }
+  })
 })

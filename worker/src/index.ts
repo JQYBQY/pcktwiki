@@ -133,6 +133,14 @@ function originAllowed(env: Env, requestOrigin: string | null): boolean {
   return originIsAllowed(env, requestOrigin)
 }
 
+function checkoutSiteUrl(env: Env, origin: string | null): string {
+  // Keep an embedded checkout on the verified site that started it, including
+  // a legacy or custom wiki domain during the cutover.
+  const allowed = allowedCorsOrigin(env, origin)
+  if (allowed?.startsWith('https://')) return allowed
+  return (env.SITE_URL ?? 'https://pckt.wiki').replace(/\/+$/, '')
+}
+
 function cleanString(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return ''
   return value.trim().slice(0, maxLength)
@@ -521,7 +529,7 @@ export default {
           donor: parsed.donor,
           tierLabel: parsed.interval === 'month' ? (tierForAmount(parsed.amount)?.label ?? null) : null,
           siteName: env.SITE_NAME ?? 'pckt.wiki',
-          siteUrl: (env.SITE_URL ?? 'https://allour.wiki').replace(/\/+$/, ''),
+          siteUrl: checkoutSiteUrl(env, origin),
         })
         return json({ clientSecret }, siteCors)
       }
@@ -548,7 +556,7 @@ export default {
           checkoutId,
           automaticTax: env.STORE_AUTOMATIC_TAX === 'true',
           currency: (env.CURRENCY ?? 'usd').toLowerCase(),
-          siteUrl: (env.SITE_URL ?? 'https://allour.wiki').replace(/\/+$/, ''),
+          siteUrl: checkoutSiteUrl(env, origin),
           shippingRegionId: parsed.region || undefined,
           buyerHandle: parsed.handle || undefined,
         })

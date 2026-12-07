@@ -176,7 +176,8 @@ const hiddenTopicRows = computed(() =>
 
 const pageLinkUrl = computed(() => {
   if (typeof window === 'undefined') return undefined
-  return `https://allour.wiki/@${handle.value}/${wikiSlug.value}${noteFilter.value ? `/${noteFilter.value}` : ''}`
+  const note = noteFilter.value ? `/${encodeURIComponent(noteFilter.value)}` : ''
+  return new URL(`@${encodeURIComponent(handle.value)}/${encodeURIComponent(wikiSlug.value)}${note}`, __SITE_URL__).href
 })
 
 async function onPublished() {

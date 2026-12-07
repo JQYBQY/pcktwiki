@@ -182,13 +182,8 @@ async function importWiki(event: Event) {
     <div class="create-inner">
       <header class="create-header">
         <h1>Create wiki</h1>
-        <p class="muted">
-          <template v-if="auth.isAuthenticated">
-            Creates <code>wiki.lichen.wiki</code> + home article + admin membership on your PDS.
-          </template>
-          <template v-else>
-            Start locally without signing in, or sign in to publish directly to your PDS.
-          </template>
+        <p v-if="!auth.isAuthenticated" class="muted">
+          Start locally without signing in, or sign in to publish directly to your PDS.
         </p>
       </header>
 

@@ -220,6 +220,8 @@ in the sandbox and verify automatic delivery once live.
 
 ## Customizing
 
+Prepare the [store terms, shipping, and returns copy](../docs/store-policies-draft.md) before enabling real products. The existing order help page displays the configured support email and approved policy links.
+
 - **Tiers**: edit `TIERS` in `src/config.ts` (labels, amounts). The site
   picks the tier list up from `/api/config` — no frontend change needed.
 - **Currency**: set `CURRENCY` in `wrangler.jsonc` (ISO code, lowercase).

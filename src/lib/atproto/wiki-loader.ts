@@ -1,5 +1,5 @@
 import type { Agent } from '@atproto/api'
-import { getReadAgentForRepo, resolveHandleToDid } from '@/lib/atproto/auth'
+import { getReadAgentForRepo, HandleMismatchError, resolveHandleToDid } from '@/lib/atproto/auth'
 import { getCachedDid } from '@/lib/atproto/handle-cache'
 import { loadPublicWikiCache } from '@/lib/lichen/wiki-cache'
 import { isOnline } from '@/lib/offline-queue'
@@ -20,9 +20,11 @@ async function resolveDidOfflineAware(handle: string, wikiSlug: string): Promise
 
   try {
     return await resolveHandleToDid(handle)
-  } catch {
+  } catch (error) {
+    if (error instanceof HandleMismatchError) throw error
     const stored = await loadPublicWikiCache(handle, wikiSlug, { allowStale: true })
-    return stored?.did ?? null
+    if (stored?.did) return stored.did
+    throw error
   }
 }
 

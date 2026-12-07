@@ -654,7 +654,7 @@ onUnmounted(() => {
 <style scoped>
 .wiki-view {
   padding: 0 0 4rem;
-  background: var(--pckt-bg);
+  background: var(--pckt-wiki-page-bg, var(--pckt-bg));
 }
 
 /* The floating dock clears the stage so scrolled content never slides

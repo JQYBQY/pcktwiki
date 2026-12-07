@@ -3,7 +3,11 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "workspaces": ["packages/atproto", "packages/wiki", "packages/publishing"],
+  "workspaces": [
+    "packages/atproto",
+    "packages/wiki",
+    "packages/publishing"
+  ],
   "overrides": {
     "workbox-build": {
       "glob": "^14.0.7"
@@ -14,7 +18,13 @@
     "build": "vue-tsc -b && vite build",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "e2e run",
+    "pretest:e2e": "node scripts/build-silkdown.mjs && npm run build:libs",
+    "review:changes": "node scripts/review-changes.mjs",
+    "verify:performance": "node scripts/verify-performance.mjs",
     "build:mirrors": "node scripts/build-wiki-mirror.mjs",
+    "tangled:sync": "node scripts/tangled-sync.mjs",
+    "test:tangled": "node --test scripts/tangled-sync/sync.test.mjs",
     "preview": "vite preview",
     "build:libs": "tsc -b packages/atproto packages/wiki packages/publishing",
     "postinstall": "node scripts/build-silkdown.mjs && npm run build:libs",
@@ -24,9 +34,6 @@
     "build:featured": "node scripts/build-featured-snapshot.mjs"
   },
   "dependencies": {
-    "@pocket-app/atproto": "0.1.0",
-    "@pocket-app/wiki": "0.1.0",
-    "@pocket-app/publishing": "0.1.0",
     "@atcute/jetstream": "^2.0.0",
     "@atcute/tid": "^1.1.2",
     "@atproto/api": "^0.20.11",
@@ -40,6 +47,9 @@
     "@lezer/common": "^1.5.2",
     "@lezer/highlight": "^1.2.3",
     "@lezer/markdown": "^1.6.4",
+    "@pocket-app/atproto": "0.1.0",
+    "@pocket-app/publishing": "0.1.0",
+    "@pocket-app/wiki": "0.1.0",
     "@stripe/stripe-js": "^9.15.0",
     "diff-match-patch": "^1.0.5",
     "dompurify": "^3.4.8",
@@ -55,12 +65,14 @@
     "workbox-window": "^7.4.1"
   },
   "devDependencies": {
+    "@e2e-dev/web": "0.17.2",
     "@types/diff-match-patch": "^1.0.36",
     "@types/dompurify": "^3.0.5",
     "@types/markdown-it": "^14.1.2",
     "@types/node": "^24.12.3",
     "@vitejs/plugin-vue": "^6.0.6",
     "@vue/tsconfig": "^0.9.1",
+    "e2e": "0.26.1",
     "playwright": "^1.49.0",
     "typescript": "~6.0.2",
     "vite": "^8.0.12",

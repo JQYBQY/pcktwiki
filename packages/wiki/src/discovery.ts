@@ -1,3 +1,4 @@
+import { fetchPublicQuery } from '@pocket-app/atproto'
 import { LICHEN_COLLECTIONS } from './index.js'
 
 export interface LichenDirectoryEntry {
@@ -29,7 +30,7 @@ export async function listLichenNoteHeads(wiki: string, signal?: AbortSignal): P
   const seen = new Set<string>()
   const rows: LichenNoteHead[] = []
   do {
-    const response = await fetch(url, { signal })
+    const response = await fetchPublicQuery(url, { signal })
     if (!response.ok) throw new Error(`Lichen note listing failed (${response.status}).`)
     const body = await response.json() as { notes: LichenNoteHead[]; cursor?: string }
     rows.push(...body.notes)
@@ -42,7 +43,7 @@ export async function listLichenNoteHeads(wiki: string, signal?: AbortSignal): P
 export async function readLichenNote(uri: string, signal?: AbortSignal): Promise<LichenNoteHead & { wiki: string; content: string }> {
   const url = new URL('https://lichen.wiki/xrpc/wiki.lichen.getNote')
   url.searchParams.set('uri', uri)
-  const response = await fetch(url, { signal })
+  const response = await fetchPublicQuery(url, { signal })
   if (!response.ok) throw new Error(`Lichen note lookup failed (${response.status}).`)
   return response.json()
 }
@@ -52,7 +53,7 @@ export async function searchLichenWikis(options: { query?: string; cursor?: stri
   url.searchParams.set('limit', '100')
   if (options.query) url.searchParams.set('q', Array.from(options.query.trim()).slice(0, 100).join(''))
   if (options.cursor) url.searchParams.set('cursor', options.cursor)
-  const response = await fetch(url, { signal: options.signal ?? AbortSignal.timeout(8000) })
+  const response = await fetchPublicQuery(url, { signal: options.signal ?? AbortSignal.timeout(8000) })
   if (!response.ok) throw new Error(`Lichen search failed (${response.status}).`)
   const body = await response.json() as { wikis?: LichenDirectoryEntry[]; cursor?: string }
   const wikis = Array.isArray(body.wikis) ? body.wikis.filter((wiki) =>

@@ -5,6 +5,7 @@ import type {
 } from '@/types/lichen'
 import { buildStaticWikiSite } from '@/lib/export/wiki-static-site'
 import { noteToMarkdown, parseNoteMarkdown } from '@/lib/export/bundle-frontmatter'
+import { groupRevisionsByNote } from '@/lib/lichen/revisions'
 import {
   joinFrontmatter,
   parseFrontmatter,
@@ -87,6 +88,7 @@ export function wikiToBundleData(
 ): WikiBundleData {
   const includeChrome = options.includeChrome !== false
   const includeMedia = options.includeMedia !== false
+  const histories = revisions && groupRevisionsByNote(revisions)
   return {
     manifest: {
       version: 2,
@@ -115,14 +117,7 @@ export function wikiToBundleData(
         url: link.url,
       })),
     })),
-    revisions: revisions
-      ? Object.fromEntries(
-          notes.map((note) => [
-            note.slug,
-            revisions.filter((r) => r.noteRef === note.uri),
-          ]),
-        )
-      : undefined,
+    revisions: histories && Object.fromEntries(notes.map((note) => [note.slug, histories.get(note.uri) ?? []])),
   }
 }
 

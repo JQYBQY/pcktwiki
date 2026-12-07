@@ -1,104 +1,66 @@
-import type { Agent } from '@atproto/api'
-import {
-  getCachedHandle,
-  getCachedPdsUrl,
-  setCachedDid,
-  setCachedPdsUrl,
-} from '@/lib/atproto/handle-cache'
-import { createRetryFetch, toUserFacingNetworkError } from '@/lib/http-retry'
+﻿import type { Agent } from '@atproto/api'
+import { createPublicReadCache, fetchPublicQuery, httpsUrl } from '@pocket-app/atproto'
+import { getCachedPdsUrl, setCachedHandle, setCachedPdsUrl } from '@/lib/atproto/handle-cache'
 import { boundedAtprotoFetch } from '@/lib/atproto/bounded-fetch'
+import { HANDLE_CACHE_TTL_MS } from '@/lib/cache-constants'
+import { toUserFacingNetworkError } from '@/lib/http-retry'
 
-const pdsUrlCache = new Map<string, string>()
-const readAgentCache = new Map<string, Agent>()
-const fetchAtproto = boundedAtprotoFetch(createRetryFetch())
+const readIdentity = createPublicReadCache<string, ResolvedDidDoc>(HANDLE_CACHE_TTL_MS)
+const readAgent = createPublicReadCache<string, Agent>(HANDLE_CACHE_TTL_MS)
+const fetchAtproto = boundedAtprotoFetch(fetchPublicQuery)
 
 export interface ResolvedDidDoc {
   pdsUrl: string
-  /** Absent when the document declares no `at://` alias. */
   handle: string | null
 }
 
 interface DidDocument {
+  id: string
   alsoKnownAs?: string[]
   service?: Array<{ id: string; serviceEndpoint: string }>
 }
 
-function didDocUrl(did: string): string {
-  // did:web encodes its host in the identifier and serves the document itself;
-  // everything else in practice is did:plc, which the directory answers for.
-  if (did.startsWith('did:web:')) {
-    const host = decodeURIComponent(did.slice('did:web:'.length)).replace(/:/g, '/')
-    return `https://${host}/.well-known/did.json`
-  }
-  return `https://plc.directory/${encodeURIComponent(did)}`
+function didDocUrl(did: string): URL {
+  if (!did.startsWith('did:web:')) return new URL(encodeURIComponent(did), 'https://plc.directory')
+  // Split before decoding so an encoded port stays in the authority.
+  const [authority, ...path] = did.slice('did:web:'.length).split(':').map(decodeURIComponent)
+  if (!/^[a-z0-9.-]+(?::\d+)?$/i.test(authority)) throw new Error('Invalid did:web authority.')
+  const directory = path.length ? path.map(encodeURIComponent).join('/') : '.well-known'
+  return new URL(`https://${authority}/${directory}/did.json`)
 }
 
-function handleFromDoc(doc: DidDocument): string | null {
-  const alias = doc.alsoKnownAs?.find((entry) => entry.startsWith('at://'))
-  return alias ? alias.slice('at://'.length).toLowerCase() : null
-}
+export function resolveDidDoc(did: string): Promise<ResolvedDidDoc> {
+  return readIdentity(did, async () => {
+    const response = await fetchAtproto(didDocUrl(did), { headers: { accept: 'application/json' } })
+    if (!response.ok) {
+      throw new Error(response.status === 429
+        ? toUserFacingNetworkError(response)
+        : `Failed to resolve DID document for ${did}`)
+    }
 
-/**
- * One document fetch yields both of the things callers need about an unknown
- * repo — where to read it and what to call it — so resolving them together
- * halves the request count when walking a list of DIDs.
- */
-export async function resolveDidDoc(did: string): Promise<ResolvedDidDoc> {
-  const cachedPds = pdsUrlCache.get(did) ?? getCachedPdsUrl(did)
-  const cachedHandle = getCachedHandle(did)
-  if (cachedPds && cachedHandle) {
-    pdsUrlCache.set(did, cachedPds)
-    return { pdsUrl: cachedPds, handle: cachedHandle }
-  }
+    const doc = await response.json() as DidDocument
+    if (doc.id !== did) throw new Error('The DID document identifies a different account.')
+    const service = doc.service?.find(({ id }) => id === '#atproto_pds' || id === `${did}#atproto_pds`)
+    const pdsUrl = httpsUrl(service?.serviceEndpoint)?.replace(/\/$/, '')
+    if (!pdsUrl) throw new Error(`No PDS endpoint found for ${did}`)
 
-  const response = await fetchAtproto(didDocUrl(did), {
-    headers: { accept: 'application/json' },
+    const alias = doc.alsoKnownAs?.find((entry) => entry.startsWith('at://'))
+    const handle = alias?.slice('at://'.length).toLowerCase() ?? null
+    setCachedPdsUrl(did, pdsUrl)
+    if (handle) setCachedHandle(did, handle)
+    return { pdsUrl, handle }
   })
-
-  if (!response.ok) {
-    throw new Error(
-      response.status === 429
-        ? toUserFacingNetworkError({ status: 429 })
-        : `Failed to resolve DID document for ${did}`,
-    )
-  }
-
-  const doc = (await response.json()) as DidDocument
-
-  const pdsUrl = doc.service?.find((service) => service.id === '#atproto_pds')?.serviceEndpoint
-  if (!pdsUrl) {
-    throw new Error(`No PDS endpoint found for ${did}`)
-  }
-
-  pdsUrlCache.set(did, pdsUrl)
-  setCachedPdsUrl(did, pdsUrl)
-
-  const handle = handleFromDoc(doc)
-  // setCachedDid populates both directions, so a later handle → DID lookup for
-  // a wiki discovered this way is already warm.
-  if (handle) setCachedDid(handle, did)
-
-  return { pdsUrl, handle }
 }
 
 export async function resolvePdsUrl(did: string): Promise<string> {
-  const cached = pdsUrlCache.get(did) ?? getCachedPdsUrl(did)
-  if (cached) {
-    pdsUrlCache.set(did, cached)
-    return cached
-  }
-
-  const { pdsUrl } = await resolveDidDoc(did)
-  return pdsUrl
+  return getCachedPdsUrl(did) ?? (await resolveDidDoc(did)).pdsUrl
 }
 
-/** Read repo records directly from the account's PDS (works without login). */
+/** Public agents hold no account session and can be shared by repos on a PDS. */
 export async function getRepoReadAgent(did: string): Promise<Agent> {
-  const cached = readAgentCache.get(did)
-  if (cached) return cached
-
-  const [pdsUrl, { Agent }] = await Promise.all([resolvePdsUrl(did), import('@atproto/api')])
-  const agent = new Agent({ service: pdsUrl, fetch: fetchAtproto })
-  readAgentCache.set(did, agent)
-  return agent
+  const pdsUrl = await resolvePdsUrl(did)
+  return readAgent(pdsUrl, async () => {
+    const { Agent } = await import('@atproto/api')
+    return new Agent({ service: pdsUrl, fetch: fetchAtproto })
+  })
 }

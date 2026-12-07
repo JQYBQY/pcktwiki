@@ -1,31 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
-import { useRoute, RouterLink } from 'vue-router'
-import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
-import { useAuthStore } from '@/stores/auth'
-import { useLichenStore } from '@/stores/lichen'
-import { normalizeHandle } from '@/lib/config'
+import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
+import { useWikiRoute } from '@/composables/useWikiRoute'
 import { computeWikiCategories, findCategoryBySlug, getNotesInCategory } from '@/lib/lichen/categories'
 
-const route = useRoute()
-const auth = useAuthStore()
-const lichen = useLichenStore()
+const { route, lichen, handle, wikiSlug } = useWikiRoute()
 
-const handle = computed(() => normalizeHandle(route.params.handle as string))
-const wikiSlug = computed(() => route.params.wikiSlug as string)
 const categorySlugParam = computed(() => route.params.categorySlug as string)
-
-async function load() {
-  await loadWikiByHandle(lichen, {
-    handle: handle.value,
-    wikiSlug: wikiSlug.value,
-    viewerDid: auth.did,
-    authAgent: auth.agent,
-  })
-}
-
-onMounted(load)
-watch(() => route.fullPath, load)
 
 const allCategories = computed(() => computeWikiCategories(lichen.notes))
 const category = computed(() => findCategoryBySlug(allCategories.value, categorySlugParam.value))

@@ -1,11 +1,13 @@
 import type { BrowserOAuthClient, OAuthSession } from '@atproto/oauth-client-browser'
 import type { Agent } from '@atproto/api'
+import { createPublicReadCache, fetchPublicQuery } from '@pocket-app/atproto'
 import { getDevLoopbackClientMetadata, getOAuthConfig } from '@/lib/config'
-import { getRepoReadAgent } from '@/lib/atproto/pds'
+import { getRepoReadAgent, resolveDidDoc } from '@/lib/atproto/pds'
 import { getCachedDid, setCachedDid } from '@/lib/atproto/handle-cache'
 import { readOAuthCallbackParams, stripOAuthCallbackParams } from '@/lib/atproto/oauth-callback'
 import { boundedAtprotoFetch } from '@/lib/atproto/bounded-fetch'
-import { createRetryFetch, toUserFacingNetworkError, withRetry } from '@/lib/http-retry'
+import { toUserFacingNetworkError } from '@/lib/http-retry'
+import { HANDLE_CACHE_TTL_MS } from '@/lib/cache-constants'
 
 const SESSION_SUB_KEY = 'pckt.wiki.sessionSub'
 const SDK_SESSION_SUB_KEY = '@@atproto/oauth-client-browser(sub)'
@@ -169,38 +171,42 @@ export async function getAuthenticatedAgent(): Promise<Agent | null> {
 }
 
 let publicAgent: Promise<Agent> | null = null
+const lookupHandle = createPublicReadCache<string, string>(HANDLE_CACHE_TTL_MS)
+
+export class HandleMismatchError extends Error {}
 
 export async function resolveHandleToDid(handle: string): Promise<string> {
-  const normalized = normalizeHandle(handle)
+  const normalized = handle.trim().replace(/^@/, '')
   // A repo discovered through the relay may have no handle in its DID document,
   // so its wiki is addressed by DID. Those are already resolved.
   if (normalized.startsWith('did:')) return normalized
 
-  const cached = getCachedDid(normalized)
+  const canonical = normalized.toLowerCase()
+  const cached = getCachedDid(canonical)
   if (cached) return cached
 
   try {
-    const did = await withRetry(async () => {
+    return await lookupHandle(canonical, async () => {
       const agent = await getPublicAgent()
-      const resolved = await agent.resolveHandle({ handle: normalized })
-      return resolved.data.did
+      const { data: { did } } = await agent.resolveHandle({ handle: canonical })
+      const identity = await resolveDidDoc(did)
+      if (identity.handle !== canonical) {
+        throw new HandleMismatchError(`The DID document does not claim @${canonical}.`)
+      }
+      setCachedDid(canonical, did)
+      return did
     })
-    setCachedDid(normalized, did)
-    return did
   } catch (err) {
+    if (err instanceof HandleMismatchError) throw err
     throw new Error(toUserFacingNetworkError(err))
   }
-}
-
-function normalizeHandle(handle: string): string {
-  return handle.startsWith('@') ? handle.slice(1) : handle
 }
 
 export function getPublicAgent(): Promise<Agent> {
   return publicAgent ??= import('@atproto/api').then(({ Agent }) =>
     new Agent({
       service: 'https://public.api.bsky.app',
-      fetch: boundedAtprotoFetch(createRetryFetch()),
+      fetch: boundedAtprotoFetch(fetchPublicQuery),
     }),
   ).catch((error) => {
     publicAgent = null
@@ -218,8 +224,4 @@ export async function getReadAgentForRepo(
     return authenticatedAgent
   }
   return getRepoReadAgent(repoDid)
-}
-
-export function generateRecordKey(): string {
-  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
 }
