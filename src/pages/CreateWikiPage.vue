@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import WikiCreateFields from '@/components/WikiCreateFields.vue'
+import { useCreateWiki } from '@/composables/useCreateWiki'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 import { defaultHomeContent } from '@/lib/lichen/default-home'
@@ -9,14 +11,16 @@ import { renderMarkdown } from '@/lib/markdown'
 const auth = useAuthStore()
 const lichen = useLichenStore()
 const router = useRouter()
+const {
+  name, content, error, saving: creating, canCreate, create,
+} = useCreateWiki()
 
-const name = ref('')
 const description = ref('')
 const language = ref('en')
 const visibility = ref<'public' | 'private'>('public')
 type StarterId = 'blank' | 'fiction' | 'community' | 'fan'
 const starter = ref<StarterId>('blank')
-const saving = ref(false)
+const importing = ref(false)
 const importError = ref('')
 const importInput = ref<HTMLInputElement | null>(null)
 
@@ -94,49 +98,13 @@ const STARTER_OPTIONS = ([
   }
 })
 
-async function createWiki() {
-  if (!name.value.trim()) return
-  saving.value = true
-  importError.value = ''
-  const starterPages = STARTERS[starter.value]
-  try {
-    if (!auth.agent) {
-      const { createDraftWiki } = await import('@/lib/offline/draft-wiki')
-      const draft = await createDraftWiki(
-        name.value.trim(),
-        language.value,
-        starterPages.map(({ slug, title, body }) => ({ slug, title, content: body })),
-      )
-      router.push(`/draft/${draft.id}/home`)
-      return
-    }
-
-    const wiki = await lichen.createWiki(
-      auth.agent,
-      name.value.trim(),
-      language.value,
-      visibility.value,
-      description.value.trim(),
-      defaultHomeContent(name.value.trim()),
-    )
-
-    // Seed the starter pages (best-effort — the wiki exists either way).
-    for (const page of starterPages) {
-      await lichen
-        .createNoteWithSlug(
-          auth.agent,
-          page.slug,
-          page.title,
-          page.body,
-          'Starter page',
-        )
-        .catch(() => {})
-    }
-
-    router.push(`/@${auth.handle}/${wiki.slug}`)
-  } finally {
-    saving.value = false
-  }
+async function submit() {
+  await create({
+    language: language.value,
+    visibility: visibility.value,
+    description: description.value,
+    starterPages: STARTERS[starter.value].map(({ slug, title, body }) => ({ slug, title, content: body })),
+  })
 }
 
 /**
@@ -155,7 +123,7 @@ async function importWiki(event: Event) {
   const file = input.files?.[0]
   input.value = ''
   if (!file || !auth.agent) return
-  saving.value = true
+  importing.value = true
   importError.value = ''
   try {
     await lichen.loadOwnerWikis(auth.agent)
@@ -172,7 +140,7 @@ async function importWiki(event: Event) {
   } catch (err) {
     importError.value = err instanceof Error ? err.message : 'Could not import wiki'
   } finally {
-    saving.value = false
+    importing.value = false
   }
 }
 </script>
@@ -187,12 +155,15 @@ async function importWiki(event: Event) {
         </p>
       </header>
 
-      <form class="create-workspace card" @submit.prevent="createWiki">
+      <form class="create-workspace card" @submit.prevent="submit">
         <div class="create-meta">
-          <div class="field create-meta-name">
-            <label class="label" for="name">Wiki name</label>
-            <input id="name" v-model="name" class="input" type="text" required />
-          </div>
+          <WikiCreateFields
+            v-model:name="name"
+            v-model:content="content"
+            :inert="creating"
+            id-prefix="create-wiki"
+            class="create-meta-name"
+          />
 
           <div class="field create-meta-description">
             <label class="label" for="description">Description</label>
@@ -221,7 +192,7 @@ async function importWiki(event: Event) {
           </div>
         </div>
 
-        <fieldset class="starter-field" :disabled="saving" @keydown.stop>
+        <fieldset class="starter-field" :disabled="creating" @keydown.stop>
           <legend class="label">Start from</legend>
           <div class="starter-grid">
             <div v-for="option in STARTER_OPTIONS" :key="option.id" class="starter-card">
@@ -255,10 +226,11 @@ async function importWiki(event: Event) {
         </fieldset>
 
         <footer class="create-workspace-footer">
+          <p v-if="error" class="error-text" role="alert">{{ error }}</p>
           <div class="create-formatting-help" />
-          <button type="submit" class="btn btn-primary" :disabled="saving || !name.trim()">
+          <button type="submit" class="btn btn-primary" :disabled="creating || !canCreate">
             {{
-              saving
+              creating
                 ? 'Creating…'
                 : auth.isAuthenticated
                   ? 'Create wiki'
@@ -276,7 +248,7 @@ async function importWiki(event: Event) {
             from this or another account.
           </p>
           <label class="import-fork">
-            <input v-model="trackAsFork" type="checkbox" :disabled="saving" />
+            <input v-model="trackAsFork" type="checkbox" :disabled="importing" />
             <span>
               Track as a fork of the original
               <small class="muted">
@@ -298,10 +270,10 @@ async function importWiki(event: Event) {
           <button
             type="button"
             class="btn btn-secondary"
-            :disabled="saving"
+            :disabled="importing"
             @click="pickImportFile"
           >
-            {{ saving ? 'Importing…' : 'Import full backup' }}
+            {{ importing ? 'Importing…' : 'Import full backup' }}
           </button>
         </div>
       </section>

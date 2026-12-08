@@ -1,6 +1,7 @@
 import type { Agent } from '@atproto/api'
 import { getReadAgentForRepo, HandleMismatchError, resolveHandleToDid } from '@/lib/atproto/auth'
 import { getCachedDid } from '@/lib/atproto/handle-cache'
+import { normalizeHandle } from '@/lib/config'
 import { loadPublicWikiCache } from '@/lib/lichen/wiki-cache'
 import { isOnline } from '@/lib/offline-queue'
 import { toUserFacingNetworkError } from '@/lib/http-retry'
@@ -8,6 +9,7 @@ import router from '@/router'
 import type { useLichenStore } from '@/stores/lichen'
 
 type LichenStore = ReturnType<typeof useLichenStore>
+const latestLoad = new WeakMap<LichenStore, symbol>()
 
 async function resolveDidOfflineAware(handle: string, wikiSlug: string): Promise<string | null> {
   const cached = getCachedDid(handle)
@@ -36,14 +38,9 @@ async function followWikiRedirect(
     handle: string
     viewerDid: string | null
   },
+  isCurrent: (slug?: string) => boolean,
 ): Promise<void> {
-  const consume =
-    typeof lichen.consumeWikiRedirectSlug === 'function'
-      ? lichen.consumeWikiRedirectSlug.bind(lichen)
-      : null
-  if (!consume) return
-
-  const redirectSlug = consume()
+  const redirectSlug = lichen.consumeWikiRedirectSlug()
   if (!redirectSlug) return
 
   const route = router.currentRoute.value
@@ -53,9 +50,11 @@ async function followWikiRedirect(
     query: route.query,
     hash: route.hash,
   })
-  await lichen.loadWiki(agent, did, redirectSlug, opts.viewerDid, opts.handle)
+  if (!isCurrent(redirectSlug)) return
+  await lichen.loadWiki(agent, did, redirectSlug, opts.viewerDid, opts.handle, () => isCurrent(redirectSlug))
+  if (!isCurrent(redirectSlug)) return
   // Nested redirects (A→B→C) are unlikely; follow one more hop if needed.
-  const nested = consume()
+  const nested = lichen.consumeWikiRedirectSlug()
   if (nested && nested !== redirectSlug) {
     await router.replace({
       name: route.name ?? undefined,
@@ -63,7 +62,9 @@ async function followWikiRedirect(
       query: router.currentRoute.value.query,
       hash: router.currentRoute.value.hash,
     })
-    await lichen.loadWiki(agent, did, nested, opts.viewerDid, opts.handle)
+    if (isCurrent(nested)) {
+      await lichen.loadWiki(agent, did, nested, opts.viewerDid, opts.handle, () => isCurrent(nested))
+    }
   }
 }
 
@@ -76,8 +77,19 @@ export async function loadWikiByHandle(
     authAgent: Agent | null
   },
 ): Promise<string | null> {
+  const matchesRoute = (slug: string) => {
+    const { params } = router.currentRoute.value
+    return normalizeHandle(String(params.handle ?? '')) === opts.handle && params.wikiSlug === slug
+  }
+  if (!matchesRoute(opts.wikiSlug)) return null
+  const request = Symbol()
+  latestLoad.set(lichen, request)
+  const isCurrent = (slug = opts.wikiSlug) => latestLoad.get(lichen) === request && matchesRoute(slug)
+
+  lichen.prepareWikiLookup(opts.handle, opts.wikiSlug, opts.viewerDid)
   try {
     const did = await resolveDidOfflineAware(opts.handle, opts.wikiSlug)
+    if (!isCurrent()) return null
     if (!did) {
       lichen.failLoad('Could not resolve wiki owner offline')
       return null
@@ -98,16 +110,16 @@ export async function loadWikiByHandle(
       agent = await getReadAgentForRepo(did, opts.authAgent, opts.viewerDid)
     }
 
-    await lichen.loadWiki(agent, did, opts.wikiSlug, opts.viewerDid, opts.handle)
+    if (!isCurrent()) return null
+    await lichen.loadWiki(agent, did, opts.wikiSlug, opts.viewerDid, opts.handle, isCurrent)
+    if (!isCurrent()) return null
     await followWikiRedirect(lichen, agent, did, {
       handle: opts.handle,
       viewerDid: opts.viewerDid,
-    })
+    }, isCurrent)
     return did
   } catch (err) {
-    if (!lichen.error) {
-      lichen.failLoad(toUserFacingNetworkError(err))
-    }
+    if (isCurrent()) lichen.failLoad(toUserFacingNetworkError(err))
     return null
   }
 }

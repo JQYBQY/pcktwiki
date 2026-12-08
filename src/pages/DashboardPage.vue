@@ -90,7 +90,7 @@ async function purgeForever(wiki: LichenWikiRecord) {
       </header>
 
       <div v-if="initializing || lichen.loading" class="muted">Loading wikis…</div>
-      <div v-else-if="lichen.error" class="error-text">{{ lichen.error }}</div>
+      <div v-else-if="lichen.accountError" class="error-text">{{ lichen.accountError }}</div>
 
       <template v-else>
         <div v-if="activeWikis.length" class="checklist card">

@@ -416,7 +416,7 @@ export async function writeWikiRecord(
     ...(forkedAt ? { forkedAt } : {}),
   })
 
-  const response = await agent.com.atproto.repo.putRecord({
+  const response = await agent.com.atproto.repo.createRecord({
     repo: agent.accountDid,
     collection: COLLECTIONS.wiki,
     rkey: slug,

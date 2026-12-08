@@ -107,6 +107,8 @@ function rewriteForHandle(handle: string, pathname: string): string | null {
  * change.
  */
 export function resolveHostRedirect(hostname: string, pathname: string): string | null {
+  // Match the router's literal /@ prefix before applying any host shorthand.
+  if (pathname.startsWith('/%40')) return `/@${pathname.slice(4)}`
   const host = hostname.toLowerCase()
 
   const root = SUBDOMAIN_ROOTS.find((domain) => host.endsWith(`.${domain}`))

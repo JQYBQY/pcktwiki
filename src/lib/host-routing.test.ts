@@ -57,6 +57,12 @@ describe('resolveHostRedirect', () => {
     expect(resolveHostRedirect('joyboy.wiki', '/@joyboy.wiki/my-wiki')).toBeNull()
   })
 
+  it('keeps the explicit wiki owner when a custom-domain link encodes the at sign', () => {
+    const path = '/%40oseanstudio.bsky.social/oseanworld'
+    expect(resolveHostRedirect('joyboy.wiki', path)).toBe('/@oseanstudio.bsky.social/oseanworld')
+    expect(resolveHostRedirect('allour.wiki', path)).toBe('/@oseanstudio.bsky.social/oseanworld')
+  })
+
   it('does not treat preview or multi-label hosts as custom handles', () => {
     expect(resolveHostRedirect('xox.github.io', '/')).toBeNull()
     expect(resolveHostRedirect('pcktwiki.pages.dev', '/')).toBeNull()
