@@ -74,11 +74,10 @@ describe('Wiki and account state', () => {
     const write = async ({ repo, collection, rkey }: Write) => ({
       data: { uri: `at://${repo}/${collection}/${rkey}`, cid: 'cid' },
     })
-    const createRecord = vi.fn(write)
     const putRecord = vi.fn(write)
     const agent = {
       accountDid: viewer,
-      com: { atproto: { repo: { createRecord, putRecord } } },
+      com: { atproto: { repo: { putRecord } } },
     } as unknown as Agent
     lichen.currentWiki = atlasWiki(owner)
 
@@ -87,7 +86,9 @@ describe('Wiki and account state', () => {
     ])
 
     expect(wiki.slug).toBe('field-atlas-2')
-    expect(createRecord).toHaveBeenCalledWith(expect.objectContaining({ repo: viewer, rkey: wiki.slug }))
+    expect(putRecord).toHaveBeenCalledWith(expect.objectContaining({
+      repo: viewer, collection: 'wiki.lichen.wiki', rkey: wiki.slug,
+    }))
     const notes = putRecord.mock.calls.map(([input]) => input).filter((input) => input.collection === 'wiki.lichen.note')
     expect(notes.map(({ record }) => [record.slug, record.wikiRef])).toEqual([
       ['home', wiki.uri], ['characters', wiki.uri],
