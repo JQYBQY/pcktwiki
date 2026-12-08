@@ -167,8 +167,22 @@ import type {
   StandardSitePublication,
 } from '@/types/lichen'
 
+const NO_WIKI_ACCESS: WikiCapabilities = {
+  canRead: false,
+  canPublish: false,
+  canSuggest: false,
+  imageMode: 'none',
+  canSubmitImages: false,
+  canManageWiki: false,
+  canReviewPage: false,
+}
+
 export const useLichenStore = defineStore('lichen', () => {
   const wikis = ref<LichenWikiRecord[]>([])
+  const accountProfile = ref<ActorProfile | null>(null)
+  const accountProfileDid = ref<string | null>(null)
+  const accountError = ref<string | null>(null)
+  let accountLoadSeq = 0
   const currentWiki = ref<LichenWikiRecord | null>(null)
   const notes = ref<LichenNoteWithContent[]>([])
   /** Notes hidden via the archive — kept out of `notes` everywhere. */
@@ -187,15 +201,7 @@ export const useLichenStore = defineStore('lichen', () => {
   const policyRecord = ref<LichenPolicyRecord | null>(null)
   const pageGrants = ref<LichenPageGrantRecord[]>([])
   const approvedMedia = ref<LichenApprovedMediaRecord[]>([])
-  const capabilities = ref<WikiCapabilities>({
-    canRead: false,
-    canPublish: false,
-    canSuggest: false,
-    imageMode: 'none',
-    canSubmitImages: false,
-    canManageWiki: false,
-    canReviewPage: false,
-  })
+  const capabilities = ref<WikiCapabilities>({ ...NO_WIKI_ACCESS })
   const incomingSuggestions = ref<LichenSuggestionRecord[]>([])
   const suggestionsLoading = ref(false)
   const currentViewerDid = ref<string | null>(null)
@@ -249,7 +255,7 @@ export const useLichenStore = defineStore('lichen', () => {
     try {
       const profile = await getActorProfile(await getPublicAgent(), parsed.did)
       const sourceHandle = profile.handle
-      if (!sourceHandle) return
+      if (!sourceHandle || currentWiki.value?.uri !== wiki.uri || !canManage(access.value)) return
 
       const baselines: Record<string, ForkNoteBaseline> = {}
       for (const note of notes.value) {
@@ -360,7 +366,12 @@ export const useLichenStore = defineStore('lichen', () => {
     })
   }
 
-  async function resolveAccess(_agent: Agent, wiki: LichenWikiRecord, userDid: string | null) {
+  async function resolveAccess(
+    _agent: Agent,
+    wiki: LichenWikiRecord,
+    userDid: string | null,
+    isCurrent = () => currentWiki.value?.uri === wiki.uri,
+  ) {
     const wikiMemberships = memberships.value.filter((item) => item.wikiRef === wiki.uri)
     const member = userDid
       ? wikiMemberships.find((item) => item.memberDid === userDid)
@@ -382,6 +393,7 @@ export const useLichenStore = defineStore('lichen', () => {
       !member
         ? await doesFollow(wiki.ownerDid, userDid)
         : false
+    if (!isCurrent()) return
     capabilities.value = resolveViewerCapabilities({
       ownerDid: wiki.ownerDid,
       visibility: wiki.visibility,
@@ -410,27 +422,63 @@ export const useLichenStore = defineStore('lichen', () => {
   }
 
   async function loadOwnerWikis(agent: Agent): Promise<void> {
-    error.value = null
+    const seq = ++accountLoadSeq
+    const did = agent.accountDid
+    accountError.value = null
     try {
-      const [wikiList, membershipList, profileData] = await Promise.all([
-        listWikis(agent, agent.accountDid),
-        listMemberships(agent, agent.accountDid),
-        getActorProfile(agent, agent.accountDid),
+      const [wikiList, profileData] = await Promise.all([
+        listWikis(agent, did),
+        getActorProfile(agent, did),
       ])
+      if (seq !== accountLoadSeq) return
       wikis.value = wikiList
-      memberships.value = membershipList
-      profile.value = profileData
-      ownerHandle.value = profileData.handle ?? null
+      accountProfile.value = profileData
+      accountProfileDid.value = did
     } catch (err) {
-      error.value = toUserFacingNetworkError(err)
+      if (seq === accountLoadSeq) accountError.value = toUserFacingNetworkError(err)
     }
   }
 
   function failLoad(message: string): void {
-    stopFirehose()
+    ++loadSeq
+    clearWikiView()
     loading.value = false
     error.value = message
+  }
+
+  function prepareWikiLookup(handle: string, slug: string, viewerDid: string | null): void {
+    if (activeWikiScope.value === `${handle}/${slug}` && currentViewerDid.value === viewerDid) return
+    ++loadSeq
+    clearWikiView()
+    error.value = null
+    loading.value = true
+  }
+
+  function clearWikiView(): void {
+    stopFirehose()
+    activeWikiScope.value = null
     wikiRedirectSlug.value = null
+    currentWiki.value = null
+    currentViewerDid.value = null
+    ownerHandle.value = null
+    profile.value = null
+    notes.value = []
+    archivedNotes.value = []
+    revisions.value = []
+    fullHistoryLoaded.value = false
+    fullHistoryLoading.value = false
+    memberships.value = []
+    access.value = 'none'
+    capabilities.value = { ...NO_WIKI_ACCESS }
+    policyRecord.value = null
+    pageGrants.value = []
+    approvedMedia.value = []
+    incomingSuggestions.value = []
+    blogPosts.value = []
+    publications.value = []
+    forkInfo.value = null
+    forkChanges.value = []
+    cachedFrom.value = null
   }
 
   function consumeWikiRedirectSlug(): string | null {
@@ -561,30 +609,22 @@ export const useLichenStore = defineStore('lichen', () => {
     wikiSlug: string,
     viewerDid: string | null,
     handle?: string,
+    isRouteCurrent = () => true,
   ): Promise<void> {
     const scope = handle ? `${handle}/${wikiSlug}` : wikiSlug
     const sameWiki =
       activeWikiScope.value === scope &&
       currentWiki.value?.slug === wikiSlug &&
-      currentWiki.value?.ownerDid === ownerDid
+      currentWiki.value?.ownerDid === ownerDid &&
+      currentViewerDid.value === viewerDid
 
     const seq = ++loadSeq
+    const isCurrent = () => seq === loadSeq && isRouteCurrent()
     error.value = null
 
     if (!sameWiki) {
       loading.value = true
-      stopFirehose()
-      currentWiki.value = null
-      notes.value = []
-      revisions.value = []
-      memberships.value = []
-      policyRecord.value = null
-      pageGrants.value = []
-      approvedMedia.value = []
-      incomingSuggestions.value = []
-      blogPosts.value = []
-      publications.value = []
-      cachedFrom.value = null
+      clearWikiView()
     }
     currentViewerDid.value = viewerDid
 
@@ -639,7 +679,7 @@ export const useLichenStore = defineStore('lichen', () => {
         listStandardDocuments(agent, ownerDid).catch(() => [] as StandardSiteDocument[]),
       ])
 
-      if (seq !== loadSeq) return
+      if (!isCurrent()) return
 
       if (!wiki) {
         error.value = 'Wiki not found'
@@ -682,7 +722,7 @@ export const useLichenStore = defineStore('lichen', () => {
         const view = wiki.visibility === 'private'
           ? await mergePrivateWikiNotes(wiki, ownNotes, ownRevisions, membershipRecords, viewerDid)
           : await mergeLichenAppViewNotes(wiki, ownNotes, ownRevisions)
-        if (seq !== loadSeq) return
+        if (!isCurrent()) return
         const filteredNotes = view.noteRecords
         const noteUris = new Set(filteredNotes.map((note) => note.uri))
         const byUri = new Map(revisionResult.records.filter((revision) => noteUris.has(revision.noteRef)).map((revision) => [revision.uri, revision]))
@@ -699,6 +739,7 @@ export const useLichenStore = defineStore('lichen', () => {
 
         if (handle) {
           const pdsUrl = await resolvePdsUrl(ownerDid).catch(() => null)
+          if (!isCurrent()) return
           setPublicWikiCache(
             {
               handle,
@@ -734,8 +775,8 @@ export const useLichenStore = defineStore('lichen', () => {
       publications.value = publicationData
       blogPosts.value = documentData
 
-      await resolveAccess(agent, wiki, viewerDid)
-      if (seq !== loadSeq) return
+      await resolveAccess(agent, wiki, viewerDid, isCurrent)
+      if (!isCurrent()) return
 
       if (wiki.visibility === 'private' && access.value === 'none') {
         error.value = 'This wiki is private'
@@ -758,11 +799,12 @@ export const useLichenStore = defineStore('lichen', () => {
 
       if (!cacheHit && !isOnline() && handle) {
         const offline = await tryOfflineCache(handle, wikiSlug, ownerDid)
+        if (!isCurrent()) return
         if (offline) {
           applyCacheHit(offline, handle)
           if (offline.wiki) {
-            await resolveAccess(agent, offline.wiki, viewerDid)
-            if (seq !== loadSeq) return
+            await resolveAccess(agent, offline.wiki, viewerDid, isCurrent)
+            if (!isCurrent()) return
             if (offline.wiki.visibility === 'private' && access.value === 'none') {
               error.value = 'This wiki is private'
               notes.value = []
@@ -780,8 +822,8 @@ export const useLichenStore = defineStore('lichen', () => {
       // then the live fetch runs in the background and quietly updates.
       if (cacheHit && cacheHit.wiki) {
         applyCacheHit(cacheHit, handle)
-        await resolveAccess(agent, cacheHit.wiki, viewerDid)
-        if (seq !== loadSeq) return
+        await resolveAccess(agent, cacheHit.wiki, viewerDid, isCurrent)
+        if (!isCurrent()) return
         if (cacheHit.wiki.visibility === 'private' && access.value === 'none') {
           error.value = 'This wiki is private'
           notes.value = []
@@ -802,12 +844,14 @@ export const useLichenStore = defineStore('lichen', () => {
 
       await fetchAndApply()
     } catch (err) {
-      if (seq !== loadSeq) return
+      if (!isCurrent()) return
       if (handle) {
         const stale = await tryOfflineCache(handle, wikiSlug, ownerDid)
+        if (!isCurrent()) return
         if (stale?.wiki) {
           applyCacheHit(stale, handle)
-          await resolveAccess(agent, stale.wiki, viewerDid)
+          await resolveAccess(agent, stale.wiki, viewerDid, isCurrent)
+          if (!isCurrent()) return
           if (stale.wiki.visibility === 'private' && access.value === 'none') {
             error.value = 'This wiki is private'
             notes.value = []
@@ -820,13 +864,7 @@ export const useLichenStore = defineStore('lichen', () => {
           return
         }
       }
-      if (!sameWiki) {
-        currentWiki.value = null
-        notes.value = []
-        revisions.value = []
-        activeWikiScope.value = null
-        cachedFrom.value = null
-      }
+      if (!sameWiki) clearWikiView()
       error.value = toUserFacingNetworkError(err)
     } finally {
       if (seq === loadSeq) loading.value = false
@@ -841,33 +879,45 @@ export const useLichenStore = defineStore('lichen', () => {
     description = '',
     homeContent?: string,
     preferredSlug?: string,
+    starterPages: readonly Pick<LichenNoteWithContent, 'slug' | 'title' | 'content'>[] = [],
   ): Promise<LichenWikiRecord> {
+    const existing = await listWikis(agent, agent.accountDid)
     const slug = uniqueSlug(
       preferredSlug?.trim() || name,
-      wikis.value.map((wiki) => wiki.slug),
+      existing.map((wiki) => wiki.slug),
     )
     if (!isValidSlug(slug)) throw new Error('Invalid wiki slug')
 
     let wiki: LichenWikiRecord | null = null
     let membershipUri: string | null = null
+    const newNotes: string[] = []
+    const newRevisions: string[] = []
 
     try {
       wiki = await writeWikiRecord(agent, slug, name, visibility, language, description || undefined)
       const membership = await writeMembershipRecord(agent, agent.accountDid, wiki.uri, 'admin')
       membershipUri = membership.uri
+      const home = {
+        slug: 'home', title: 'Home',
+        content: homeContent?.trim() ? homeContent : defaultHomeContent(name),
+      }
+      for (const page of [home, ...starterPages]) {
+        const note = await writeNoteRecord(agent, page.slug, page.title, wiki.uri)
+        newNotes.push(note.uri)
+        const message = page.slug === 'home' ? 'Initial revision' : 'Starter page'
+        const revision = await writeRevisionRecord(agent, note.uri, '', page.content, null, message)
+        newRevisions.push(revision.uri)
+      }
       wikis.value.push(wiki)
-
-      const home = await writeNoteRecord(agent, 'home', 'Home', wiki.uri)
-      const content = homeContent?.trim() || defaultHomeContent(name)
-      await writeRevisionRecord(agent, home.uri, '', content, null, 'Initial revision')
       return wiki
     } catch (err) {
       if (wiki) {
+        for (const uri of newRevisions) await deleteRevisionRecord(agent, uri).catch(() => {})
+        for (const uri of newNotes) await deleteNoteRecord(agent, uri).catch(() => {})
         if (membershipUri) {
           await deleteMembershipRecord(agent, membershipUri).catch(() => {})
         }
         await deleteWikiRecord(agent, wiki).catch(() => {})
-        wikis.value = wikis.value.filter((item) => item.uri !== wiki!.uri)
       }
       throw err
     }
@@ -1046,6 +1096,8 @@ export const useLichenStore = defineStore('lichen', () => {
     purgeHistory = false,
   ): Promise<void> {
     assertCanEdit()
+    const isCurrentWiki = () => currentWiki.value?.uri === note.wikiRef
+    if (!isCurrentWiki()) throw new Error('This page belongs to another wiki.')
     if (!allowBlank && !content.trim() && oldContent.trim()) {
       throw new Error(
         'This edit would blank the page. If you meant to delete it, use the page menu; old text can always be restored from history.',
@@ -1054,11 +1106,9 @@ export const useLichenStore = defineStore('lichen', () => {
     saving.value = true
     error.value = null
     try {
-      const existingRevisions = revisions.value.filter(
-        (item) => item.noteRef === note.uri,
-      ).length
+      const priorRevisions = revisions.value.filter((item) => item.noteRef === note.uri)
       const titleChange = title !== note.title ? title : undefined
-      const snapshot = forceSnapshot || shouldSnapshot(existingRevisions)
+      const snapshot = forceSnapshot || shouldSnapshot(priorRevisions.length)
       const revision = await writeRevisionRecord(
         agent,
         note.uri,
@@ -1077,16 +1127,19 @@ export const useLichenStore = defineStore('lichen', () => {
 
       note.content = content
       note.latestRevisionUri = revision.uri
-      revisions.value.push(revision)
       // Current text is authoritative after a successful write — drop a stale
       // incomplete-rebuild warning until the next full replay.
       clearNoteDamage(note)
-      persistCurrentWikiContentCache()
+      if (isCurrentWiki()) {
+        revisions.value.push(revision)
+        persistCurrentWikiContentCache()
+      }
 
       // Purge-on-save: the fresh revision above is the only history that
       // remains. Prior revision records are deleted from the PDS.
       if (purgeHistory) {
-        const stale = revisions.value.filter(
+        const observedRevisions = isCurrentWiki() ? revisions.value : priorRevisions
+        const stale = observedRevisions.filter(
           (item) => item.noteRef === note.uri && item.uri !== revision.uri && parseAtUri(item.uri)?.did === agent.assertDid,
         )
         await deleteNoteWithRevisionsPartial(
@@ -1094,13 +1147,13 @@ export const useLichenStore = defineStore('lichen', () => {
           stale.map((item) => item.uri),
           agent.assertDid,
         )
-        const removed = new Set(stale.map((item) => item.uri))
-        revisions.value = revisions.value.filter(
-          (item) => !removed.has(item.uri),
-        )
+        if (isCurrentWiki()) {
+          const removed = new Set(stale.map((item) => item.uri))
+          revisions.value = revisions.value.filter((item) => !removed.has(item.uri))
+        }
       }
     } catch (err) {
-      error.value = toUserFacingNetworkError(err)
+      if (isCurrentWiki()) error.value = toUserFacingNetworkError(err)
       throw err
     } finally {
       saving.value = false
@@ -2539,36 +2592,32 @@ export const useLichenStore = defineStore('lichen', () => {
     }
   }
 
+  const syncingOfflineWikis = new Set<string>()
+
   async function processOfflineQueue(agent: Agent): Promise<number> {
-    if (!isOnline()) return 0
-    const pending = getPendingEdits()
+    const wiki = currentWiki.value
+    if (!isOnline() || !activeWikiScope.value || wiki?.ownerDid !== agent.accountDid) return 0
+    if (syncingOfflineWikis.has(wiki.uri)) return 0
+    syncingOfflineWikis.add(wiki.uri)
     let synced = 0
 
-    for (const edit of pending) {
-      try {
-        const note = notes.value.find((item) => item.uri === edit.noteUri)
-        if (!note) {
+    try {
+      for (const edit of getPendingEdits()) {
+        if (currentWiki.value?.uri !== wiki.uri) break
+        const note = notes.value.find((item) => item.uri === edit.noteUri && item.wikiRef === wiki.uri)
+        if (!note) continue
+        try {
+          await saveNoteEdit(agent, note, edit.title, edit.content, edit.message)
           removePendingEdit(edit.id)
-          continue
+          synced += 1
+        } catch {
+          // Keep in queue for next attempt
         }
-        const oldContent = note.content
-        await saveNoteEdit(
-          agent,
-          note,
-          edit.title,
-          edit.content,
-          edit.message,
-          note.latestRevisionUri,
-          oldContent,
-        )
-        removePendingEdit(edit.id)
-        synced += 1
-      } catch {
-        // Keep in queue for next attempt
       }
+      return synced
+    } finally {
+      syncingOfflineWikis.delete(wiki.uri)
     }
-
-    return synced
   }
 
   async function queueOrSaveNoteEdit(
@@ -2660,18 +2709,20 @@ export const useLichenStore = defineStore('lichen', () => {
   async function ensureFullHistory(agent: Agent | null): Promise<void> {
     const wiki = currentWiki.value
     if (!wiki || fullHistoryLoaded.value || fullHistoryLoading.value) return
+    const viewer = currentViewerDid.value
+    const isCurrent = () => currentWiki.value?.uri === wiki.uri && currentViewerDid.value === viewer
     fullHistoryLoading.value = true
     try {
       const readAgent = await getReadAgentForRepo(wiki.ownerDid, agent, agent?.accountDid ?? null)
       const all = await listRevisions(readAgent, wiki.ownerDid)
-      if (currentWiki.value?.uri !== wiki.uri) return
+      if (!isCurrent()) return
       const noteUris = new Set(notes.value.filter((note) => note.wikiRef === wiki.uri).map((note) => note.uri))
       const history = new Map(all.filter((revision) => noteUris.has(revision.noteRef)).map((revision) => [revision.uri, revision]))
       for (const revision of revisions.value) {
         if (noteUris.has(revision.noteRef) && !history.has(revision.uri)) history.set(revision.uri, revision)
       }
       const complete = await loadLichenRevisionAncestors(history, notes.value)
-      if (currentWiki.value?.uri !== wiki.uri) return
+      if (!isCurrent()) return
       fullHistoryLoaded.value = complete
       const currentUris = new Set(notes.value.map((note) => note.uri))
       for (const revision of revisions.value) {
@@ -2684,7 +2735,7 @@ export const useLichenStore = defineStore('lichen', () => {
         contents,
       )
     } finally {
-      fullHistoryLoading.value = false
+      if (isCurrent()) fullHistoryLoading.value = false
     }
   }
 
@@ -2697,46 +2748,25 @@ export const useLichenStore = defineStore('lichen', () => {
   }
 
   function reset() {
-    stopFirehose()
+    ++accountLoadSeq
+    ++loadSeq
     wikis.value = []
-    currentWiki.value = null
-    notes.value = []
-    archivedNotes.value = []
-    revisions.value = []
-    fullHistoryLoaded.value = false
-    fullHistoryLoading.value = false
-    memberships.value = []
-    policyRecord.value = null
-    pageGrants.value = []
-    approvedMedia.value = []
-    capabilities.value = {
-      canRead: false,
-      canPublish: false,
-      canSuggest: false,
-      imageMode: 'none',
-      canSubmitImages: false,
-      canManageWiki: false,
-      canReviewPage: false,
-    }
-    incomingSuggestions.value = []
-    currentViewerDid.value = null
-    profile.value = null
-    ownerHandle.value = null
-    blogPosts.value = []
-    publications.value = []
-    access.value = 'none'
+    accountProfile.value = null
+    accountProfileDid.value = null
+    accountError.value = null
+    clearWikiView()
     error.value = null
-    activeWikiScope.value = null
-    forkInfo.value = null
-    forkChanges.value = []
+    loading.value = false
     forkChecking.value = false
     forking.value = false
     forkProgress.value = null
-    cachedFrom.value = null
   }
 
   return {
     wikis,
+    accountProfile,
+    accountProfileDid,
+    accountError,
     activeWikis,
     trashedWikis,
     currentWiki,
@@ -2767,6 +2797,7 @@ export const useLichenStore = defineStore('lichen', () => {
     forkProgress,
     cachedFrom,
     loadOwnerWikis,
+    prepareWikiLookup,
     loadWiki,
     failLoad,
     consumeWikiRedirectSlug,

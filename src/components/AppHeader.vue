@@ -11,14 +11,14 @@ import LandingSignInCard from '@/components/landing/LandingSignInCard.vue'
 import HeaderNavMenu from '@/components/HeaderNavMenu.vue'
 import ThemeModeToggle from '@/components/ThemeModeToggle.vue'
 import { blobCid, buildBlobUrl, resolveBlobDisplayUrl } from '@/lib/atproto/blobs'
-import { getCachedPdsUrl } from '@/lib/atproto/handle-cache'
+import { getCachedDid, getCachedPdsUrl } from '@/lib/atproto/handle-cache'
 import { normalizeHandle } from '@/lib/config'
 import { getPublicWikiCache } from '@/lib/lichen/wiki-cache'
 import { canEdit, canManage } from '@/lib/lichen/collections'
 import { refreshSuffixColor } from '@/lib/pckt-brand-color'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
 import { useWikiThemeMode } from '@/composables/useWikiThemeMode'
-import type { LichenBlobRef, LichenNavLink } from '@/types/lichen'
+import type { LichenNavLink } from '@/types/lichen'
 
 const HeaderNotifications = defineAsyncComponent(() => import('@/components/HeaderNotifications.vue'))
 const HeaderProfileMenu = defineAsyncComponent(() => import('@/components/HeaderProfileMenu.vue'))
@@ -86,10 +86,24 @@ const routeWikiSlug = computed(() => {
   return String(route.params.wikiSlug)
 })
 
+const routeWiki = computed(() => {
+  const handle = routeWikiHandle.value
+  const slug = routeWikiSlug.value
+  return handle && slug && lichen.activeWikiScope === `${handle}/${slug}` && lichen.currentWiki?.slug === slug
+    ? lichen.currentWiki
+    : null
+})
+const headerWiki = computed(() => {
+  if (routeWiki.value) return routeWiki.value
+  const handle = routeWikiHandle.value
+  const slug = routeWikiSlug.value
+  if (!handle || !slug) return null
+  const did = handle.startsWith('did:') ? handle : getCachedDid(handle)
+  const cached = getPublicWikiCache(handle, slug)
+  return did && cached?.did === did ? cached.wiki : null
+})
+
 const wikiHeaderImageUrl = ref<string | null>(null)
-const wikiBrandHandle = ref<string | null>(null)
-const wikiBrandSlug = ref<string | null>(null)
-const wikiBrandName = ref<string | null>(null)
 const defaultWordmark = assetUrl('brand-assets/pckt-color.svg')
 
 /** In-memory resolved blob URLs so soft navigations don't flash the default logo. */
@@ -128,29 +142,11 @@ async function resolveHeaderUrl(did: string, image: unknown): Promise<string | n
   }
 }
 
-function setWikiBrand(
-  url: string | null,
-  handle: string | null,
-  slug: string | null,
-  name: string | null,
-) {
-  if (url === wikiHeaderImageUrl.value) {
-    wikiBrandHandle.value = handle ?? wikiBrandHandle.value
-    wikiBrandSlug.value = slug ?? wikiBrandSlug.value
-    wikiBrandName.value = name ?? wikiBrandName.value
-    return
-  }
-  wikiHeaderImageUrl.value = url
-  wikiBrandHandle.value = url ? handle : null
-  wikiBrandSlug.value = url ? slug : null
-  wikiBrandName.value = url ? name : null
-}
-
 const centerBrandSrc = computed(() => wikiHeaderImageUrl.value ?? defaultWordmark)
 const centerBrandIsWiki = computed(() => Boolean(wikiHeaderImageUrl.value))
 const centerBrandTo = computed(() => {
-  const handle = wikiBrandHandle.value ?? lichen.ownerHandle ?? routeWikiHandle.value
-  const slug = wikiBrandSlug.value ?? lichen.currentWiki?.slug ?? routeWikiSlug.value
+  const handle = routeWikiHandle.value
+  const slug = routeWikiSlug.value
   if (centerBrandIsWiki.value && handle && slug) {
     return `/@${handle}/${slug}`
   }
@@ -158,39 +154,17 @@ const centerBrandTo = computed(() => {
 })
 const centerBrandLabel = computed(() =>
   centerBrandIsWiki.value
-    ? `${wikiBrandName.value ?? lichen.currentWiki?.name ?? 'Wiki'} home`
+    ? `${headerWiki.value?.name ?? 'Wiki'} home`
     : 'pckt.wiki home',
 )
 const centerBrandAlt = computed(() =>
-  centerBrandIsWiki.value
-    ? (wikiBrandName.value ?? lichen.currentWiki?.name ?? 'Wiki')
-    : 'pckt',
+  centerBrandIsWiki.value ? headerWiki.value?.name ?? 'Wiki' : 'pckt',
 )
 
-const navbarLinks = computed((): LichenNavLink[] => {
-  if (!isWikiView.value) return []
-  const handle = routeWikiHandle.value
-  const slug = routeWikiSlug.value
-  const live = lichen.currentWiki
-  if (
-    live?.navbarLinks?.length &&
-    (!slug || live.slug === slug) &&
-    (!handle || !lichen.ownerHandle || lichen.ownerHandle === handle)
-  ) {
-    return live.navbarLinks
-  }
-  if (handle && slug) {
-    return getPublicWikiCache(handle, slug, Number.POSITIVE_INFINITY)?.wiki?.navbarLinks ?? []
-  }
-  return []
-})
+const navbarLinks = computed((): LichenNavLink[] => headerWiki.value?.navbarLinks ?? [])
 
-const navbarOwnerHandle = computed(
-  () => lichen.ownerHandle ?? routeWikiHandle.value ?? '',
-)
-const navbarWikiSlug = computed(
-  () => lichen.currentWiki?.slug ?? routeWikiSlug.value ?? '',
-)
+const navbarOwnerHandle = computed(() => routeWikiHandle.value ?? '')
+const navbarWikiSlug = computed(() => routeWikiSlug.value ?? '')
 const showNavbarLinks = computed(
   () =>
     isWikiView.value &&
@@ -198,23 +172,22 @@ const showNavbarLinks = computed(
     Boolean(navbarOwnerHandle.value && navbarWikiSlug.value),
 )
 
-const canManageWikiChrome = computed(() => isWikiView.value && canManage(lichen.access))
+const canManageWikiChrome = computed(() => Boolean(routeWiki.value) && canManage(lichen.access))
 /** Forum link for the wiki being viewed — anyone can read and discuss. */
 const forumPath = computed(() => {
   if (!isWikiView.value) return null
   const handle = routeWikiHandle.value
-  const slug = lichen.currentWiki?.slug ?? routeWikiSlug.value
+  const slug = routeWikiSlug.value
   return handle && slug ? `/@${handle}/${slug}/forum` : null
 })
 
 const canUseEditMode = computed(
-  () => isWikiView.value && (canEdit(lichen.access) || canManage(lichen.access)),
+  () => Boolean(routeWiki.value) && (canEdit(lichen.access) || canManage(lichen.access)),
 )
-const canUseThemeMode = computed(() => isWikiView.value && canManage(lichen.access))
+const canUseThemeMode = canManageWikiChrome
 const editFontWiki = computed(() => {
-  const wiki = lichen.currentWiki
-  return editModeActive.value && canUseThemeMode.value && wiki?.ownerDid === auth.did
-    && lichen.activeWikiScope === `${routeWikiHandle.value}/${routeWikiSlug.value}` ? wiki : null
+  const wiki = routeWiki.value
+  return editModeActive.value && canUseThemeMode.value && wiki?.ownerDid === auth.did ? wiki : null
 })
 const showNavbarEditTarget = computed(
   () =>
@@ -288,6 +261,7 @@ let headerResizeObserver: ResizeObserver | null = null
 onMounted(() => {
   headerResizeObserver = new ResizeObserver(measureNavbar)
   if (headerInnerRef.value) headerResizeObserver.observe(headerInnerRef.value)
+  if (navActionsRef.value) headerResizeObserver.observe(navActionsRef.value)
   measureNavbar()
 })
 
@@ -319,77 +293,17 @@ watch(
 const editingLogo = computed(() => openTarget.value === 'headerImage')
 
 watch(
-  () =>
-    [
-      isWikiView.value,
-      routeWikiHandle.value,
-      routeWikiSlug.value,
-      lichen.currentWiki?.uri,
-      lichen.currentWiki?.slug,
-      lichen.currentWiki?.ownerDid,
-      lichen.currentWiki?.headerImage,
-      lichen.currentWiki?.name,
-      lichen.ownerHandle,
-    ] as const,
-  async ([onWiki, handle, slug, , wikiSlug, ownerDid, headerImage, wikiName, ownerHandle]) => {
-    if (!onWiki) {
-      setWikiBrand(null, null, null, null)
-      return
-    }
-
-    const brandHandle = ownerHandle ?? handle
-    const brandSlug = wikiSlug ?? slug
-    const brandName = wikiName ?? null
-
-    let did: string | null | undefined = ownerDid
-    let image: LichenBlobRef | undefined = headerImage
-
-    const liveMatchesRoute =
-      Boolean(did && image) &&
-      (!slug || wikiSlug === slug) &&
-      (!handle || !ownerHandle || ownerHandle === handle)
-
-    if (!liveMatchesRoute && handle && slug) {
-      const cached = getPublicWikiCache(handle, slug, Number.POSITIVE_INFINITY)
-      if (cached?.wiki?.headerImage && cached.did) {
-        did = cached.did
-        image = cached.wiki.headerImage
-      }
-    }
-
-    if (!did || !image) {
-      // Wiki loaded for this route and intentionally has no custom logo.
-      if (lichen.currentWiki && (!slug || lichen.currentWiki.slug === slug) && !lichen.currentWiki.headerImage) {
-        setWikiBrand(null, null, null, null)
-      }
-      // Otherwise keep the current wiki logo while metadata is still loading.
-      return
-    }
-
-    const syncUrl = syncHeaderUrl(did, image)
-    if (syncUrl) {
-      setWikiBrand(syncUrl, brandHandle, brandSlug, brandName ?? cachedWikiName(handle, slug))
-      return
-    }
-
-    const resolveHandle = handle
-    const resolveSlug = slug
+  () => [headerWiki.value?.uri, headerWiki.value?.ownerDid, headerWiki.value?.headerImage] as const,
+  async ([, did, image], _, onCleanup) => {
+    wikiHeaderImageUrl.value = did && image ? syncHeaderUrl(did, image) : null
+    if (!did || !image || wikiHeaderImageUrl.value) return
+    let current = true
+    onCleanup(() => { current = false })
     const url = await resolveHeaderUrl(did, image)
-    // Drop stale async results after navigating away or to another wiki.
-    if (!isWikiView.value) return
-    if (resolveHandle && routeWikiHandle.value !== resolveHandle) return
-    if (resolveSlug && routeWikiSlug.value !== resolveSlug) return
-    if (url) {
-      setWikiBrand(url, brandHandle, brandSlug, brandName ?? cachedWikiName(handle, slug))
-    }
+    if (current) wikiHeaderImageUrl.value = url
   },
   { immediate: true },
 )
-
-function cachedWikiName(handle: string | null, slug: string | null): string | null {
-  if (!handle || !slug) return null
-  return getPublicWikiCache(handle, slug, Number.POSITIVE_INFINITY)?.wiki?.name ?? null
-}
 
 function onBrandMenuClick(event: Event, toggle: (event: Event) => void) {
   refreshSuffixColor()
@@ -649,7 +563,16 @@ function onBrandMenuClick(event: Event, toggle: (event: Event) => void) {
               </svg>
             </RouterLink>
             <HeaderNotifications />
-            <HeaderProfileMenu />
+            <HeaderProfileMenu :can-edit-wiki-theme="canUseThemeMode && routeWiki?.ownerDid === auth.did" />
+            <RouterLink
+              :to="{ name: 'create-wiki' }"
+              class="btn btn-primary btn-sm header-create-wiki"
+              aria-label="Create wiki"
+              title="Create wiki"
+            >
+              <span class="header-create-wiki-plus" aria-hidden="true">+</span>
+              <span class="header-create-wiki-label">Create wiki</span>
+            </RouterLink>
           </template>
           <!-- Signed-in users reach these from the profile menu; guests keep the
                quick theme toggle on the bar. -->
@@ -913,6 +836,27 @@ header.header:not(.header-home) .nav {
   flex-shrink: 0;
   min-width: 0;
   margin-left: auto;
+}
+
+.header-create-wiki {
+  gap: 0.375rem;
+  padding-inline: 0.625rem;
+}
+
+.header-create-wiki-plus {
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+@media (max-width: 560px) {
+  .header-create-wiki {
+    width: 2.25rem;
+    padding-inline: 0;
+  }
+
+  .header-create-wiki-label {
+    display: none;
+  }
 }
 
 /* Wiki navbar links folded into the hamburger: keep their layout for width

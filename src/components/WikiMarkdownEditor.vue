@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { EditorView } from '@codemirror/view'
 import SilkdownEditor from '@/components/SilkdownEditor.vue'
 import WikiEditorToolbar from '@/components/WikiEditorToolbar.vue'
 import type { EditorInsertResult } from '@/lib/editor-insert'
@@ -14,6 +15,7 @@ const props = withDefaults(
     minHeight?: string
     spellcheck?: boolean
     ariaDescribedby?: string
+    ariaLabelledby?: string
     prose?: boolean
     borderless?: boolean
     hideToolbar?: boolean
@@ -51,6 +53,10 @@ const emit = defineEmits<{
 
 const silkdownRef = ref<InstanceType<typeof SilkdownEditor> | null>(null)
 const historyTick = ref(0)
+const contentAttributes = computed(() => [EditorView.contentAttributes.of({
+  ...(props.ariaLabelledby ? { 'aria-labelledby': props.ariaLabelledby } : {}),
+  ...(props.ariaDescribedby ? { 'aria-describedby': props.ariaDescribedby } : {}),
+})])
 
 const editorTarget = computed<EditorTarget | null>(() => {
   const view = silkdownRef.value?.getView()
@@ -128,6 +134,7 @@ defineExpose({
         class="wiki-silkdown-editor"
         :placeholder="placeholder"
         :min-height="minHeight"
+        :extensions="contentAttributes"
         @update:model-value="onLiveUpdate"
       />
     </div>

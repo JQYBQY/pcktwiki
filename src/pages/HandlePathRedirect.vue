@@ -17,6 +17,7 @@ const router = useRouter()
 const failed = ref(false)
 
 async function resolve() {
+  const originalPath = route.fullPath
   const sub = String(route.params.sub ?? '').trim().toLowerCase()
   const rest = [route.params.pathMatch].flat().filter(Boolean).join('/')
   if (!sub || !rest) {
@@ -25,6 +26,7 @@ async function resolve() {
   }
 
   const handle = await resolveSubdomainHandle(sub)
+  if (route.fullPath !== originalPath) return
   await router.replace({
     path: `/@${handle}/${rest}`,
     query: route.query,

@@ -118,7 +118,7 @@ export async function initializeAuth(): Promise<{
 async function fetchHandle(agent: Agent): Promise<string | null> {
   try {
     const profile = await agent.getProfile({ actor: agent.accountDid })
-    return profile.data.handle ?? null
+    return profile.data.did === agent.accountDid ? profile.data.handle : null
   } catch {
     return null
   }

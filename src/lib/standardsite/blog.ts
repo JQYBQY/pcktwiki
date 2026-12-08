@@ -7,6 +7,7 @@ export { listStandardDocuments, listStandardPublications, STANDARD_DOCUMENT, STA
 export async function getActorProfile(agent: Agent, did: string): Promise<ActorProfile> {
   try {
     const response = await agent.getProfile({ actor: did })
+    if (response.data.did !== did) return {}
     return {
       displayName: response.data.displayName,
       description: response.data.description,

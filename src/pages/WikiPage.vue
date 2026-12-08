@@ -31,7 +31,6 @@ import ForksOfWikiPanel from '@/components/ForksOfWikiPanel.vue'
 import JoinRequestBanner from '@/components/JoinRequestBanner.vue'
 import PhotoSubmitCard from '@/components/PhotoSubmitCard.vue'
 import WikiDock from '@/components/WikiDock.vue'
-import WikisLikeThis from '@/components/WikisLikeThis.vue'
 import RateLimitSignInHint from '@/components/RateLimitSignInHint.vue'
 import { resolveBlobDisplayUrl } from '@/lib/atproto/blobs'
 import { getPublicAgent } from '@/lib/atproto/auth'
@@ -59,12 +58,12 @@ const {
 } = useWikiEditMode()
 const { active: themeModeActive, discard: discardTheme } = useWikiThemeMode()
 
-const handle = computed(() => normalizeHandle(route.params.handle as string))
-const wikiSlug = computed(() => route.params.wikiSlug as string)
+const handle = computed(() => normalizeHandle(String(route.params.handle ?? '')))
+const wikiSlug = computed(() => String(route.params.wikiSlug ?? ''))
 const noteSlug = computed(() => route.params.noteSlug as string | undefined)
 
-const ownerDid = ref<string | null>(null)
 const creatingStubs = ref(false)
+const openingWiki = ref(false)
 
 const wikiScope = computed(() => `${handle.value}/${wikiSlug.value}`)
 
@@ -77,18 +76,18 @@ function applyWikiRedirect() {
 }
 
 async function loadWikiData() {
+  const scope = wikiScope.value
+  const viewer = auth.did
   const did = await loadWikiByHandle(lichen, {
     handle: handle.value,
     wikiSlug: wikiSlug.value,
-    viewerDid: auth.did,
+    viewerDid: viewer,
     authAgent: auth.agent,
   })
-  if (!did) return
-
-  ownerDid.value = did
+  if (!did || scope !== wikiScope.value || viewer !== auth.did) return
 
   if (auth.agent) {
-    await lichen.processOfflineQueue(auth.agent)
+    void lichen.processOfflineQueue(auth.agent)
   }
 
   const wiki = lichen.currentWiki
@@ -115,18 +114,19 @@ function isSameWikiLoaded(): boolean {
   )
 }
 
-async function onRouteChange() {
-  if (!isSameWikiLoaded()) {
-    await loadWikiData()
-    if (!lichen.currentWiki) return
-  }
-
-  applyWikiRedirect()
-}
-
 watch(
-  () => [route.params.handle, route.params.wikiSlug, route.params.noteSlug] as const,
-  onRouteChange,
+  [wikiScope, noteSlug, () => auth.did],
+  async ([, , viewer], previous, onCleanup) => {
+    let current = true
+    onCleanup(() => { current = false })
+    openingWiki.value = !isSameWikiLoaded() || viewer !== previous?.[2]
+    if (openingWiki.value) {
+      await loadWikiData()
+      if (!current) return
+      openingWiki.value = false
+    }
+    if (isSameWikiLoaded()) applyWikiRedirect()
+  },
   { immediate: true },
 )
 
@@ -143,6 +143,7 @@ async function startCreatePage() {
 }
 
 const currentNote = computed(() => {
+  if (!isSameWikiLoaded()) return null
   const slug = requestedSlug.value
   // Touch notes so this recomputes when pages are created/updated in the store.
   void lichen.notes.length
@@ -197,7 +198,7 @@ const noteCaps = computed(() =>
 )
 const canEditWiki = computed(() => noteCaps.value.canPublish || noteCaps.value.canSuggest)
 const canPublishWiki = computed(() => noteCaps.value.canPublish)
-const canManageWiki = computed(() => canManage(lichen.access))
+const canManageWiki = computed(() => isSameWikiLoaded() && canManage(lichen.access))
 
 /**
  * Draft pages are working copies: only people who can actually publish this
@@ -208,6 +209,7 @@ const canManageWiki = computed(() => canManage(lichen.access))
 const canViewDrafts = computed(() => canManageWiki.value || canPublishWiki.value)
 
 const visibleNotes = computed(() => {
+  if (!isSameWikiLoaded()) return []
   if (canViewDrafts.value) return lichen.notes
   return lichen.notes.filter((note) => parseNoteContent(note.content).status !== 'draft')
 })
@@ -233,7 +235,7 @@ const dockLinks = ref<DockLink[]>([])
 let dockLoadSeq = 0
 
 watch(
-  () => [lichen.currentWiki?.uri, lichen.currentWiki?.ownerDid, lichen.currentWiki?.navbarLinks, ownerDid.value] as const,
+  () => [lichen.currentWiki?.uri, lichen.currentWiki?.ownerDid, lichen.currentWiki?.navbarLinks] as const,
   async ([wikiUri, wikiOwnerDid, navbarLinks]) => {
     const seq = ++dockLoadSeq
     if (!wikiUri || !wikiOwnerDid) {
@@ -402,7 +404,7 @@ onUnmounted(() => {
       :class="{ 'has-sidebars': visibleNotes.length > 0 }"
     >
       <div class="wiki-main" data-kb-section aria-label="Wiki content">
-        <div v-if="lichen.loading" class="state muted">Loading wiki…</div>
+        <div v-if="openingWiki || lichen.loading" class="state muted">Loading wiki…</div>
         <div v-else-if="lichen.error" class="state">
           <WikiHero :wiki="lichen.currentWiki" :profile="lichen.profile" :handle="handle" />
           <JoinRequestBanner
@@ -567,13 +569,6 @@ onUnmounted(() => {
             :wiki-uri="lichen.currentWiki.uri"
           />
 
-          <WikisLikeThis
-            v-if="isWikiHome && lichen.currentWiki"
-            :wiki-uri="lichen.currentWiki.uri"
-            :handle="handle"
-            :slug="wikiSlug"
-          />
-
           <NoteContent
             :key="currentNote.uri"
             :note="currentNote"
@@ -641,7 +636,7 @@ onUnmounted(() => {
       </aside>
     </div>
     <WikiDock
-      v-if="DOCK_ENABLED && dockLinks.length"
+      v-if="DOCK_ENABLED && isSameWikiLoaded() && dockLinks.length"
       :links="dockLinks"
       :owner-handle="handle"
       :wiki-slug="wikiSlug"

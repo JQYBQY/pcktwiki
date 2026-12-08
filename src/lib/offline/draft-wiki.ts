@@ -75,6 +75,7 @@ export async function createDraftWiki(
   name: string,
   language = 'en',
   starterPages: readonly Omit<DraftNote, 'updatedAt'>[] = [],
+  homeContent?: string,
 ): Promise<DraftWiki> {
   const existing = await listDraftWikis()
   const slug = uniqueSlug(
@@ -93,7 +94,7 @@ export async function createDraftWiki(
       {
         slug: 'home',
         title: 'Home',
-        content: `# ${name}\n\nWelcome to your local draft wiki. Sign in to publish to your PDS.`,
+        content: homeContent?.trim() ? homeContent : `# ${name}\n\nWelcome to your local draft wiki. Sign in to publish to your PDS.`,
         updatedAt: now,
       },
       ...starterPages.map((page) => ({ ...page, updatedAt: now })),

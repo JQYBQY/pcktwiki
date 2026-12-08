@@ -20,12 +20,9 @@ export async function publishDraftWiki(agent: Agent, draftId: string): Promise<s
     'public',
     '',
     home?.content,
+    undefined,
+    draft.notes.filter((note) => note.slug !== 'home'),
   )
-
-  for (const note of draft.notes) {
-    if (note.slug === 'home') continue
-    await lichen.createNoteWithSlug(agent, note.slug, note.title, note.content)
-  }
 
   await deleteDraftWiki(draftId)
   return wiki.slug

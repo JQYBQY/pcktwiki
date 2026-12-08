@@ -7,6 +7,30 @@ test.describe('Wikis', () => {
     await mockServices(browser, app.baseUrl)
   })
 
+  test('opens the editor with the home page written on the landing page', async ({ app, browser, screen }) => {
+    await app.open('/')
+    const firstPage = 'The first survey starts at the stone bridge.'
+    await screen.getByRole('textbox', 'Home page').fill(firstPage)
+    await screen.getByLabel('Wiki name').fill('Field Journal')
+    await screen.getByRole('button', 'Start locally').tap()
+
+    await expect(screen.getByRole('heading', 'Field Journal')).toBeVisible()
+    await expect(browser.locator('.draft-editor .cm-content')).toHaveText(firstPage)
+    await expect(browser).toHaveURL(/\/draft\/[^/]+\/home\?edit=1$/)
+  })
+
+  test('keeps the homepage draft when choosing a template', async ({ app, screen }) => {
+    await app.open('/')
+    const firstPage = 'Our trail notes go here.'
+    await screen.getByLabel('Wiki name').fill('Trail Notes')
+    await screen.getByRole('textbox', 'Home page').fill(firstPage)
+    await screen.getByRole('link', 'Choose a template').tap()
+
+    await expect(screen.getByRole('heading', 'Create wiki')).toBeVisible()
+    await expect(screen.getByLabel('Wiki name')).toHaveValue('Trail Notes')
+    await expect(screen.getByRole('textbox', 'Home page')).toHaveText(firstPage)
+  })
+
   test('creates a local wiki from the fiction preview', async ({ app, browser, screen }) => {
     await app.open('/wiki/new')
     await screen.getByLabel('Wiki name').fill('The Expedition')
