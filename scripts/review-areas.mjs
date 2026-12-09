@@ -6,12 +6,12 @@ export const reviewAreas = [
   },
   {
     id: 'wiki', name: 'Wiki reading and history', protected: true,
-    paths: ['src/lib/lichen/**', 'src/stores/lichen.ts', 'src/pages/WikiPage.vue', 'src/pages/*History*', 'src/pages/*Changes*', 'src/pages/CategoryPage.vue', 'src/pages/GraphPage.vue', 'src/pages/SearchPage.vue', 'src/pages/TimelinePage.vue', 'src/pages/WikiVersionsPage.vue', 'src/composables/useWikiRoute.ts'],
+    paths: ['src/lib/lichen/**', 'src/stores/lichen*', 'src/components/WikisLikeThis.vue', 'src/pages/WikiPage.vue', 'src/pages/*History*', 'src/pages/*Changes*', 'src/pages/CategoryPage.vue', 'src/pages/GraphPage.vue', 'src/pages/SearchPage.vue', 'src/pages/TimelinePage.vue', 'src/pages/WikiVersionsPage.vue', 'src/composables/useWikiRoute.ts'],
     verify: 'Public and unlisted wikis, revision chains, redirects, and history',
   },
   {
     id: 'editor', name: 'Editing and local drafts', protected: true,
-    paths: ['src/components/*Editor*', 'src/components/editor/**', 'src/components/WikiEdit*.vue', 'src/components/WikiDomPickerOverlay.vue', 'src/lib/editor*/**', 'src/lib/editor-*.ts', 'src/lib/silkdown-*.ts', 'src/lib/offline/**', 'src/pages/EditPage.vue', 'src/pages/DraftWikiPage.vue', 'src/pages/CreateWikiPage.vue', 'vendor/**', 'vendor-src/**'],
+    paths: ['src/components/*Editor*', 'src/components/editor/**', 'src/components/WikiEdit*.vue', 'src/components/WikiDomPickerOverlay.vue', 'src/components/WikiCreateFields.vue', 'src/components/WikiHeaderLinks.vue', 'src/components/NoteContent.vue', 'src/composables/useCreateWiki.ts', 'src/composables/useDeleteWikiArticle.ts', 'src/composables/useWikiEditMode.ts', 'src/lib/editor*/**', 'src/lib/editor-*.ts', 'src/lib/silkdown-*.ts', 'src/lib/offline/**', 'src/pages/EditPage.vue', 'src/pages/DraftWikiPage.vue', 'src/pages/CreateWikiPage.vue', 'vendor/**', 'vendor-src/**'],
     verify: 'Both editors, offline drafts, undo, attachments, and publishing',
   },
   {
@@ -41,12 +41,12 @@ export const reviewAreas = [
   },
   {
     id: 'shell', name: 'Navigation and themes',
-    paths: ['src/App.vue', 'src/main.ts', 'src/router/**', 'src/components/AppHeader.vue', 'src/components/landing/**', 'src/composables/use*Keyboard*.ts', 'src/styles/**', 'src/lib/theme.ts', 'src/pages/LandingPage.vue'],
+    paths: ['src/App.vue', 'src/main.ts', 'src/router/**', 'src/components/AppHeader.vue', 'src/components/HeaderProfileMenu.vue', 'src/components/landing/**', 'src/composables/use*Keyboard*.ts', 'src/styles/**', 'src/lib/theme.ts', 'src/pages/LandingPage.vue', 'src/pages/DashboardPage.vue', 'src/pages/HandlePathRedirect.vue'],
     verify: 'Saved URLs, keyboard navigation, visual themes, and deep links',
   },
   {
     id: 'hosting', name: 'Hosting and deployment', protected: true,
-    paths: ['.github/**', 'infra/**', 'vite.config.ts', 'index.html', '.env.example', 'src/lib/host-routing.ts'],
+    paths: ['.github/**', 'infra/**', 'vite.config.ts', 'index.html', '.env.example', 'src/env.d.ts', 'src/lib/host-routing*'],
     verify: 'Production base path, custom domains, static routes, and OAuth metadata',
   },
   {

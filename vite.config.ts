@@ -350,7 +350,8 @@ export default defineConfig({
       devOptions: {
         enabled: false,
       },
-      registerType: 'prompt',
+      registerType: 'autoUpdate',
+      injectRegister: null,
       includeAssets: [
         'favicon.ico',
         'favicon-16x16.png',
@@ -448,9 +449,11 @@ export default defineConfig({
           },
           {
             urlPattern: ({ url }) => url.pathname.includes('/xrpc/com.atproto.repo.'),
-            handler: 'StaleWhileRevalidate',
+            // Reloads should see the links and articles the owner just saved.
+            handler: 'NetworkFirst',
             options: {
               cacheName: 'atproto-repo-reads',
+              fetchOptions: { cache: 'no-cache' },
               expiration: { maxEntries: 400, maxAgeSeconds: 1_800 },
             },
           },

@@ -3,9 +3,8 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import EditorIcon from '@/components/editor/EditorIcon.vue'
 import { useOverlayDismiss } from '@/composables/useOverlayDismiss'
 import {
-  INSERT_TOOLS,
+  MORE_TOOLS,
   PRIMARY_TOOLS,
-  SECTION_TOOLS,
   formatShortcut,
   type ToolbarCommand,
   type ToolbarItem,
@@ -31,18 +30,13 @@ const emit = defineEmits<{
   redo: []
 }>()
 
-/** New blob uploads are only offered when the wiki's policy allows them. */
-const primaryGroups = computed<ToolbarItem[][]>(() =>
-  props.imageMode && props.imageMode !== 'any'
-    ? PRIMARY_TOOLS.map((group) => group.filter((tool) => tool.id !== 'upload'))
-    : PRIMARY_TOOLS,
-)
-
-const insertTools = computed<ToolbarItem[]>(() =>
-  props.imageMode && props.imageMode !== 'any'
-    ? INSERT_TOOLS.filter((tool) => tool.id !== 'image')
-    : INSERT_TOOLS,
-)
+const menuGroups = computed(() => {
+  if (!props.imageMode || props.imageMode === 'any') return MORE_TOOLS
+  return MORE_TOOLS.map(({ label, items }) => ({
+    label,
+    items: items.filter(({ id }) => id !== 'image' && id !== 'upload'),
+  }))
+})
 
 const triggerRef = ref<HTMLElement | null>(null)
 const menuRef = ref<HTMLElement | null>(null)
@@ -94,7 +88,6 @@ function viewportBox() {
       left: vv.offsetLeft,
       width: vv.width,
       bottom: vv.offsetTop + vv.height,
-      height: vv.height,
     }
   }
   return {
@@ -102,7 +95,6 @@ function viewportBox() {
     left: 0,
     width: window.innerWidth,
     bottom: window.innerHeight,
-    height: window.innerHeight,
   }
 }
 
@@ -121,10 +113,7 @@ function positionMenu() {
   const spaceBelow = vp.bottom - rect.bottom - gap - edge
   const spaceAbove = rect.top - vp.top - gap - edge
 
-  // Mobile + inline editors pin the toolbar near the bottom. Space "below"
-  // is often the keyboard inset — never open into it.
-  const inLowerHalf = rect.top > vp.top + vp.height * 0.45
-  const openBelow = !inLowerHalf && spaceBelow > spaceAbove && spaceBelow >= 160
+  const openBelow = spaceBelow >= 160 || spaceBelow >= spaceAbove
 
   if (openBelow) {
     const top = rect.bottom + gap
@@ -152,14 +141,45 @@ function positionMenu() {
 
 function toggleMenu() {
   menuOpen.value = !menuOpen.value
+  hideTip()
+}
+
+function closeMenuWithFocus() {
+  if (!menuOpen.value) return
+  menuOpen.value = false
+  triggerRef.value?.focus()
+}
+
+function onMenuKeydown(event: KeyboardEvent) {
+  const buttons = Array.from(menuRef.value?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? [])
+  if (!buttons.length) return
+  const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  let next: number
+  switch (event.key) {
+    case 'ArrowDown':
+      next = (current + 1) % buttons.length
+      break
+    case 'ArrowUp':
+      next = current > 0 ? current - 1 : buttons.length - 1
+      break
+    case 'Home':
+      next = 0
+      break
+    case 'End':
+      next = buttons.length - 1
+      break
+    default:
+      return
+  }
+  event.preventDefault()
+  buttons[next]?.focus()
 }
 
 watch(menuOpen, async (open) => {
   if (!open) return
   await nextTick()
   positionMenu()
-  // Re-measure after layout so max-height matches the painted menu.
-  requestAnimationFrame(positionMenu)
+  menuRef.value?.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true })
 })
 
 function onViewportChange() {
@@ -194,87 +214,73 @@ onUnmounted(() => {
 
 <template>
   <div class="wet" role="toolbar" aria-label="Formatting" :aria-disabled="disabled" @mouseleave="hideTip">
-    <div class="wet-scroll">
-      <div class="wet-group">
-        <button
-          type="button"
-          class="wet-btn"
-          aria-label="Undo"
-          :disabled="disabled || !canUndo"
-          @mousedown.prevent
-          @mouseenter="showTip($event, 'Undo')"
-          @mouseleave="hideTip"
-          @focus="showTip($event, 'Undo')"
-          @blur="hideTip"
-          @click="emit('undo')"
-        >
-          <EditorIcon name="undo" />
-        </button>
-        <button
-          type="button"
-          class="wet-btn"
-          aria-label="Redo"
-          :disabled="disabled || !canRedo"
-          @mousedown.prevent
-          @mouseenter="showTip($event, 'Redo')"
-          @mouseleave="hideTip"
-          @focus="showTip($event, 'Redo')"
-          @blur="hideTip"
-          @click="emit('redo')"
-        >
-          <EditorIcon name="redo" />
-        </button>
-      </div>
-
-      <div v-for="(group, index) in primaryGroups" :key="index" class="wet-group">
-        <button
-          v-for="tool in group"
-          :key="tool.id"
-          type="button"
-          class="wet-btn"
-          :class="{
-            'is-active': active.has(tool.id as EditorActionId),
-            'is-uploading': tool.id === 'upload' && uploading,
-          }"
-          :aria-label="tool.id === 'upload' && uploading ? 'Uploading image' : tool.label"
-          :aria-pressed="active.has(tool.id as EditorActionId)"
-          :aria-busy="tool.id === 'upload' ? uploading : undefined"
-          :disabled="disabled || (tool.id === 'upload' && uploading)"
-          @mousedown.prevent
-          @mouseenter="showTip($event, tool.id === 'upload' && uploading ? 'Uploading…' : tipLabel(tool))"
-          @mouseleave="hideTip"
-          @focus="showTip($event, tool.id === 'upload' && uploading ? 'Uploading…' : tipLabel(tool))"
-          @blur="hideTip"
-          @click="select(tool.id)"
-        >
-          <span
-            v-if="tool.id === 'upload' && uploading"
-            class="wet-upload-spinner"
-            aria-hidden="true"
-          />
-          <span v-else-if="tool.glyph" class="wet-glyph" :data-glyph="tool.id">{{ tool.glyph }}</span>
-          <EditorIcon v-else :name="tool.icon ?? ''" />
-        </button>
-      </div>
-    </div>
-
-    <div class="wet-menu-wrap">
+    <div class="wet-group">
       <button
-        ref="triggerRef"
         type="button"
-        class="wet-btn wet-menu-trigger"
-        :class="{ 'is-active': menuOpen }"
-        aria-haspopup="menu"
-        :aria-expanded="menuOpen"
-        aria-label="Insert"
-        :disabled="disabled"
+        class="wet-btn"
+        aria-label="Undo"
+        :disabled="disabled || !canUndo"
         @mousedown.prevent
-        @click="toggleMenu"
+        @mouseenter="showTip($event, 'Undo')"
+        @mouseleave="hideTip"
+        @focus="showTip($event, 'Undo')"
+        @blur="hideTip"
+        @click="emit('undo')"
       >
-        <EditorIcon name="more" />
-        <span class="wet-menu-label">Insert</span>
+        <EditorIcon name="undo" />
+      </button>
+      <button
+        type="button"
+        class="wet-btn"
+        aria-label="Redo"
+        :disabled="disabled || !canRedo"
+        @mousedown.prevent
+        @mouseenter="showTip($event, 'Redo')"
+        @mouseleave="hideTip"
+        @focus="showTip($event, 'Redo')"
+        @blur="hideTip"
+        @click="emit('redo')"
+      >
+        <EditorIcon name="redo" />
       </button>
     </div>
+
+    <div v-for="(group, index) in PRIMARY_TOOLS" :key="index" class="wet-group">
+      <button
+        v-for="tool in group"
+        :key="tool.id"
+        type="button"
+        class="wet-btn"
+        :class="{ 'is-active': active.has(tool.id as EditorActionId) }"
+        :aria-label="tool.label"
+        :aria-pressed="active.has(tool.id as EditorActionId)"
+        :disabled="disabled"
+        @mousedown.prevent
+        @mouseenter="showTip($event, tipLabel(tool))"
+        @mouseleave="hideTip"
+        @focus="showTip($event, tipLabel(tool))"
+        @blur="hideTip"
+        @click="select(tool.id)"
+      >
+        <span v-if="tool.glyph" class="wet-glyph" :data-glyph="tool.id">{{ tool.glyph }}</span>
+        <EditorIcon v-else :name="tool.icon ?? ''" />
+      </button>
+    </div>
+    <button
+      ref="triggerRef"
+      type="button"
+      class="wet-btn wet-menu-trigger"
+      :class="{ 'is-active': menuOpen }"
+      aria-haspopup="menu"
+      :aria-expanded="menuOpen"
+      aria-label="More formatting tools"
+      :disabled="disabled"
+      @mousedown.prevent
+      @click="toggleMenu"
+    >
+      <EditorIcon name="more" />
+      <span class="wet-menu-label">More</span>
+    </button>
 
     <Teleport to="body">
       <div
@@ -282,58 +288,45 @@ onUnmounted(() => {
         ref="menuRef"
         class="wet-menu"
         role="menu"
+        aria-label="More formatting tools"
         :style="menuStyle"
+        @keydown="onMenuKeydown"
+        @keydown.esc.stop="closeMenuWithFocus"
       >
-        <button
-          v-for="tool in insertTools"
-          :key="tool.id"
-          type="button"
-          role="menuitem"
-          class="wet-menu-item"
-          :disabled="
-            (tool.id === 'upload' && uploading) ||
-            (tool.id === 'subheaderLinks' && !canSubheaderLinks)
-          "
-          @mousedown.prevent
-          @click="select(tool.id)"
-        >
-          <span class="wet-menu-icon">
-            <span v-if="tool.glyph" class="wet-glyph">{{ tool.glyph }}</span>
-            <EditorIcon v-else :name="tool.icon ?? ''" :size="17" />
-          </span>
-          <span class="wet-menu-text">
-            <span class="wet-menu-name">
-              {{ tool.id === 'upload' && uploading ? 'Uploading…' : tool.label }}
+        <div v-for="group in menuGroups" :key="group.label" role="group" :aria-label="group.label">
+          <p class="wet-menu-heading" aria-hidden="true">{{ group.label }}</p>
+          <button
+            v-for="tool in group.items"
+            :key="tool.id"
+            type="button"
+            role="menuitem"
+            class="wet-menu-item"
+            :disabled="
+              disabled ||
+              (tool.id === 'upload' && uploading) ||
+              (tool.id === 'subheaderLinks' && !canSubheaderLinks)
+            "
+            @mousedown.prevent
+            @click="select(tool.id)"
+          >
+            <span class="wet-menu-icon">
+              <span v-if="tool.glyph" class="wet-glyph">{{ tool.glyph }}</span>
+              <EditorIcon v-else :name="tool.icon ?? ''" :size="17" />
             </span>
-            <span class="wet-menu-hint">
-              {{
-                tool.id === 'subheaderLinks' && !canSubheaderLinks
-                  ? 'Not available on talk pages'
-                  : tool.hint
-              }}
+            <span class="wet-menu-text">
+              <span class="wet-menu-name">
+                {{ tool.id === 'upload' && uploading ? 'Uploading…' : tool.label }}
+              </span>
+              <span class="wet-menu-hint">
+                {{
+                  tool.id === 'subheaderLinks' && !canSubheaderLinks
+                    ? 'Not available on talk pages'
+                    : tool.hint
+                }}
+              </span>
             </span>
-          </span>
-        </button>
-
-        <p class="wet-menu-heading" role="presentation">Sections</p>
-
-        <button
-          v-for="tool in SECTION_TOOLS"
-          :key="tool.id"
-          type="button"
-          role="menuitem"
-          class="wet-menu-item"
-          @mousedown.prevent
-          @click="select(tool.id)"
-        >
-          <span class="wet-menu-icon">
-            <EditorIcon :name="tool.icon ?? ''" :size="17" />
-          </span>
-          <span class="wet-menu-text">
-            <span class="wet-menu-name">{{ tool.label }}</span>
-            <span class="wet-menu-hint">{{ tool.hint }}</span>
-          </span>
-        </button>
+          </button>
+        </div>
       </div>
     </Teleport>
 
@@ -353,34 +346,11 @@ onUnmounted(() => {
 <style scoped>
 .wet {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
   min-width: 0;
-  height: var(--pw-toolbar-height, 3rem);
-  padding: 0 0.375rem;
-  background: var(--pckt-bg-elevated);
-}
-
-.wet-scroll {
-  display: flex;
-  align-items: center;
-  gap: 0.125rem;
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-  mask-image: linear-gradient(
-    to right,
-    transparent 0,
-    #000 0.75rem,
-    #000 calc(100% - 1.25rem),
-    transparent 100%
-  );
-}
-
-.wet-scroll::-webkit-scrollbar {
-  display: none;
+  padding: 0.25rem;
 }
 
 .wet-group {
@@ -399,8 +369,8 @@ onUnmounted(() => {
   justify-content: center;
   gap: 0.375rem;
   flex-shrink: 0;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 2.25rem;
+  height: 2.25rem;
   padding: 0;
   border: none;
   border-radius: var(--pckt-radius-sm);
@@ -428,30 +398,9 @@ onUnmounted(() => {
   color: var(--pckt-accent);
 }
 
-.wet-btn.is-uploading {
-  background: color-mix(in srgb, var(--pckt-blue) 12%, transparent);
-  color: var(--pckt-blue);
-}
-
 .wet-btn:focus-visible {
   outline: 2px solid var(--pckt-blue);
   outline-offset: -2px;
-}
-
-.wet-upload-spinner {
-  display: block;
-  width: 1rem;
-  height: 1rem;
-  border: 2px solid color-mix(in srgb, var(--pckt-blue) 28%, transparent);
-  border-top-color: currentColor;
-  border-radius: 50%;
-  animation: wet-spin 0.7s linear infinite;
-}
-
-@keyframes wet-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .wet-glyph {
@@ -465,11 +414,6 @@ onUnmounted(() => {
   font-style: italic;
 }
 
-.wet-menu-wrap {
-  position: relative;
-  flex-shrink: 0;
-}
-
 .wet-menu-trigger {
   width: auto;
   padding: 0 0.625rem;
@@ -481,16 +425,6 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
-@media (max-width: 768px) {
-  .wet-menu-label {
-    display: none;
-  }
-
-  .wet-menu-trigger {
-    width: 2.5rem;
-    padding: 0;
-  }
-}
 </style>
 
 <!-- Teleported nodes sit outside scoped tree. -->
@@ -518,6 +452,11 @@ onUnmounted(() => {
   text-transform: uppercase;
   color: var(--pckt-text-subtle);
   border-top: 1px solid var(--pckt-border);
+}
+
+.wet-menu > :first-child .wet-menu-heading {
+  margin-top: 0;
+  border-top: 0;
 }
 
 .wet-menu-item {

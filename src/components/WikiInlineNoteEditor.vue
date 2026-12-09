@@ -4,9 +4,11 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
+import { useDeleteWikiArticle } from '@/composables/useDeleteWikiArticle'
 import { isBranchSlug } from '@/lib/lichen/branches'
 import {
   isTalkSlug,
+  noteKind,
   parseNoteContent,
   subjectSlugFromTalk,
 } from '@/lib/lichen/content-meta'
@@ -37,6 +39,13 @@ const {
   setSessionSaveHandler,
   saving: editSaving,
 } = useWikiEditMode()
+const { canDelete, deleteArticle, deleting, deleteError } = useDeleteWikiArticle()
+
+const deleteLabel = computed(() =>
+  props.mode === 'edit' && props.note && canDelete(props.note)
+    ? `Delete ${noteKind(props.note.slug)}`
+    : undefined,
+)
 
 const title = ref('')
 const body = ref('')
@@ -117,6 +126,7 @@ async function maybePostToBluesky(
 }
 
 async function publish(): Promise<boolean> {
+  if (deleting.value || publishing.value) return false
   if (!auth.agent) {
     error.value = 'Sign in to save this page'
     return false
@@ -150,6 +160,7 @@ async function publish(): Promise<boolean> {
       return true
     } else if (props.note) {
       const previousContent = props.note.content
+      if (publishTitle === props.note.title && body.value === previousContent) return true
       await lichen.queueOrSaveNoteEdit(
         auth.agent,
         props.note,
@@ -258,14 +269,17 @@ async function onEditorPublish() {
       :owner-did="lichen.currentWiki?.ownerDid"
       :can-publish="!!auth.agent"
       :publishing="publishing || editSaving"
+      :delete-label="deleteLabel"
+      :deleting="deleting"
       @update:model-value="body = $event"
       @update:title="title = $event"
       @update:edit-summary="message = $event"
       @publish="onEditorPublish"
       @cancel="cancel"
+      @delete="note && deleteArticle(note, `/@${ownerHandle}/${wikiSlug}`)"
     />
 
-    <p v-if="error" class="error-text">{{ error }}</p>
+    <p v-if="deleteError || error" class="error-text" role="alert">{{ deleteError || error }}</p>
   </div>
 </template>
 

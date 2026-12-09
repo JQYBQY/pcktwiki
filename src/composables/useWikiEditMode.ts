@@ -131,7 +131,7 @@ function toggle() {
 }
 
 function onKeyDown(event: KeyboardEvent) {
-  if (event.key !== 'Escape') return
+  if (event.key !== 'Escape' || saving.value) return
   if (openTarget.value) {
     closeModal()
     return

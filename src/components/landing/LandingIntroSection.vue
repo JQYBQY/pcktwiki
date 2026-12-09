@@ -3,6 +3,7 @@ import { RouterLink } from 'vue-router'
 import PcktBrand from '@/components/PcktBrand.vue'
 import GlobalWikiSearch from '@/components/GlobalWikiSearch.vue'
 import WikiPortalColumns from '@/components/WikiPortalColumns.vue'
+import LandingWikiStarter from '@/components/landing/LandingWikiStarter.vue'
 </script>
 
 <template>
@@ -40,6 +41,8 @@ import WikiPortalColumns from '@/components/WikiPortalColumns.vue'
         </div>
       </header>
 
+      <LandingWikiStarter class="intro-starter" data-kb-section />
+
       <div id="wiki-portal" class="intro-portal" aria-labelledby="wiki-portal-title">
         <header class="intro-portal-header">
           <h2 id="wiki-portal-title" class="intro-portal-title">Public wikis</h2>
@@ -62,9 +65,27 @@ import WikiPortalColumns from '@/components/WikiPortalColumns.vue'
 }
 
 .intro-inner {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  align-items: center;
   gap: clamp(1.25rem, 3dvh, 1.75rem);
+  max-width: 88rem;
+  margin-inline: auto;
+}
+
+.intro-starter {
+  width: min(100%, 38rem);
+  box-sizing: border-box;
+  justify-self: center;
+}
+
+@media (min-width: 840px) {
+  .intro-inner {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  }
+
+  .intro-portal {
+    grid-column: 1 / -1;
+  }
 }
 
 .intro-brand {

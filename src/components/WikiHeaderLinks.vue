@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
 import { useLichenStore } from '@/stores/lichen'
@@ -10,6 +10,7 @@ import { isTalkSlug } from '@/lib/lichen/content-meta'
 import { rankSuggestions, type SuggestCandidate } from '@/lib/editor/suggest'
 import { normalizeArticleSlug } from '@/lib/atproto/lichen'
 import { useComboboxKeyboard } from '@/composables/useComboboxKeyboard'
+import { useOverlayDismiss } from '@/composables/useOverlayDismiss'
 import {
   headerLinkHasDestination,
   headerLinkHref,
@@ -48,11 +49,6 @@ const props = withDefaults(
   },
 )
 
-const emit = defineEmits<{
-  saved: []
-  cancel: []
-}>()
-
 const auth = useAuthStore()
 const lichen = useLichenStore()
 const editMode = useWikiEditMode()
@@ -79,18 +75,19 @@ const iconUrls = ref<Record<number, string>>({})
 /** Slug currently being created from the URL field, for the pending state. */
 const creatingSlug = ref<string | null>(null)
 const rootRef = ref<HTMLElement | null>(null)
+const id = useId()
+const busy = computed(() => saving.value || editMode.saving.value || uploadingIndex.value !== null || creatingSlug.value !== null)
+let savedLinks = ''
 
-const suggestForIndex = ref<number | null>(null)
+const selectedId = ref<number | null>(null)
+const selected = computed(() => draft.value.find((item) => item.id === selectedId.value))
+const linkOpen = computed(() => !!selected.value)
 const suggestItems = ref<SuggestCandidate[]>([])
 const suggestActive = ref(-1)
-/** Which navbar link shows its URL popover (in-place under the label). */
-const urlEditorIndex = ref<number | null>(null)
-let urlBlurTimer: ReturnType<typeof setTimeout> | undefined
 
-const suggestOpen = computed(
-  () => suggestForIndex.value !== null && suggestItems.value.length > 0,
-)
+const suggestOpen = computed(() => linkOpen.value && suggestItems.value.length > 0)
 const suggestCount = computed(() => suggestItems.value.length)
+const suggestionListId = `${id}-destinations`
 
 /** One entry per slug — duplicate note records would otherwise repeat a target. */
 const noteCandidates = computed(() => {
@@ -205,52 +202,39 @@ function suggestionPath(slug: string): string {
   return `/@${props.ownerHandle}/${props.wikiSlug}/${slug}`
 }
 
-function refreshSuggestions(index: number) {
-  const item = draft.value[index]
-  if (!item) {
-    closeSuggestions()
-    return
-  }
-  suggestForIndex.value = index
-  suggestItems.value = destinationSuggestions(item.url)
+function refreshSuggestions() {
+  suggestItems.value = selected.value ? destinationSuggestions(selected.value.url) : []
   suggestActive.value = suggestItems.value.length > 0 ? 0 : -1
 }
 
 function closeSuggestions() {
-  suggestForIndex.value = null
   suggestItems.value = []
   suggestActive.value = -1
 }
 
-function openUrlEditor(index: number) {
-  clearTimeout(urlBlurTimer)
-  urlEditorIndex.value = index
-  refreshSuggestions(index)
+function selectLink(item: DraftLink) {
+  selectedId.value = item.id
+  closeSuggestions()
 }
 
-/** Keep focus when clicking popover chrome/suggestions; allow the URL input to focus. */
-function onPopoverMouseDown(event: MouseEvent) {
-  const target = event.target
-  if (!(target instanceof Element)) return
-  if (target.closest('input, textarea, select, [contenteditable="true"]')) return
-  event.preventDefault()
+function closeLinkEditor() {
+  selectedId.value = null
+  closeSuggestions()
 }
 
-function scheduleCloseUrlEditor() {
-  clearTimeout(urlBlurTimer)
-  urlBlurTimer = setTimeout(() => {
-    if (urlEditorIndex.value !== null) {
-      closeSuggestions()
-      urlEditorIndex.value = null
-    }
-  }, 150)
+useOverlayDismiss(rootRef, linkOpen, closeLinkEditor)
+
+function onLinkEscape(event: KeyboardEvent) {
+  if (!linkOpen.value) return
+  event.stopPropagation()
+  rootRef.value?.querySelector<HTMLInputElement>('.header-link--url-open .header-link-label-input')?.focus()
+  closeLinkEditor()
 }
 
 async function selectSuggestion(index: number) {
-  const linkIndex = suggestForIndex.value
+  const item = selected.value
   const pick = suggestItems.value[index]
-  if (linkIndex == null || !pick) return
-  const item = draft.value[linkIndex]
+  if (!item || !pick || busy.value) return
 
   if (pick.isNew) {
     // Keep the row open on failure so the error is visible next to the field.
@@ -265,14 +249,6 @@ async function selectSuggestion(index: number) {
   closeSuggestions()
 }
 
-function onUrlInput(index: number) {
-  refreshSuggestions(index)
-}
-
-function onUrlFocus(index: number) {
-  openUrlEditor(index)
-}
-
 const { onKeydown: onUrlKeydown } = useComboboxKeyboard(
   suggestOpen,
   suggestActive,
@@ -282,7 +258,7 @@ const { onKeydown: onUrlKeydown } = useComboboxKeyboard(
     onClose: closeSuggestions,
     onEnterWithoutSelection: () => false,
   },
-  (i) => `header-link-suggest-${suggestForIndex.value ?? 0}-${i}`,
+  (i) => `${suggestionListId}-${i}`,
 )
 
 async function resolveIcons(links: LichenHeaderLink[], did: string) {
@@ -313,8 +289,8 @@ async function loadDraft(links: LichenHeaderLink[]) {
     // mode blinks every icon out and back in.
     previewUrl: iconUrls.value[index],
   }))
-  // Start with one blank row so “add subheader links” is immediately editable.
-  if (draft.value.length === 0) {
+  savedLinks = JSON.stringify(collectLinks())
+  if (props.kind === 'subheader' && draft.value.length === 0) {
     draft.value.push({ id: nextDraftId(), label: '', url: '' })
   }
   if (!did) return
@@ -332,9 +308,9 @@ async function loadDraft(links: LichenHeaderLink[]) {
 
 watch(
   () => [props.editing, props.links, props.ownerDid, showIcons.value] as const,
-  async ([editing, links, did, icons]) => {
+  async ([editing, links, did, icons], previous) => {
     if (editing) {
-      await loadDraft(links)
+      if (!previous?.[0]) await loadDraft(links)
       return
     }
     if (!icons || !did) {
@@ -347,34 +323,19 @@ watch(
 )
 
 function addLink() {
-  draft.value.push({ id: nextDraftId(), label: '', url: '' })
+  const item = { id: nextDraftId(), label: '', url: '' }
+  draft.value.push(item)
+  selectLink(item)
   const index = draft.value.length - 1
   void nextTick(() => {
-    openUrlEditor(index)
     const inputs = rootRef.value?.querySelectorAll<HTMLInputElement>('.header-link-label-input')
     inputs?.[index]?.focus()
   })
 }
 
 function removeLink(index: number) {
-  draft.value.splice(index, 1)
-  if (urlEditorIndex.value === index) {
-    closeSuggestions()
-    urlEditorIndex.value = null
-  } else if (urlEditorIndex.value !== null && urlEditorIndex.value > index) {
-    urlEditorIndex.value -= 1
-  }
-  if (suggestForIndex.value !== null && suggestForIndex.value > index) {
-    suggestForIndex.value -= 1
-  }
-}
-
-/** Remap an open-editor index after moving an item from `from` to `to`. */
-function remapIndexAfterMove(current: number, from: number, to: number): number {
-  if (current === from) return to
-  if (from < to && current > from && current <= to) return current - 1
-  if (from > to && current >= to && current < from) return current + 1
-  return current
+  const [removed] = draft.value.splice(index, 1)
+  if (removed?.id === selectedId.value) closeLinkEditor()
 }
 
 function moveLink(index: number, delta: number) {
@@ -382,12 +343,6 @@ function moveLink(index: number, delta: number) {
   if (target < 0 || target >= draft.value.length) return
   const [item] = draft.value.splice(index, 1)
   draft.value.splice(target, 0, item)
-  if (urlEditorIndex.value !== null) {
-    urlEditorIndex.value = remapIndexAfterMove(urlEditorIndex.value, index, target)
-  }
-  if (suggestForIndex.value !== null) {
-    suggestForIndex.value = remapIndexAfterMove(suggestForIndex.value, index, target)
-  }
 }
 
 async function onPickImage(index: number, event: Event) {
@@ -451,30 +406,42 @@ function getLinks(): LichenHeaderLink[] {
  */
 async function commit(): Promise<boolean> {
   if (!props.editing) return true
+  const links = collectLinks()
+  const serialized = JSON.stringify(links)
+  if (uploadingIndex.value !== null || creatingSlug.value !== null) {
+    showSaveError('Wait for the link change to finish, then save again.')
+    return false
+  }
+  if (serialized === savedLinks) return true
   // Staging for a not-yet-created note does not need an agent write.
   if (!auth.agent && !(props.kind === 'subheader' && props.deferCommit && !props.note)) {
-    error.value = 'Sign in to save links'
+    showSaveError('Sign in to save links')
     return false
   }
   error.value = ''
-  const links = collectLinks()
   saving.value = true
   try {
     await writeLinks(links)
+    savedLinks = serialized
     return true
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to save links'
+    showSaveError(err instanceof Error ? err.message : 'Failed to save links')
     return false
   } finally {
     saving.value = false
   }
 }
 
+function showSaveError(message: string) {
+  error.value = message
+  if (props.variant === 'navbar') editMode.open('navbarLinks')
+}
+
 /**
  * While this row is being edited it joins the edit-mode commit set, so any Save
  * in the app writes it — no per-row save button required.
  */
-const commitId = `header-links-${props.kind}-${props.variant}-${nextDraftId()}`
+const commitId = `header-links-${id}`
 
 watch(
   () => props.editing,
@@ -500,16 +467,16 @@ defineExpose({ commit, getLinks })
       'is-subheader': kind === 'subheader',
       'is-navbar': variant === 'navbar',
       'is-editing': editing,
-      'is-deferred': editing && deferCommit,
     }"
     :aria-label="navLabel"
+    @keydown.esc="onLinkEscape"
   >
     <template v-if="editing">
       <div
         v-for="(item, index) in draft"
         :key="item.id"
         class="header-link header-link--edit"
-        :class="{ 'header-link--url-open': urlEditorIndex === index }"
+        :class="{ 'header-link--url-open': selectedId === item.id }"
       >
         <label
           v-if="showIcons"
@@ -532,7 +499,8 @@ defineExpose({ commit, getLinks })
             type="file"
             accept="image/*"
             class="visually-hidden"
-            :disabled="uploadingIndex !== null || saving"
+            :disabled="busy"
+            @click="selectLink(item)"
             @change="(e) => onPickImage(index, e)"
           />
         </label>
@@ -544,13 +512,14 @@ defineExpose({ commit, getLinks })
           placeholder="Name"
           :size="Math.max((item.label || 'Name').length, 1)"
           :aria-label="`Link ${index + 1} name`"
-          @focus="openUrlEditor(index)"
+          :disabled="busy"
+          @focus="selectLink(item)"
+          @click="selectedId !== item.id && selectLink(item)"
         />
 
         <div
-          v-if="urlEditorIndex === index"
+          v-if="selectedId === item.id"
           class="header-link-url-popover"
-          @mousedown="onPopoverMouseDown"
         >
           <label class="header-link-url-field">
             <span class="header-link-url-label">URL</span>
@@ -560,36 +529,37 @@ defineExpose({ commit, getLinks })
               type="text"
               role="combobox"
               autocomplete="off"
-              :aria-expanded="suggestForIndex === index && suggestOpen"
-              :aria-controls="`header-link-suggest-list-${index}`"
+              :aria-expanded="suggestOpen"
+              :aria-controls="suggestOpen ? suggestionListId : undefined"
               :aria-activedescendant="
-                suggestForIndex === index && suggestActive >= 0
-                  ? `header-link-suggest-${index}-${suggestActive}`
+                suggestActive >= 0
+                  ? `${suggestionListId}-${suggestActive}`
                   : undefined
               "
               placeholder="page slug or https://…"
               :aria-label="`Link ${index + 1} URL`"
-              @focus="onUrlFocus(index)"
-              @input="onUrlInput(index)"
+              :disabled="busy"
+              @focus="refreshSuggestions"
+              @input="refreshSuggestions"
               @keydown="onUrlKeydown"
-              @blur="scheduleCloseUrlEditor"
             />
           </label>
           <ul
-            v-if="suggestForIndex === index && suggestOpen"
-            :id="`header-link-suggest-list-${index}`"
+            v-if="suggestOpen"
+            :id="suggestionListId"
             class="header-link-suggest"
             role="listbox"
           >
             <li
               v-for="(suggestion, sIndex) in suggestItems"
-              :id="`header-link-suggest-${index}-${sIndex}`"
+              :id="`${suggestionListId}-${sIndex}`"
               :key="`${suggestion.value}-${sIndex}`"
               class="header-link-suggest-item"
               :class="{ active: suggestActive === sIndex }"
               role="option"
               :aria-selected="suggestActive === sIndex"
-              @mousedown.prevent="selectSuggestion(sIndex)"
+              @mousedown.prevent
+              @click="selectSuggestion(sIndex)"
             >
               <span class="header-link-suggest-title">
                 {{
@@ -601,39 +571,37 @@ defineExpose({ commit, getLinks })
               <span class="header-link-suggest-detail">{{ suggestion.detail }}</span>
             </li>
           </ul>
+          <div class="header-link-controls" role="group" :aria-label="`Edit ${item.label || 'link'}`">
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              title="Move left"
+              aria-label="Move left"
+              :disabled="index === 0 || busy"
+              @click="moveLink(index, -1)"
+            >
+              ←
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              title="Move right"
+              aria-label="Move right"
+              :disabled="index === draft.length - 1 || busy"
+              @click="moveLink(index, 1)"
+            >
+              →
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm header-link-remove"
+              :disabled="busy"
+              @click="removeLink(index)"
+            >
+              Remove link
+            </button>
+          </div>
         </div>
-
-        <div class="header-link-reorder" role="group" :aria-label="`Reorder link ${index + 1}`">
-          <button
-            type="button"
-            class="header-link-move"
-            title="Move left"
-            aria-label="Move left"
-            :disabled="index === 0 || saving"
-            @click="moveLink(index, -1)"
-          >
-            ‹
-          </button>
-          <button
-            type="button"
-            class="header-link-move"
-            title="Move right"
-            aria-label="Move right"
-            :disabled="index === draft.length - 1 || saving"
-            @click="moveLink(index, 1)"
-          >
-            ›
-          </button>
-        </div>
-
-        <button
-          type="button"
-          class="header-link-remove"
-          title="Remove link"
-          @click="removeLink(index)"
-        >
-          ×
-        </button>
       </div>
 
       <!-- Navbar: compact in-flow +. Illustrated: float so it doesn’t reserve a tile. -->
@@ -643,6 +611,7 @@ defineExpose({ commit, getLinks })
         class="header-link header-link--add"
         title="Add link"
         aria-label="Add link"
+        :disabled="busy"
         @click="addLink"
       >
         <span class="header-link-label">+</span>
@@ -653,18 +622,14 @@ defineExpose({ commit, getLinks })
           class="header-link-add-float"
           title="Add link"
           aria-label="Add link"
+          :disabled="busy"
           @click="addLink"
         >
           +
         </button>
       </div>
 
-      <!--
-        No per-row Save/Cancel: this row registers with the edit-mode commit set,
-        so the header's Save writes it. The pill also sat directly under the row,
-        which is where the URL popover opens.
-      -->
-      <p v-if="error" class="header-links-error">{{ error }}</p>
+      <p v-if="error" class="header-links-error" role="alert">{{ error }}</p>
     </template>
 
     <template v-else>
@@ -773,7 +738,7 @@ defineExpose({ commit, getLinks })
 }
 
 .wiki-header-links.is-navbar.is-editing {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   overflow: visible;
   gap: 0.125rem 0.25rem;
@@ -857,6 +822,11 @@ defineExpose({ commit, getLinks })
 .header-link--edit {
   border: none;
   background: transparent;
+}
+
+.header-link--url-open {
+  background: var(--pckt-accent-soft);
+  z-index: 5;
 }
 
 .wiki-header-links.is-navbar .header-link--edit {
@@ -1043,100 +1013,35 @@ defineExpose({ commit, getLinks })
   background: color-mix(in srgb, var(--pckt-blue) 8%, transparent);
 }
 
-.header-link-reorder {
-  position: absolute;
-  left: 50%;
-  top: -0.35rem;
-  transform: translateX(-50%);
+.header-link-controls {
   display: flex;
-  gap: 0.125rem;
-  opacity: 0;
-  transition: opacity 0.12s ease;
-  z-index: 2;
-}
-
-.header-link-move {
-  width: 1.125rem;
-  height: 1.125rem;
-  border: none;
-  border-radius: 999px;
-  background: var(--pckt-bg-elevated);
-  color: var(--pckt-text-muted);
-  font-size: 0.8125rem;
-  line-height: 1;
-  cursor: pointer;
-  padding: 0;
-  box-shadow: 0 0 0 1px var(--pckt-border);
-}
-
-.header-link-move:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-.header-link-move:not(:disabled):hover,
-.header-link-move:not(:disabled):focus-visible {
-  color: var(--pckt-text);
-  outline: none;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.5rem;
 }
 
 .header-link-remove {
-  position: absolute;
-  top: -0.35rem;
-  right: -0.35rem;
-  width: 1.125rem;
-  height: 1.125rem;
-  border: none;
-  border-radius: 999px;
-  background: var(--pckt-bg-elevated);
-  color: var(--pckt-text-muted);
-  font-size: 0.75rem;
-  line-height: 1;
-  cursor: pointer;
-  padding: 0;
-  opacity: 0;
-  transition: opacity 0.12s ease;
-}
-
-.header-link--edit:hover .header-link-remove,
-.header-link--edit:focus-within .header-link-remove,
-.header-link--edit:hover .header-link-reorder,
-.header-link--edit:focus-within .header-link-reorder {
-  opacity: 1;
-}
-
-/* Float Save/Cancel so editing never shifts surrounding content. */
-.header-links-actions {
-  position: absolute;
-  top: calc(100% + 0.4rem);
-  right: 0;
-  z-index: 30;
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.35rem;
-  width: max-content;
-  padding: 0.35rem;
-  border: 1px solid var(--pckt-border);
-  border-radius: var(--pckt-radius-btn);
-  background: var(--pckt-bg-elevated);
-  box-shadow: 0 8px 24px rgba(17, 24, 39, 0.14);
+  margin-inline-start: auto;
+  color: var(--pckt-red);
 }
 
 .header-links-error {
-  position: absolute;
-  top: calc(100% + 3rem);
-  right: 0;
-  z-index: 30;
+  flex-basis: 100%;
   margin: 0;
-  width: max-content;
-  text-align: right;
+  text-align: center;
   color: var(--pckt-red);
   font-size: 0.8125rem;
 }
 
-/* No Save pill below the row to clear when a parent owns the commit. */
-.wiki-header-links.is-deferred .header-links-error {
-  top: calc(100% + 0.4rem);
+.wiki-header-links.is-navbar .header-links-error {
+  position: absolute;
+  top: 100%;
+  width: max-content;
+  max-width: min(26rem, 90vw);
+  padding: 0.4rem 0.6rem;
+  border-radius: var(--pckt-radius-sm);
+  background: var(--pckt-bg-elevated);
+  white-space: normal;
 }
 
 .header-link-url-field {
@@ -1177,7 +1082,7 @@ defineExpose({ commit, getLinks })
 .header-link-url-popover {
   position: absolute;
   left: 50%;
-  top: calc(100% + 0.4rem);
+  top: 100%;
   transform: translateX(-50%);
   z-index: 40;
   width: min(16rem, 70vw);
@@ -1186,6 +1091,12 @@ defineExpose({ commit, getLinks })
   border-radius: 8px;
   background: var(--pckt-bg-elevated);
   box-shadow: 0 10px 28px rgba(17, 24, 39, 0.16);
+}
+
+@media (max-width: 600px) {
+  .wiki-header-links.is-navbar .header-link--edit {
+    position: static;
+  }
 }
 
 .header-link-url-popover .header-link-suggest {

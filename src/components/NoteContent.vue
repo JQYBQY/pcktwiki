@@ -56,7 +56,7 @@ const emit = defineEmits<{
 
 const auth = useAuthStore()
 const lichen = useLichenStore()
-const { active: editModeActive, openTarget, closeModal, enter } = useWikiEditMode()
+const { active: editModeActive, openTarget, enter } = useWikiEditMode()
 const { hideNonMain } = useReaderPrefs()
 const spoilerRevealed = ref(false)
 const keepingCurrent = ref(false)
@@ -262,8 +262,6 @@ function dismissDamageBanner() {
               :wiki-slug="wikiSlug"
               kind="subheader"
               :note="note"
-              @saved="closeModal"
-              @cancel="closeModal"
             />
           </template>
         </WikiEditable>

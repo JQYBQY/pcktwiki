@@ -6,7 +6,6 @@ import { useOverlayDismiss } from '@/composables/useOverlayDismiss'
 import { useKeyboardNav } from '@/composables/useKeyboardNavProvider'
 import { useThemeMode } from '@/composables/useThemeMode'
 import { useWikiThemeMode } from '@/composables/useWikiThemeMode'
-import { canManage } from '@/lib/lichen/collections'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 import { wikiPath } from '@/data/featured-wikis'
@@ -22,20 +21,13 @@ interface MenuLink {
   accent?: boolean
 }
 
+defineProps<{ canEditWikiTheme: boolean }>()
+
 const auth = useAuthStore()
 const lichen = useLichenStore()
 const nav = useKeyboardNav()
 const { mode: themeMode, label: themeLabel, nextLabel: themeNextLabel, cycleMode } = useThemeMode()
 const { enter: enterWikiThemeMode } = useWikiThemeMode()
-
-/** Wiki-theme editing is offered only while viewing a wiki this account manages. */
-const canEditWikiTheme = computed(
-  () =>
-    !!lichen.currentWiki &&
-    !!auth.did &&
-    lichen.currentWiki.ownerDid === auth.did &&
-    canManage(lichen.access),
-)
 
 /** Enter wiki theme mode from the menu, closing the menu first. */
 function openWikiThemeMode() {
@@ -51,8 +43,9 @@ const renameInputRef = ref<HTMLInputElement | null>(null)
 const renaming = ref(false)
 const renameError = ref('')
 
-const handle = computed(() => auth.handle ?? lichen.ownerHandle ?? '')
-const profileName = computed(() => lichen.profile?.displayName?.trim() ?? '')
+const profile = computed(() => lichen.accountProfileDid === auth.did ? lichen.accountProfile : null)
+const handle = computed(() => auth.handle ?? profile.value?.handle ?? '')
+const profileName = computed(() => profile.value?.displayName?.trim() ?? '')
 const displayName = computed(() => profileName.value || handle.value || 'Account')
 
 const navLinks = computed<MenuLink[]>(() => [
@@ -96,7 +89,7 @@ function toggle(event: Event) {
 async function ensureMenuData() {
   if (menuLoaded.value || !auth.agent) return
   // Already hydrated (e.g. dashboard/library) — show immediately
-  if (lichen.activeWikis.length > 0) {
+  if (lichen.accountProfileDid === auth.did) {
     menuLoaded.value = true
     return
   }
@@ -208,6 +201,7 @@ watch(open, (isOpen) => {
         :size="36"
         loading="eager"
       />
+      <span v-if="handle" class="account-menu-trigger-handle">@{{ handle }}</span>
     </button>
 
     <div v-if="open" class="account-menu-panel" role="menu">
@@ -231,8 +225,8 @@ watch(open, (isOpen) => {
         <div class="account-menu-hero-copy">
           <p class="account-menu-hero-name">{{ displayName }}</p>
           <p v-if="handle" class="account-menu-hero-handle muted">@{{ handle }}</p>
-          <p v-if="lichen.profile?.description" class="account-menu-hero-bio muted">
-            {{ lichen.profile.description }}
+          <p v-if="profile?.description" class="account-menu-hero-bio muted">
+            {{ profile.description }}
           </p>
         </div>
       </header>
@@ -436,7 +430,8 @@ watch(open, (isOpen) => {
   justify-content: center;
   padding: 2px;
   border: 2px solid var(--pckt-border);
-  border-radius: 50%;
+  gap: 0.375rem;
+  border-radius: 999px;
   background: var(--pckt-bg-elevated);
   color: inherit;
   font: inherit;
@@ -448,6 +443,21 @@ watch(open, (isOpen) => {
     background 0.15s ease,
     box-shadow 0.15s ease,
     transform 0.15s ease;
+}
+
+.account-menu-trigger-handle {
+  max-width: 10rem;
+  margin-right: 0.5rem;
+  overflow: hidden;
+  font: 600 0.8125rem/1.2 var(--pckt-font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .account-menu-trigger-handle {
+    display: none;
+  }
 }
 
 .account-menu-trigger:hover,

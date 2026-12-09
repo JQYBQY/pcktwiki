@@ -33,8 +33,8 @@ const route = useRoute()
 const {
   active: editModeActive,
   openTarget,
+  open: openEditTarget,
   toggle: toggleEditMode,
-  closeModal,
   saving: editSaving,
   requestSave,
   exit: exitEditMode,
@@ -192,13 +192,13 @@ const editFontWiki = computed(() => {
 const showNavbarEditTarget = computed(
   () =>
     showNavbarLinks.value ||
-    (openTarget.value === 'navbarLinks' && canManageWikiChrome.value),
+    (editModeActive.value && canManageWikiChrome.value),
 )
 const showLogoEditTarget = computed(
   () =>
     isWikiView.value &&
     (centerBrandIsWiki.value ||
-      (openTarget.value === 'headerImage' && canManageWikiChrome.value)),
+      (editModeActive.value && canManageWikiChrome.value)),
 )
 const editingNavbar = computed(() => openTarget.value === 'navbarLinks')
 
@@ -222,6 +222,14 @@ useOverlayDismiss(navMenuRef, navMenuOpen, () => {
   navMenuOpen.value = false
 })
 
+function onNavbarToggle() {
+  if (editModeActive.value && canManageWikiChrome.value) {
+    openEditTarget('navbarLinks')
+  } else {
+    navMenuOpen.value = !navMenuOpen.value
+  }
+}
+
 function navbarHref(url: string): string {
   return headerLinkHref(url, `/@${navbarOwnerHandle.value}/${navbarWikiSlug.value}`)
 }
@@ -241,7 +249,7 @@ function measureNavbar(): void {
     navCollapsed.value = false
     return
   }
-  const links = inner.querySelector('.header-wiki-nav .wiki-header-links')
+  const links = inner.querySelector('.header-wiki-nav .wiki-header-links:not(.is-editing)')
   const needed = links instanceof HTMLElement ? links.scrollWidth : 0
   // Late font loads change the links' width without resizing the header —
   // observing the element itself keeps the decision current. Idempotent.
@@ -341,6 +349,7 @@ function onBrandMenuClick(event: Event, toggle: (event: Event) => void) {
         </HeaderNavMenu>
         <WikiEditable
           v-if="showLogoEditTarget"
+          :key="routeWiki?.uri"
           target="headerImage"
           :allowed="canManageWikiChrome"
           label="Edit header logo"
@@ -363,7 +372,7 @@ function onBrandMenuClick(event: Event, toggle: (event: Event) => void) {
           </RouterLink>
           <span v-else class="header-logo-empty muted">Add logo</span>
           <template #editor>
-            <WikiHeaderImageEditor embedded @saved="closeModal" />
+            <WikiHeaderImageEditor embedded />
           </template>
         </WikiEditable>
       </div>
@@ -387,6 +396,7 @@ function onBrandMenuClick(event: Event, toggle: (event: Event) => void) {
 
       <WikiEditable
         v-if="showNavbarEditTarget"
+        :key="`${navbarOwnerHandle}/${navbarWikiSlug}`"
         target="navbarLinks"
         :allowed="canManageWikiChrome"
         label="Edit top navbar links"
@@ -411,8 +421,6 @@ function onBrandMenuClick(event: Event, toggle: (event: Event) => void) {
             :wiki-slug="navbarWikiSlug"
             kind="header"
             variant="navbar"
-            @saved="closeModal"
-            @cancel="closeModal"
           />
         </template>
       </WikiEditable>
@@ -429,9 +437,9 @@ function onBrandMenuClick(event: Event, toggle: (event: Event) => void) {
             type="button"
             class="header-nav-toggle"
             :aria-expanded="navMenuOpen"
-            aria-haspopup="menu"
-            aria-label="Wiki navigation"
-            @click="navMenuOpen = !navMenuOpen"
+            :aria-haspopup="editModeActive && canManageWikiChrome ? undefined : 'menu'"
+            :aria-label="editModeActive && canManageWikiChrome ? 'Edit top navbar links' : 'Wiki navigation'"
+            @click="onNavbarToggle"
           >
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
               <path
@@ -479,6 +487,7 @@ function onBrandMenuClick(event: Event, toggle: (event: Event) => void) {
               type="button"
               class="btn btn-ghost btn-sm"
               title="Leave edit mode without saving"
+              :disabled="editSaving"
               @click="discardEdits"
             >
               Cancel
@@ -679,9 +688,19 @@ header.header-has-wiki-nav .header-wiki-nav {
   justify-content: center;
 }
 
-.header-wiki-nav--editing {
+header.header-has-wiki-nav .header-wiki-nav--editing {
   z-index: 60;
   overflow: visible;
+}
+
+@media (max-width: 960px) {
+  header.header-has-wiki-nav .header-wiki-nav--editing {
+    top: calc(100% + 0.4rem);
+    transform: translateX(-50%);
+    max-width: min(36rem, calc(100vw - 2rem));
+    padding: 0.25rem;
+    background: var(--pckt-bg-elevated);
+  }
 }
 
 .header-chrome-editing {

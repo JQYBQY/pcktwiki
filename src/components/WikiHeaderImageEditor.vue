@@ -20,7 +20,7 @@ const emit = defineEmits<{
 
 const auth = useAuthStore()
 const lichen = useLichenStore()
-const { registerCommit, unregisterCommit } = useWikiEditMode()
+const { registerCommit, unregisterCommit, open, saving: editSaving } = useWikiEditMode()
 
 const image = ref<LichenBlobRef | undefined>()
 const previewUrl = ref<string | undefined>()
@@ -28,23 +28,23 @@ const uploading = ref(false)
 const saving = ref(false)
 const saved = ref(false)
 const error = ref('')
+let changed = false
 
 const commitId = 'header-image-editor'
+if (props.embedded) registerCommit(commitId, commit)
 
 onMounted(async () => {
   const existing = lichen.currentWiki?.headerImage
   const did = lichen.currentWiki?.ownerDid
   if (existing && did) {
     image.value = blobRefToJson(existing) ?? existing
+    const initial = image.value
     try {
-      previewUrl.value = (await resolveBlobDisplayUrl(did, existing)) ?? undefined
+      const url = await resolveBlobDisplayUrl(did, existing)
+      if (image.value === initial) previewUrl.value = url ?? undefined
     } catch {
       // leave preview empty
     }
-  }
-  // Edit-mode Save owns the write when embedded — no per-editor Save button.
-  if (props.embedded) {
-    registerCommit(commitId, commit)
   }
 })
 
@@ -62,6 +62,7 @@ async function onPickImage(event: Event) {
   try {
     const prepared = await prepareImageUpload(file, 'header')
     const { blob } = await uploadBlob(auth.agent, prepared)
+    changed = true
     image.value = blobRefToJson(blob) ?? blob
     previewUrl.value = URL.createObjectURL(prepared)
   } catch (err) {
@@ -72,12 +73,19 @@ async function onPickImage(event: Event) {
 }
 
 function clearImage() {
+  changed = true
   image.value = undefined
   previewUrl.value = undefined
 }
 
 /** Returns false so the edit-mode commit set can stop on failure. */
 async function commit(): Promise<boolean> {
+  if (uploading.value) {
+    error.value = 'Wait for the logo to finish uploading, then save again.'
+    if (props.embedded) open('headerImage')
+    return false
+  }
+  if (!changed) return true
   if (!auth.agent) {
     error.value = 'Sign in to save the header image'
     return false
@@ -92,10 +100,12 @@ async function commit(): Promise<boolean> {
     const next = image.value ? blobRefToJson(image.value) ?? image.value : undefined
     await lichen.setWikiHeaderImage(auth.agent, next)
     image.value = next
+    changed = false
     emit('saved')
     return true
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Failed to save header image'
+    if (props.embedded) open('headerImage')
     return false
   } finally {
     saving.value = false
@@ -140,7 +150,7 @@ defineExpose({ commit })
             type="file"
             accept="image/*"
             class="visually-hidden"
-            :disabled="uploading || saving"
+            :disabled="uploading || saving || editSaving"
             @change="onPickImage"
           />
         </label>
@@ -148,7 +158,7 @@ defineExpose({ commit })
           v-if="previewUrl || image"
           type="button"
           class="btn btn-ghost btn-sm"
-          :disabled="saving"
+          :disabled="uploading || saving || editSaving"
           @click="clearImage"
         >
           Remove

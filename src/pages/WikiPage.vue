@@ -50,11 +50,11 @@ const router = useRouter()
 const auth = useAuthStore()
 const lichen = useLichenStore()
 const {
+  active: editModeActive,
   openTarget,
   createSlug,
   exit: exitEditMode,
   openCreate,
-  closeModal,
 } = useWikiEditMode()
 const { active: themeModeActive, discard: discardTheme } = useWikiThemeMode()
 
@@ -425,7 +425,7 @@ onUnmounted(() => {
         </div>
         <div v-else-if="noteNotFound" class="state" :class="{ 'not-found': openTarget !== 'createNote' }">
           <WikiEditable
-            v-if="lichen.currentWiki?.headerLinks?.length || (openTarget === 'headerLinks' && canManageWiki)"
+            v-if="lichen.currentWiki?.headerLinks?.length || (editModeActive && canManageWiki)"
             target="headerLinks"
             auto-open
             :allowed="canManageWiki"
@@ -449,8 +449,6 @@ onUnmounted(() => {
                 :owner-handle="handle"
                 :wiki-slug="wikiSlug"
                 kind="header"
-                @saved="closeModal"
-                @cancel="closeModal"
               />
             </template>
           </WikiEditable>
@@ -497,7 +495,7 @@ onUnmounted(() => {
         </div>
         <template v-else-if="lichen.currentWiki && currentNote">
           <WikiEditable
-            v-if="lichen.currentWiki.headerLinks?.length || (openTarget === 'headerLinks' && canManageWiki)"
+            v-if="lichen.currentWiki.headerLinks?.length || (editModeActive && canManageWiki)"
             target="headerLinks"
             auto-open
             :allowed="canManageWiki"
@@ -521,8 +519,6 @@ onUnmounted(() => {
                 :owner-handle="handle"
                 :wiki-slug="wikiSlug"
                 kind="header"
-                @saved="closeModal"
-                @cancel="closeModal"
               />
             </template>
           </WikiEditable>

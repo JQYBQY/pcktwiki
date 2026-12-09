@@ -725,7 +725,8 @@ function deleteOp(collection: string, rkey: string): RepoDelete {
 }
 
 /**
- * Delete a note together with its revisions.
+ * Delete a note together with its revisions and snapshots, including history
+ * older than the portion loaded for the reader.
  *
  * A note record carries no body — the text exists only as diffs inside its
  * revision records — so dropping the note alone leaves the content of a
@@ -737,20 +738,21 @@ function deleteOp(collection: string, rkey: string): RepoDelete {
 export async function deleteNoteWithRevisions(
   agent: Agent,
   noteUri: string,
-  revisionUris: string[],
   repoDid?: string,
 ): Promise<void> {
   const note = parseAtUri(noteUri)
   if (!note) return
-
-  const writes: RepoDelete[] = []
-  for (const uri of revisionUris) {
-    const parsed = parseAtUri(uri)
-    if (parsed) writes.push(deleteOp(COLLECTIONS.noteRevision, parsed.rkey))
-  }
+  const repo = repoDid ?? note.did
+  const history = await Promise.all(
+    [COLLECTIONS.noteRevision, COLLECTIONS.noteSnapshot].map((collection) =>
+      listRecords(agent, repo, collection, (_uri, _cid, rkey, value) =>
+        value.noteRef === noteUri ? deleteOp(collection, rkey) : null,
+      ),
+    ),
+  )
+  const writes = history.flat().filter((write) => write !== null)
   writes.push(deleteOp(COLLECTIONS.note, note.rkey))
 
-  const repo = repoDid ?? repoDidFromUri(noteUri, agent.accountDid)
   for (let i = 0; i < writes.length; i += APPLY_WRITES_MAX) {
     await agent.com.atproto.repo.applyWrites({
       repo,

@@ -1,26 +1,25 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import WikiCreateFields from '@/components/WikiCreateFields.vue'
-import { useCreateWiki } from '@/composables/useCreateWiki'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 import { defaultHomeContent } from '@/lib/lichen/default-home'
 import { renderMarkdown } from '@/lib/markdown'
+import { useCreateWiki } from '@/composables/useCreateWiki'
+import WikiCreateFields from '@/components/WikiCreateFields.vue'
 
 const auth = useAuthStore()
 const lichen = useLichenStore()
 const router = useRouter()
-const {
-  name, content, error, saving: creating, canCreate, create,
-} = useCreateWiki()
 
+const { name, content, error, saving, canCreate, create } = useCreateWiki()
 const description = ref('')
 const language = ref('en')
 const visibility = ref<'public' | 'private'>('public')
 type StarterId = 'blank' | 'fiction' | 'community' | 'fan'
 const starter = ref<StarterId>('blank')
 const importing = ref(false)
+const busy = computed(() => saving.value || importing.value)
 const importError = ref('')
 const importInput = ref<HTMLInputElement | null>(null)
 
@@ -98,7 +97,9 @@ const STARTER_OPTIONS = ([
   }
 })
 
-async function submit() {
+async function createWiki() {
+  if (busy.value) return
+  importError.value = ''
   await create({
     language: language.value,
     visibility: visibility.value,
@@ -122,7 +123,7 @@ async function importWiki(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file || !auth.agent) return
+  if (!file || !auth.agent || busy.value) return
   importing.value = true
   importError.value = ''
   try {
@@ -155,16 +156,15 @@ async function importWiki(event: Event) {
         </p>
       </header>
 
-      <form class="create-workspace card" @submit.prevent="submit">
-        <div class="create-meta">
-          <WikiCreateFields
-            v-model:name="name"
-            v-model:content="content"
-            :inert="creating"
-            id-prefix="create-wiki"
-            class="create-meta-name"
-          />
-
+      <form class="create-workspace card" @submit.prevent="createWiki">
+        <WikiCreateFields
+          v-model:name="name"
+          v-model:content="content"
+          :inert="busy"
+          id-prefix="new-wiki"
+          class="create-fields"
+        />
+        <div class="create-meta" :inert="busy">
           <div class="field create-meta-description">
             <label class="label" for="description">Description</label>
             <textarea id="description" v-model="description" class="textarea" rows="2" />
@@ -192,7 +192,7 @@ async function importWiki(event: Event) {
           </div>
         </div>
 
-        <fieldset class="starter-field" :disabled="creating" @keydown.stop>
+        <fieldset class="starter-field" :disabled="busy" @keydown.stop>
           <legend class="label">Start from</legend>
           <div class="starter-grid">
             <div v-for="option in STARTER_OPTIONS" :key="option.id" class="starter-card">
@@ -226,11 +226,10 @@ async function importWiki(event: Event) {
         </fieldset>
 
         <footer class="create-workspace-footer">
-          <p v-if="error" class="error-text" role="alert">{{ error }}</p>
-          <div class="create-formatting-help" />
-          <button type="submit" class="btn btn-primary" :disabled="creating || !canCreate">
+          <p v-if="error" class="error-text create-error" role="alert">{{ error }}</p>
+          <button type="submit" class="btn btn-primary" :disabled="!canCreate || importing">
             {{
-              creating
+              saving
                 ? 'Creating…'
                 : auth.isAuthenticated
                   ? 'Create wiki'
@@ -248,7 +247,7 @@ async function importWiki(event: Event) {
             from this or another account.
           </p>
           <label class="import-fork">
-            <input v-model="trackAsFork" type="checkbox" :disabled="importing" />
+            <input v-model="trackAsFork" type="checkbox" :disabled="busy" />
             <span>
               Track as a fork of the original
               <small class="muted">
@@ -270,7 +269,7 @@ async function importWiki(event: Event) {
           <button
             type="button"
             class="btn btn-secondary"
-            :disabled="importing"
+            :disabled="busy"
             @click="pickImportFile"
           >
             {{ importing ? 'Importing…' : 'Import full backup' }}
@@ -319,6 +318,10 @@ async function importWiki(event: Event) {
   overflow: hidden;
 }
 
+.create-fields {
+  padding: 1.125rem 1.25rem;
+}
+
 .create-meta {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -328,7 +331,6 @@ async function importWiki(event: Event) {
   border-bottom: 1px solid var(--pckt-border);
 }
 
-.create-meta-name,
 .create-meta-description {
   grid-column: 1 / -1;
 }
@@ -498,6 +500,10 @@ async function importWiki(event: Event) {
   justify-content: flex-end;
   gap: 1rem;
   padding: 1rem 1.25rem 1.25rem;
+}
+
+.create-error {
+  margin: 0 auto 0 0;
 }
 
 .import-card {

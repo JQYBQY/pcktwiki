@@ -7,6 +7,7 @@ import { useLichenStore } from '@/stores/lichen'
 import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
 import { normalizeHandle } from '@/lib/config'
 import { isValidSlug } from '@/lib/atproto/lichen'
+import { useDeleteWikiArticle } from '@/composables/useDeleteWikiArticle'
 import { findDisallowedImages } from '@/lib/lichen/collab'
 import {
   isTalkSlug,
@@ -62,8 +63,7 @@ const presenceOther = ref<EditPresence | null>(null)
 const blueskyNotice = ref('')
 const merging = ref(false)
 const mergeError = ref('')
-const deleting = ref(false)
-const deleteError = ref('')
+const { canDelete, deleteArticle, deleting, deleteError } = useDeleteWikiArticle()
 const suggestionBusy = ref(false)
 const purgeOnSave = ref(false)
 let stopPresence: (() => void) | null = null
@@ -122,6 +122,7 @@ async function loadEditor() {
   baselineBody.value = ''
   message.value = ''
   blueskyNotice.value = ''
+  deleteError.value = ''
   isNewTalk.value = false
   isNewNote.value = false
   templateId.value = 'blank'
@@ -250,7 +251,7 @@ async function maybePostToBluesky(opts: {
 }
 
 async function save() {
-  if (!auth.agent) return
+  if (!auth.agent || deleting.value) return
 
   const previousContent = baselineBody.value
   const nextContent = body.value
@@ -434,51 +435,11 @@ const branchNotes = computed(() =>
 )
 
 /** "article" / "discussion" / "branch" — never the internal "note" or "page". */
-const kindLabel = computed(() => noteKind(noteSlug.value))
-
-/**
- * Deleting is unrecoverable — there is no note-level trash — so it names what
- * goes with the record and what is left stranded, following the same
- * per-record confirmation the Maintenance page uses for duplicates.
- */
-async function deleteNote() {
-  if (!auth.agent) return
-  const note = lichen.getNoteBySlug(noteSlug.value)
-  if (!note) return
-
-  const revisionCount = lichen.getHistory(note.uri).length
-  const orphaned = branchNotes.value.length
-  const ok = confirm(
-    `Permanently delete this ${kindLabel.value}, "${note.title}"?\n\n` +
-      `Its ${revisionCount} revision${revisionCount === 1 ? '' : 's'} ` +
-      `${revisionCount === 1 ? 'is' : 'are'} deleted with it. ` +
-      (orphaned
-        ? `${orphaned} branch${orphaned === 1 ? '' : 'es'} taken from it will be left ` +
-          `with nothing to merge into. `
-        : '') +
-      `This cannot be undone.`,
-  )
-  if (!ok) return
-
-  deleteError.value = ''
-  deleting.value = true
-  try {
-    await lichen.removeNote(auth.agent, note)
-  } catch (err) {
-    deleteError.value = err instanceof Error ? err.message : `Failed to delete the ${kindLabel.value}`
-    return
-  } finally {
-    deleting.value = false
-  }
-
-  // A branch or discussion belongs to a subject page; send the editor back
-  // there rather than to the wiki root.
-  const home = parentSlugFromBranch(noteSlug.value) ?? subjectSlugFromTalk(noteSlug.value)
-  router.push(`/@${handle.value}/${wikiSlug.value}${home ? `/${home}` : ''}`)
-}
-
 const editingNote = computed(() =>
   isNewNote.value || isNewTalk.value ? null : lichen.getNoteBySlug(noteSlug.value) ?? null,
+)
+const deleteLabel = computed(() =>
+  canDelete(editingNote.value) ? `Delete ${noteKind(noteSlug.value)}` : undefined,
 )
 </script>
 
@@ -533,12 +494,15 @@ const editingNote = computed(() =>
         :has-talk-page="hasTalkPage"
         :can-publish="canContributeHere"
         :publishing="lichen.saving || suggestionBusy"
+        :delete-label="deleteLabel"
+        :deleting="deleting"
         :show-post-to-bluesky="showPostToBluesky"
         :draft-key="`${handle}/${wikiSlug}/${noteSlug}`"
         :image-mode="canPublishHere ? 'any' : noteCaps.imageMode"
         :approved-media="lichen.approvedMedia"
         placeholder="Start writing your article…"
         @publish="save"
+        @delete="editingNote && deleteArticle(editingNote, `/@${handle}/${wikiSlug}`)"
       />
 
       <label v-if="editingNote" class="purge-check">
@@ -547,6 +511,7 @@ const editingNote = computed(() =>
       </label>
       <p v-if="lichen.error" class="error-text edit-error">{{ lichen.error }}</p>
       <p v-if="blueskyNotice" class="error-text edit-error">{{ blueskyNotice }}</p>
+      <p v-if="deleteError" class="error-text edit-error" role="alert">{{ deleteError }}</p>
 
       <section
         v-if="canPublishHere && !isNewNote && !isNewTalk"
@@ -589,27 +554,6 @@ const editingNote = computed(() =>
         <p v-if="mergeError" class="error-text merge-error">{{ mergeError }}</p>
       </section>
 
-      <section
-        v-if="canPublishHere && !isNewNote && !isNewTalk"
-        class="danger-panel card"
-        :aria-label="`Delete ${kindLabel}`"
-      >
-        <div class="danger-panel-head">
-          <h2 class="danger-panel-title">Delete this {{ kindLabel }}</h2>
-          <p class="danger-panel-sub">
-            Removes the {{ kindLabel }} and its full revision history. This cannot be undone.
-          </p>
-        </div>
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm btn-delete"
-          :disabled="deleting"
-          @click="deleteNote"
-        >
-          {{ deleting ? 'Deleting…' : `Delete ${kindLabel}` }}
-        </button>
-        <p v-if="deleteError" class="error-text danger-error">{{ deleteError }}</p>
-      </section>
     </div>
   </div>
 </template>
@@ -688,32 +632,4 @@ const editingNote = computed(() =>
   margin: 0.75rem 0 0;
 }
 
-.danger-panel {
-  padding: 1rem 1.25rem;
-}
-
-.danger-panel-title {
-  margin: 0 0 0.25rem;
-  font-size: 1rem;
-}
-
-.danger-panel-sub {
-  margin: 0 0 0.75rem;
-  color: var(--pckt-text-muted);
-  font-size: 0.875rem;
-}
-
-.btn-delete {
-  color: var(--pckt-danger);
-  border-color: color-mix(in srgb, var(--pckt-danger) 40%, transparent);
-}
-
-.btn-delete:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--pckt-danger) 10%, transparent);
-  border-color: var(--pckt-danger);
-}
-
-.danger-error {
-  margin: 0.75rem 0 0;
-}
 </style>

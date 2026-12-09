@@ -5,7 +5,6 @@ import { markMotionEnterPlayed } from '@/composables/useMotionEnter'
 import { usePageRestoreKey } from '@/composables/usePageRestoreKey'
 import ColorStrip from '@/components/ColorStrip.vue'
 import LandingIntroSection from '@/components/landing/LandingIntroSection.vue'
-import LandingWikiStarter from '@/components/landing/LandingWikiStarter.vue'
 import LandingWikiDemoSection from '@/components/landing/LandingWikiDemoSection.vue'
 import LandingGuestFeedSection from '@/components/landing/LandingGuestFeedSection.vue'
 import LandingHowItWorksSection from '@/components/landing/LandingHowItWorksSection.vue'
@@ -41,9 +40,6 @@ if (auth.isAuthenticated && redirect) {
     <div data-kb-section aria-label="Introduction">
       <LandingIntroSection :key="restoreKey" />
     </div>
-    <div data-kb-section aria-label="Start a wiki" class="landing-starter">
-      <LandingWikiStarter />
-    </div>
     <ColorStrip />
     <div data-kb-section aria-label="Guest feed">
       <LandingGuestFeedSection :featured="true" :compact-header="true" />
@@ -75,15 +71,5 @@ if (auth.isAuthenticated && redirect) {
 <style scoped>
 .landing {
   width: 100%;
-}
-
-.landing-starter {
-  display: flex;
-  justify-content: center;
-  padding: 0 clamp(1rem, 4vw, 1.5rem) clamp(2rem, 5dvh, 3rem);
-}
-
-.landing-starter :deep(.wiki-starter) {
-  width: min(100%, 36rem);
 }
 </style>

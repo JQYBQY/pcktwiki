@@ -10,8 +10,6 @@ import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
 import { useEditorDraft } from '@/composables/useEditorDraft'
-import { useKeyboardInset } from '@/composables/useKeyboardInset'
-import { useMediaQuery } from '@/composables/useMediaQuery'
 import {
   clearSessionBlobPreviews,
   resolveBlobDisplayUrl,
@@ -72,12 +70,14 @@ const props = withDefaults(
     placeholder?: string
     canPublish?: boolean
     publishing?: boolean
+    deleteLabel?: string
+    deleting?: boolean
     hasTalkPage?: boolean
     id?: string
     draftKey?: string | null
     /** Show “Also post images to Bluesky” next to Save. */
     showPostToBluesky?: boolean
-    /** Match read-page layout; float edit chrome so content doesn’t jump. */
+    /** Match the typography of the reading view. */
     inline?: boolean
     /** Skip the “what changed?” popover and save on the first click. */
     immediatePublish?: boolean
@@ -119,6 +119,7 @@ const emit = defineEmits<{
   'update:editSummary': [value: string]
   publish: []
   cancel: []
+  delete: []
 }>()
 
 const auth = useAuthStore()
@@ -150,8 +151,6 @@ const postToBluesky = ref(readPostToBlueskyPref())
 const sessionBlobs: SessionBlobMap = new Map()
 /** `blob:cid` keys this editor registered for object-URL preview. */
 const sessionPreviewKeys: string[] = []
-const keyboardInset = useKeyboardInset()
-const isNarrow = useMediaQuery('(max-width: 768px)')
 
 watch(postToBluesky, (value) => writePostToBlueskyPref(value))
 
@@ -196,6 +195,7 @@ const articleSlug = computed(() =>
  * action wherever it appears.
  */
 const publishLabel = computed(() => (props.publishing ? 'Saving…' : 'Save'))
+const canSave = computed(() => props.canPublish && !props.publishing && !props.deleting)
 /** Inline edits ask for a summary first; create / immediatePublish skip that step. */
 const barPublishLabel = computed(() =>
   props.publishing || !props.inline || props.immediatePublish ? publishLabel.value : 'Save…',
@@ -675,6 +675,7 @@ function redo() {
 }
 
 async function onPublish() {
+  if (!canSave.value) return
   const view = getView()
   if (view) {
     const latest = view.state.doc.toString()
@@ -709,6 +710,7 @@ async function onPublish() {
  * Skip the popover when nothing in the note changed (chrome-only Save).
  */
 function onPublishClick() {
+  if (!canSave.value) return
   if (
     !props.inline ||
     summaryOpen.value ||
@@ -734,7 +736,7 @@ function closeSummary() {
 function onSummaryKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter') {
     event.preventDefault()
-    if (props.canPublish && !props.publishing) void onPublish()
+    void onPublish()
     return
   }
   if (event.key === 'Escape') {
@@ -950,10 +952,7 @@ onUnmounted(() => {
     :class="{
       card: !inline,
       'wiki-editor--inline': inline,
-      'is-narrow': isNarrow,
-      'has-keyboard': keyboardInset > 0,
     }"
-    :style="isNarrow ? { '--wiki-keyboard-inset': `${keyboardInset}px` } : undefined"
   >
     <header class="wiki-editor-bar">
       <div v-if="!inline" class="wiki-editor-crumbs">
@@ -989,7 +988,7 @@ onUnmounted(() => {
         <label
           v-if="showDraftToggle"
           class="wiki-post-bluesky"
-          title="Draft pages are visible only to people who can publish this wiki"
+          title="Save as unpublished in this wiki. Clear this and save to publish."
         >
           <input type="checkbox" :checked="isDraftPage" @change="toggleDraftPage" />
           <span>Draft page</span>
@@ -1008,17 +1007,27 @@ onUnmounted(() => {
           v-if="inline && !hideCancel"
           type="button"
           class="btn btn-ghost btn-sm"
-          :disabled="publishing"
+          :disabled="publishing || deleting"
           @click="emit('cancel')"
         >
           Cancel
         </button>
 
         <button
+          v-if="deleteLabel"
+          type="button"
+          class="btn btn-ghost btn-sm wiki-delete"
+          :disabled="publishing || deleting || uploading"
+          @click="emit('delete')"
+        >
+          {{ deleting ? 'Deleting…' : deleteLabel }}
+        </button>
+
+        <button
           ref="publishButtonRef"
           type="button"
           class="btn btn-primary btn-sm wiki-publish"
-          :disabled="!canPublish || publishing"
+          :disabled="!canSave"
           :aria-haspopup="inline && !immediatePublish ? 'dialog' : undefined"
           :aria-expanded="inline && !immediatePublish ? summaryOpen : undefined"
           @click="onPublishClick"
@@ -1063,7 +1072,7 @@ onUnmounted(() => {
           <button
             type="button"
             class="btn btn-primary btn-sm wiki-publish"
-            :disabled="!canPublish || publishing"
+            :disabled="!canSave"
             @click="onPublish"
           >
             {{ publishLabel }}
@@ -1071,54 +1080,6 @@ onUnmounted(() => {
         </div>
       </div>
     </header>
-
-    <div class="wiki-editor-tools-shell">
-      <WikiEditorTools
-        :active="active"
-        :can-undo="canUndo"
-        :can-redo="canRedo"
-        :uploading="uploading"
-        :can-subheader-links="canEditSubheader"
-        :image-mode="imageMode"
-        @select="onToolSelect"
-        @undo="undo"
-        @redo="redo"
-      />
-      <div
-        v-if="approvedThumbs.length"
-        class="wiki-editor-approved-strip"
-        aria-label="Approved photos"
-      >
-        <span class="wiki-editor-approved-label">Approved photos</span>
-        <button
-          v-for="item in approvedThumbs"
-          :key="item.imageCid"
-          type="button"
-          class="wiki-editor-approved-thumb"
-          :title="item.alt"
-          @click="insertApprovedImage(item)"
-        >
-          <img v-if="item.src" :src="item.src" :alt="item.alt" loading="lazy" />
-          <span v-else class="wiki-editor-approved-fallback">{{ item.alt }}</span>
-        </button>
-      </div>
-      <div
-        v-if="uploading && uploadProgress"
-        class="wiki-editor-upload-status"
-        role="status"
-        aria-live="polite"
-      >
-        <span class="wiki-editor-upload-spinner" aria-hidden="true" />
-        <span class="wiki-editor-upload-status-text">
-          Uploading
-          <template v-if="uploadProgress.total > 1">
-            {{ uploadProgress.current }} of {{ uploadProgress.total }}
-          </template>
-          <span class="wiki-editor-upload-status-name">{{ uploadProgress.name }}</span>
-        </span>
-      </div>
-      <p v-if="uploadError" class="wiki-editor-upload-error" role="alert">{{ uploadError }}</p>
-    </div>
 
     <div class="wiki-editor-body">
       <nav v-if="!inline" class="wiki-editor-tabs" aria-label="Namespaces">
@@ -1209,6 +1170,55 @@ onUnmounted(() => {
             Discard
           </button>
         </div>
+      </div>
+
+      <div class="wiki-editor-tools-shell">
+        <WikiEditorTools
+          :active="active"
+          :can-undo="canUndo"
+          :can-redo="canRedo"
+          :uploading="uploading"
+          :disabled="publishing || deleting"
+          :can-subheader-links="canEditSubheader"
+          :image-mode="imageMode"
+          @select="onToolSelect"
+          @undo="undo"
+          @redo="redo"
+        />
+        <div
+          v-if="approvedThumbs.length"
+          class="wiki-editor-approved-strip"
+          aria-label="Approved photos"
+        >
+          <span class="wiki-editor-approved-label">Approved photos</span>
+          <button
+            v-for="item in approvedThumbs"
+            :key="item.imageCid"
+            type="button"
+            class="wiki-editor-approved-thumb"
+            :title="item.alt"
+            @click="insertApprovedImage(item)"
+          >
+            <img v-if="item.src" :src="item.src" :alt="item.alt" loading="lazy" />
+            <span v-else class="wiki-editor-approved-fallback">{{ item.alt }}</span>
+          </button>
+        </div>
+        <div
+          v-if="uploading && uploadProgress"
+          class="wiki-editor-upload-status"
+          role="status"
+          aria-live="polite"
+        >
+          <span class="wiki-editor-upload-spinner" aria-hidden="true" />
+          <span class="wiki-editor-upload-status-text">
+            Uploading
+            <template v-if="uploadProgress.total > 1">
+              {{ uploadProgress.current }} of {{ uploadProgress.total }}
+            </template>
+            <span class="wiki-editor-upload-status-name">{{ uploadProgress.name }}</span>
+          </span>
+        </div>
+        <p v-if="uploadError" class="wiki-editor-upload-error" role="alert">{{ uploadError }}</p>
       </div>
 
       <div
@@ -1305,10 +1315,8 @@ onUnmounted(() => {
 
 <style scoped>
 .wiki-editor {
-  --pw-toolbar-height: 3rem;
   overflow: hidden;
   padding: 0;
-  padding-bottom: 0;
 }
 
 .wiki-editor-bar {
@@ -1397,6 +1405,10 @@ onUnmounted(() => {
   font-weight: 700;
 }
 
+.wiki-delete {
+  color: var(--pckt-danger);
+}
+
 .wiki-post-bluesky {
   display: inline-flex;
   align-items: center;
@@ -1416,10 +1428,11 @@ onUnmounted(() => {
 }
 
 .wiki-editor-tools-shell {
-  position: sticky;
-  top: 3.5rem;
-  z-index: 4;
-  border-bottom: 1px solid var(--pckt-border);
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--pckt-border);
+  border-radius: var(--pckt-radius-btn);
   background: var(--pckt-bg-elevated);
 }
 
@@ -1820,7 +1833,6 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
-/* Inline edit: match read-page layout; float chrome so content doesn’t shift. */
 .wiki-editor--inline {
   position: relative;
   overflow: visible;
@@ -1830,20 +1842,13 @@ onUnmounted(() => {
 }
 
 .wiki-editor--inline .wiki-editor-bar {
-  position: absolute;
-  top: -0.25rem;
-  right: 0;
-  left: auto;
+  position: relative;
   z-index: 30;
-  flex-wrap: nowrap;
   gap: 0.5rem;
-  width: max-content;
-  max-width: min(100%, 28rem);
-  padding: 0.35rem;
+  margin-bottom: 1rem;
+  padding: 0.5rem 0.75rem;
   border: 1px solid var(--pckt-border);
   border-radius: var(--pckt-radius-btn);
-  background: var(--pckt-bg-elevated);
-  box-shadow: 0 8px 24px rgba(17, 24, 39, 0.14);
 }
 
 .wiki-editor-inline-label {
@@ -1856,22 +1861,6 @@ onUnmounted(() => {
   letter-spacing: 0.06em;
   color: var(--pckt-text-muted);
   white-space: nowrap;
-}
-
-.wiki-editor--inline .wiki-editor-tools-shell {
-  position: fixed;
-  top: auto;
-  right: auto;
-  left: 50%;
-  bottom: 5rem;
-  z-index: 170;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: calc(100vw - 2rem);
-  border: 1px solid var(--pckt-border);
-  border-radius: var(--pckt-radius-btn);
-  background: var(--pckt-bg-elevated);
-  box-shadow: 0 8px 24px rgba(17, 24, 39, 0.14);
 }
 
 /* Summary popover: anchored under the bar's Save button, so it never
@@ -1909,7 +1898,6 @@ onUnmounted(() => {
 .wiki-editor--inline .wiki-editor-title {
   margin: 0 0 0.75rem;
   padding: 0;
-  padding-right: min(14rem, 42%);
   border-bottom: none;
   font-size: clamp(1.75rem, 4vw, 2.25rem);
   font-weight: 900;
@@ -1978,27 +1966,6 @@ onUnmounted(() => {
 }
 
 @media (max-width: 768px) {
-  .wiki-editor {
-    /* Room for the bottom tool strip above the keyboard */
-    padding-bottom: calc(var(--pw-toolbar-height) + var(--wiki-keyboard-inset, 0px) + 0.5rem);
-  }
-
-  .wiki-editor-bar {
-    top: 0;
-  }
-
-  .wiki-editor-tools-shell {
-    position: fixed;
-    left: 0;
-    right: 0;
-    top: auto;
-    bottom: var(--wiki-keyboard-inset, 0px);
-    z-index: 40;
-    border-top: 1px solid var(--pckt-border);
-    border-bottom: none;
-    box-shadow: 0 -6px 20px color-mix(in srgb, var(--pckt-text) 8%, transparent);
-  }
-
   .wiki-save-label {
     display: none;
   }
@@ -2020,40 +1987,6 @@ onUnmounted(() => {
 
   .wiki-editor-footer {
     padding: 1rem 1rem 1.5rem;
-  }
-
-  .wiki-editor--inline {
-    padding-bottom: calc(var(--pw-toolbar-height) + var(--wiki-keyboard-inset, 0px) + 0.5rem);
-  }
-
-  .wiki-editor--inline .wiki-editor-bar {
-    position: sticky;
-    top: 0;
-    left: 0;
-    right: 0;
-    width: 100%;
-    max-width: none;
-    border-radius: var(--pckt-radius-btn);
-  }
-
-  .wiki-editor--inline .wiki-editor-tools-shell {
-    position: fixed;
-    top: auto;
-    left: 0;
-    right: 0;
-    bottom: var(--wiki-keyboard-inset, 0px);
-    transform: none;
-    width: auto;
-    max-width: none;
-    border-radius: 0;
-  }
-
-  .wiki-editor--inline .wiki-editor-body {
-    padding: 0.75rem 0 0;
-  }
-
-  .wiki-editor--inline .wiki-editor-title {
-    padding-right: 0;
   }
 
   .wiki-editor--inline .wiki-editor-silkdown :deep(.cm-content) {

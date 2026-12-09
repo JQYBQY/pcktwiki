@@ -1328,12 +1328,12 @@ export const useLichenStore = defineStore('lichen', () => {
 
   async function removeNote(agent: Agent, note: LichenNoteWithContent): Promise<void> {
     assertCanEdit()
-    const revisionUris = revisions.value
-      .filter((item) => item.noteRef === note.uri)
-      .map((item) => item.uri)
-    await deleteNoteWithRevisions(agent, note.uri, revisionUris, wikiRepoDid())
+    if (currentWiki.value?.uri !== note.wikiRef) throw new Error('This page belongs to another wiki.')
+    await deleteNoteWithRevisions(agent, note.uri, wikiRepoDid())
+    if (currentWiki.value?.uri !== note.wikiRef) return
     notes.value = notes.value.filter((item) => item.uri !== note.uri)
     revisions.value = revisions.value.filter((item) => item.noteRef !== note.uri)
+    persistCurrentWikiContentCache()
   }
 
   /**
@@ -1735,22 +1735,24 @@ export const useLichenStore = defineStore('lichen', () => {
     agent: Agent,
     headerLinks: LichenWikiRecord['headerLinks'],
   ): Promise<void> {
-    if (!currentWiki.value) throw new Error('No wiki selected')
+    const target = currentWiki.value
+    if (!target) throw new Error('No wiki selected')
     const links = headerLinks ?? []
-    await updateWikiHeaderLinks(agent, currentWiki.value, links)
-    currentWiki.value.headerLinks = links.length ? links : undefined
+    await updateWikiHeaderLinks(agent, target, links)
+    if (currentWiki.value !== target) return
+    target.headerLinks = links.length ? links : undefined
 
     const handle = ownerHandle.value
     if (handle) {
-      const cached = getPublicWikiCache(handle, currentWiki.value.slug, Number.POSITIVE_INFINITY)
+      const cached = getPublicWikiCache(handle, target.slug, Number.POSITIVE_INFINITY)
       if (cached?.wiki) {
         setPublicWikiCache({
           ...cached,
-          wiki: { ...cached.wiki, headerLinks: currentWiki.value.headerLinks },
+          wiki: { ...cached.wiki, headerLinks: target.headerLinks },
           fetchedAt: Date.now(),
         })
       } else {
-        clearPublicWikiCache(handle, currentWiki.value.slug)
+        clearPublicWikiCache(handle, target.slug)
       }
     }
   }
@@ -1759,22 +1761,24 @@ export const useLichenStore = defineStore('lichen', () => {
     agent: Agent,
     navbarLinks: LichenWikiRecord['navbarLinks'],
   ): Promise<void> {
-    if (!currentWiki.value) throw new Error('No wiki selected')
+    const target = currentWiki.value
+    if (!target) throw new Error('No wiki selected')
     const links = navbarLinks ?? []
-    await updateWikiNavbarLinks(agent, currentWiki.value, links)
-    currentWiki.value.navbarLinks = links.length ? links : undefined
+    await updateWikiNavbarLinks(agent, target, links)
+    if (currentWiki.value !== target) return
+    target.navbarLinks = links.length ? links : undefined
 
     const handle = ownerHandle.value
     if (handle) {
-      const cached = getPublicWikiCache(handle, currentWiki.value.slug, Number.POSITIVE_INFINITY)
+      const cached = getPublicWikiCache(handle, target.slug, Number.POSITIVE_INFINITY)
       if (cached?.wiki) {
         setPublicWikiCache({
           ...cached,
-          wiki: { ...cached.wiki, navbarLinks: currentWiki.value.navbarLinks },
+          wiki: { ...cached.wiki, navbarLinks: target.navbarLinks },
           fetchedAt: Date.now(),
         })
       } else {
-        clearPublicWikiCache(handle, currentWiki.value.slug)
+        clearPublicWikiCache(handle, target.slug)
       }
     }
   }

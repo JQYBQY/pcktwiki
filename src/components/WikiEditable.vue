@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useWikiEditMode, type WikiEditTarget } from '@/composables/useWikiEditMode'
 
 const props = withDefaults(
@@ -24,15 +24,18 @@ const props = withDefaults(
 
 const editMode = useWikiEditMode()
 
-const enabled = computed(
-  () => editMode.active.value && props.allowed !== false && !isEditing.value,
-)
-
+const canOpen = computed(() => editMode.active.value && props.allowed !== false)
 const isEditing = computed(
-  () =>
-    (props.autoOpen && editMode.active.value && props.allowed !== false) ||
-    editMode.openTarget.value === props.target,
+  () => canOpen.value && (props.autoOpen || editMode.openTarget.value === props.target),
 )
+const enabled = computed(() => canOpen.value && !isEditing.value)
+
+// Keep a draft registered with Save when the user switches to another field.
+const opened = ref(false)
+watch([canOpen, isEditing], ([allowed, editing]) => {
+  if (!allowed) opened.value = false
+  else if (editing) opened.value = true
+}, { immediate: true, flush: 'sync' })
 
 function onClick(event: MouseEvent) {
   if (!enabled.value) return
@@ -55,18 +58,19 @@ function onClick(event: MouseEvent) {
     :role="enabled ? 'button' : undefined"
     :aria-label="enabled ? label ?? `Edit ${target}` : undefined"
     @click.capture="onClick"
-    @keydown.enter.prevent="enabled && editMode.open(target)"
-    @keydown.space.prevent="enabled && editMode.open(target)"
+    @keydown.enter.self.prevent="enabled && editMode.open(target)"
+    @keydown.space.self.prevent="enabled && editMode.open(target)"
   >
     <div
-      v-if="isEditing"
+      v-if="opened"
+      v-show="isEditing"
       class="wiki-editable-editor"
       :class="{ 'wiki-editable-editor--seamless': seamless }"
       @click.stop
     >
       <slot name="editor" />
     </div>
-    <template v-else>
+    <template v-if="!isEditing">
       <slot />
     </template>
   </div>
