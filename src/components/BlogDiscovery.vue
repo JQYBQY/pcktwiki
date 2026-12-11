@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
 import { parseAtRecordUri } from '@pocket-app/atproto'
 import {
   discoverBlogPosts, documentUrl, followPublication, listPublicationFollows,
@@ -10,7 +10,7 @@ import { getRepoReadAgent } from '@/lib/atproto/pds'
 import { runSettledWithConcurrency } from '@/lib/concurrency'
 import { useAuthStore } from '@/stores/auth'
 
-const props = defineProps<{ mode: 'preview' | 'discover' | 'following' }>()
+const props = defineProps<{ mode: 'discover' | 'following' }>()
 const auth = useAuthStore()
 const search = ref('')
 const pcktOnly = ref(false)
@@ -21,7 +21,6 @@ const loading = ref(false)
 const busy = ref('')
 const error = ref('')
 const actionError = ref('')
-const visiblePosts = computed(() => props.mode === 'preview' ? posts.value.slice(0, 3) : posts.value)
 let request: AbortController | undefined
 let run = 0
 
@@ -37,8 +36,8 @@ async function load() {
   try {
     if (mode !== 'following') {
       const result = await discoverBlogPosts({
-        query: mode === 'discover' ? search.value.trim() : '',
-        platform: mode === 'discover' && pcktOnly.value ? 'pckt' : undefined,
+        query: search.value.trim(),
+        platform: pcktOnly.value ? 'pckt' : undefined,
         signal,
       })
       if (id === run) posts.value = result
@@ -156,10 +155,12 @@ async function toggleFollow(post: IndexedBlogPost) {
 <template>
   <section class="blog-discovery" aria-labelledby="blog-discovery-title">
     <div class="blog-toolbar">
-      <h2 id="blog-discovery-title">{{ mode === 'following' ? 'Blogs you follow' : 'From the blogs' }}</h2>
-      <RouterLink v-if="mode === 'preview'" :to="{ name: 'browse-wikis', query: { tab: 'blogs' } }">Explore blogs →</RouterLink>
-      <RouterLink v-else class="btn btn-primary btn-sm" :to="{ name: 'write-blog' }">Write a post</RouterLink>
+      <h2 id="blog-discovery-title">{{ mode === 'following' ? 'Blogs you follow' : 'Explore public blogs' }}</h2>
+      <RouterLink class="btn btn-primary btn-sm" :to="{ name: 'write-blog' }">Write a post</RouterLink>
     </div>
+    <p v-if="mode === 'discover'" class="blog-guide muted">
+      Browse recommendations from public blogs across the AT Protocol, or search for a topic.
+    </p>
     <form v-if="mode === 'discover'" class="blog-search" role="search" @submit.prevent="load">
       <input v-model="search" class="input" type="search" aria-label="Search blog posts" placeholder="Search blog posts" maxlength="200" />
       <button class="btn btn-secondary btn-sm" type="submit">Search</button>
@@ -170,11 +171,11 @@ async function toggleFollow(post: IndexedBlogPost) {
     <p v-else-if="loading" class="muted" role="status">Loading blog posts…</p>
     <p v-if="error" class="muted" role="status">{{ error }} <button class="btn btn-secondary btn-sm" type="button" @click="load">Retry</button></p>
     <p v-if="actionError" class="error-text" role="alert">{{ actionError }}</p>
-    <p v-if="!loading && !error && !visiblePosts.length && (mode !== 'following' || auth.agent)" class="muted">
+    <p v-if="!loading && !error && !posts.length && (mode !== 'following' || auth.agent)" class="muted">
       {{ mode === 'following' ? 'No recent posts from your followed blogs.' : 'No blog posts found.' }}
     </p>
-    <ul v-if="visiblePosts.length" class="blog-posts">
-      <li v-for="post in visiblePosts" :key="post.uri" class="blog-post">
+    <ul v-if="posts.length" class="blog-posts">
+      <li v-for="post in posts" :key="post.uri" class="blog-post">
         <img v-if="post.coverImage" :src="post.coverImage" alt="" loading="lazy" class="blog-cover" />
         <div class="blog-post-body">
           <div class="blog-meta">
@@ -206,6 +207,7 @@ async function toggleFollow(post: IndexedBlogPost) {
   margin: 0;
   font: 700 1.55rem var(--pckt-font-content);
 }
+.blog-guide { margin: 0 0 1rem; font-size: 0.875rem; }
 .blog-search { margin-bottom: 1rem; }
 .blog-search .input { flex: 1 1 12rem; min-width: 0; }
 .blog-source { color: var(--pckt-text-muted); font: 0.85rem var(--pckt-font-ui); }

@@ -84,6 +84,12 @@ function isCustomWikiHost(host: string): boolean {
   return host.includes('.')
 }
 
+/** The verified handle lookup starts with the custom host, without `www`. */
+export function customWikiHandle(hostname: string): string | null {
+  const host = hostname.toLowerCase().replace(/^www\./, '')
+  return isCustomWikiHost(host) ? host : null
+}
+
 /**
  * The `/by/...` path for one handle host, or `null` when the path is an app
  * route or already canonical.
@@ -118,9 +124,9 @@ export function resolveHostRedirect(hostname: string, pathname: string): string 
     return rewriteForHandle(label, pathname)
   }
 
-  // `www.joyboy.wiki` and `joyboy.wiki` are the same handle.
-  const handleHost = host.startsWith('www.') ? host.slice(4) : host
-  if (!isCustomWikiHost(handleHost)) return null
+  // The router serves the custom-domain homepage directly. Only rewrite deep links.
+  const handleHost = customWikiHandle(host)
+  if (!handleHost || !pathname || pathname === '/') return null
   return rewriteForHandle(handleHost, pathname)
 }
 

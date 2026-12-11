@@ -122,6 +122,15 @@ export async function mockServices(browser: Browser, appUrl: string, options: {
         return json({ repos: [] })
       case 'constellation.microcosm.blue':
         return json({ links: {}, records: [], total: 0 })
+      case 'api.pub-search.waow.tech':
+        return json({ results: [{
+          uri: `at://did:plc:cccccccccccccccccccccccc/site.standard.document/${postKey}`,
+          title: 'Notes from the trail',
+          publicationName: 'Summit Letters',
+          platform: 'leaflet',
+          url: 'https://summit.example/notes-from-the-trail',
+          createdAt,
+        }] })
       case 'api.tangled.org':
         if (url.searchParams.get('q') === 'trail') {
           searchTimes.push(Date.now())

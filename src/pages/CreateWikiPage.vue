@@ -3,8 +3,6 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
-import { defaultHomeContent } from '@/lib/lichen/default-home'
-import { renderMarkdown } from '@/lib/markdown'
 import { useCreateWiki } from '@/composables/useCreateWiki'
 import WikiCreateFields from '@/components/WikiCreateFields.vue'
 
@@ -79,23 +77,51 @@ const STARTERS: Record<StarterId, Array<{ slug: string; title: string; body: str
 }
 
 const STARTER_OPTIONS = ([
-  { id: 'blank', label: 'Blank', example: 'My Wiki' },
-  { id: 'fiction', label: 'Fiction world', example: 'The Lantern Atlas' },
-  { id: 'community', label: 'Community', example: 'Neighborhood Club' },
-  { id: 'fan', label: 'Fan wiki', example: 'The Signal Archive' },
-] as const).map((option) => {
-  const pages = STARTERS[option.id]
-  const preview = option.id === 'community' ? pages[1] : pages[0]
-  // Use the starter text itself so changes to a template show up in its example.
-  const blocks = (preview?.body ?? defaultHomeContent(option.example)).split('\n\n').slice(0, 4)
-  if (option.id === 'blank' && blocks[3]) blocks[3] = blocks[3].split('\n')[0]
-  return {
-    ...option,
-    pages: ['Home', ...pages.map((page) => page.title)],
-    openPage: preview?.title ?? 'Home',
-    html: renderMarkdown(blocks.join('\n\n')),
-  }
-})
+  {
+    id: 'blank',
+    label: 'Blank',
+    description: 'Start with one page for notes, docs, or a structure of your own.',
+    example: 'Project Notes',
+    preview: 'Home',
+    entries: [],
+  },
+  {
+    id: 'fiction',
+    label: 'Fiction world',
+    description: 'Build an original world for a story, game, or tabletop campaign.',
+    example: 'The Lantern Atlas',
+    preview: 'Timeline',
+    entries: [
+      { label: 'Year 0', title: 'The lantern goes dark' },
+      { label: 'Year 12', title: 'The first voyage' },
+    ],
+  },
+  {
+    id: 'community',
+    label: 'Community',
+    description: 'Help a club, team, or group share its rules and updates.',
+    example: 'The Trail Club',
+    preview: 'Club handbook',
+    entries: [
+      { label: 'Rules', title: 'Trail etiquette' },
+      { label: 'News', title: 'Saturday hike' },
+    ],
+  },
+  {
+    id: 'fan',
+    label: 'Fan wiki',
+    description: 'Catalog episodes, cast, and lore for a series or game you follow.',
+    example: 'The Signal Archive',
+    preview: 'Episodes',
+    entries: [
+      { label: '01', title: 'First Contact' },
+      { label: '02', title: 'Lost Frequency' },
+    ],
+  },
+] as const).map((option) => ({
+  ...option,
+  pages: ['Home', ...STARTERS[option.id].map((page) => page.title)],
+}))
 
 async function createWiki() {
   if (busy.value) return
@@ -194,6 +220,7 @@ async function importWiki(event: Event) {
 
         <fieldset class="starter-field" :disabled="busy" @keydown.stop>
           <legend class="label">Start from</legend>
+          <p class="starter-guide">Pick the starter pages that fit your wiki. Each card shows an example of how you could use them.</p>
           <div class="starter-grid">
             <div v-for="option in STARTER_OPTIONS" :key="option.id" class="starter-card">
               <div class="starter-choice">
@@ -203,24 +230,28 @@ async function importWiki(event: Event) {
                   type="radio"
                   name="starter"
                   :value="option.id"
-                  :aria-describedby="`starter-${option.id}-pages`"
+                  :aria-describedby="`starter-${option.id}-purpose starter-${option.id}-pages`"
                 />
                 <label :for="`starter-${option.id}`">{{ option.label }}</label>
               </div>
-              <div class="starter-example" inert aria-hidden="true">
-                <div class="starter-example-title">{{ option.example }}</div>
-                <div class="starter-example-layout">
-                  <ul class="starter-example-nav">
-                    <li
-                      v-for="page in option.pages"
-                      :key="page"
-                      :class="{ 'starter-example-current': page === option.openPage }"
-                    >{{ page }}</li>
-                  </ul>
-                  <div class="starter-example-article" v-html="option.html" />
+              <p :id="`starter-${option.id}-purpose`" class="starter-purpose">{{ option.description }}</p>
+              <div class="starter-example" :data-starter="option.id" aria-hidden="true">
+                <div class="starter-example-heading">
+                  <span>{{ option.example }}</span>
+                  <strong>{{ option.preview }}</strong>
                 </div>
+                <ul v-if="option.entries.length" class="starter-example-entries">
+                  <li v-for="entry in option.entries" :key="entry.label">
+                    <span>{{ entry.label }}</span>
+                    <strong>{{ entry.title }}</strong>
+                  </li>
+                </ul>
+                <p v-else class="starter-example-note">Ideas, links, and things to remember.</p>
               </div>
-              <p :id="`starter-${option.id}-pages`" class="starter-pages">{{ option.pages.join(' · ') }}</p>
+              <p :id="`starter-${option.id}-pages`" class="starter-pages">
+                <strong>Starter pages</strong>
+                {{ option.pages.join(' · ') }}
+              </p>
             </div>
           </div>
         </fieldset>
@@ -349,8 +380,15 @@ async function importWiki(event: Event) {
 }
 
 .starter-field legend {
-  margin-bottom: 0.5rem;
+  margin-bottom: 0.25rem;
   padding: 0;
+}
+
+.starter-guide {
+  margin: 0 0 0.75rem;
+  color: var(--pckt-text-muted);
+  font-size: 0.875rem;
+  line-height: 1.45;
 }
 
 .starter-grid {
@@ -362,8 +400,8 @@ async function importWiki(event: Event) {
 .starter-card {
   position: relative;
   display: grid;
-  grid-template-rows: auto 1fr auto;
-  gap: 0.6rem;
+  grid-template-rows: auto auto 1fr auto;
+  gap: 0.65rem;
   min-width: 0;
   padding: 0.65rem;
   border: 1px solid var(--pckt-border);
@@ -406,73 +444,127 @@ async function importWiki(event: Event) {
   cursor: default;
 }
 
-.starter-example {
-  overflow: hidden;
-  border: 1px solid var(--pckt-border);
-  border-radius: 0.375rem;
-  background: var(--pckt-bg-elevated);
-}
-
-.starter-example-title {
-  padding: 0.4rem 0.55rem;
-  border-bottom: 1px solid var(--pckt-border);
-  font: 700 0.875rem/1.3 var(--pckt-font-content);
-}
-
-.starter-example-layout {
-  display: grid;
-  grid-template-columns: minmax(3.75rem, 30%) minmax(0, 1fr);
-  min-height: 7rem;
-}
-
-.starter-example-nav {
+.starter-purpose {
+  min-height: 4.35em;
   margin: 0;
-  padding: 0.4rem 0.25rem;
-  border-right: 1px solid var(--pckt-border);
-  background: var(--pckt-bg-muted);
-  list-style: none;
   color: var(--pckt-text-muted);
-  font-size: 0.625rem;
+  font-size: 0.8125rem;
+  line-height: 1.45;
 }
 
-.starter-example-nav li {
-  padding: 0.2rem;
-}
-
-.starter-example-current {
-  border-radius: 0.25rem;
-  background: var(--pckt-accent-soft);
-  color: var(--pckt-text);
-  font-weight: 700;
-}
-
-.starter-example-article {
-  padding: 0.45rem;
-  font: 0.6875rem/1.4 var(--pckt-font-content);
+.starter-example {
+  --starter-ink: var(--pckt-text-muted);
+  display: grid;
+  align-content: start;
+  gap: 0.65rem;
+  min-height: 9.75rem;
+  padding: 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--starter-ink) 24%, var(--pckt-border));
+  border-radius: var(--pckt-radius-sm);
+  background: color-mix(in srgb, var(--starter-ink) 8%, var(--pckt-bg-elevated));
   overflow-wrap: anywhere;
 }
 
-.starter-example-article :deep(h1) {
-  margin: 0 0 0.3rem;
-  font-size: 0.875rem;
-  line-height: 1.2;
+.starter-example[data-starter='blank'] {
+  align-content: center;
+  border-style: dashed;
+  background: var(--pckt-bg-elevated);
 }
 
-.starter-example-article :deep(h2) {
-  margin: 0.4rem 0 0.2rem;
+.starter-example[data-starter='fiction'] {
+  --starter-ink: var(--pckt-blue);
+}
+
+.starter-example[data-starter='community'] {
+  --starter-ink: var(--pckt-green);
+}
+
+.starter-example[data-starter='fan'] {
+  --starter-ink: var(--pckt-red);
+}
+
+.starter-example-heading {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.starter-example-heading span,
+.starter-example-entries span {
+  color: var(--pckt-text-muted);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.starter-example-heading strong {
+  font: 700 1rem/1.2 var(--pckt-font-content);
+}
+
+.starter-example-entries {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.starter-example-entries li {
+  display: grid;
+  align-content: start;
+  gap: 0.13rem;
+  min-width: 0;
   font-size: 0.75rem;
-  line-height: 1.2;
+  line-height: 1.3;
 }
 
-.starter-example-article :deep(p),
-.starter-example-article :deep(ul),
-.starter-example-article :deep(ol) {
-  margin: 0 0 0.3rem;
+[data-starter='fiction'] .starter-example-entries {
+  gap: 0;
 }
 
-.starter-example-article :deep(ul),
-.starter-example-article :deep(ol) {
-  padding-left: 1rem;
+[data-starter='fiction'] li {
+  position: relative;
+  border-inline-start: 1px solid var(--starter-ink);
+  padding: 0 0 0.4rem 0.65rem;
+}
+
+[data-starter='fiction'] li::before {
+  position: absolute;
+  inset: 0.25rem auto auto -0.22rem;
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 50%;
+  background: var(--starter-ink);
+  content: '';
+}
+
+[data-starter='community'] .starter-example-entries {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+[data-starter='community'] li,
+[data-starter='fan'] li {
+  padding: 0.4rem;
+  border-radius: 0.3rem;
+  background: var(--pckt-bg-elevated);
+}
+
+[data-starter='fan'] li {
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  align-items: center;
+  column-gap: 0.45rem;
+}
+
+[data-starter='fan'] li span {
+  padding: 0.2rem 0;
+  border-radius: 0.2rem;
+  background: color-mix(in srgb, var(--starter-ink) 13%, var(--pckt-bg-elevated));
+  text-align: center;
+}
+
+.starter-example-note {
+  margin: 0;
+  color: var(--pckt-text-muted);
+  font-size: 0.75rem;
 }
 
 .starter-pages {
@@ -480,6 +572,12 @@ async function importWiki(event: Event) {
   color: var(--pckt-text-muted);
   font-size: 0.75rem;
   line-height: 1.35;
+}
+
+.starter-pages strong {
+  display: block;
+  margin-bottom: 0.15rem;
+  color: var(--pckt-text);
 }
 
 @media (max-width: 960px) {
@@ -491,6 +589,10 @@ async function importWiki(event: Event) {
 @media (max-width: 520px) {
   .starter-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .starter-purpose {
+    min-height: 0;
   }
 }
 

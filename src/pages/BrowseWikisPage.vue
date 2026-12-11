@@ -2,9 +2,6 @@
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import WikiAvatar from '@/components/WikiAvatar.vue'
-import GuestFeedList from '@/components/guest-feed/GuestFeedList.vue'
-import { useGuestFeed } from '@/composables/useGuestFeed'
-import GlobalWikiSearch from '@/components/GlobalWikiSearch.vue'
 import { wikiPath } from '@/data/featured-wikis'
 import { useFeaturedWikis } from '@/composables/useFeaturedWikis'
 import { useWatchlist } from '@/composables/useWatchlist'
@@ -20,16 +17,10 @@ import { listBookmarks } from '@/lib/lichen/bookmarks'
 import { remixWiki } from '@/lib/lichen/fork-wiki'
 import { useAuthStore } from '@/stores/auth'
 
-/**
- * Explore — the discovery page, modeled on pckt.blog's explore view:
- * a rotating "Wiki of the day" hero, the live community feed, and a
- * right rail of ways in (hot, fresh, subscribed, starred).
- */
-
 type ExploreChip = 'explore' | 'hot' | 'fresh' | 'featured' | 'blogs' | 'following'
 const BlogDiscovery = defineAsyncComponent(() => import('@/components/BlogDiscovery.vue'))
 
-const { stats, sortedWikis } = useFeaturedWikis()
+const { sortedWikis } = useFeaturedWikis()
 const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
@@ -39,7 +30,6 @@ const chip = computed<ExploreChip>(() =>
 const blogTab = computed(() => chip.value === 'blogs' || chip.value === 'following')
 const visibleCount = ref(18)
 
-const guestFeed = useGuestFeed()
 const { wikis: subscribedWikis, sync: syncWatchlist } = useWatchlist()
 
 const directWikis = ref<DirectoryWiki[]>(getCachedWikiDirectory() ?? [])
@@ -55,11 +45,6 @@ const remixing = ref('')
 const remixDone = ref('')
 const remixError = ref('')
 const starred = ref<Array<{ uri: string; wikiRef: string }>>([])
-
-const today = new Date().toLocaleDateString(undefined, {
-  month: 'long',
-  day: 'numeric',
-})
 
 void syncWatchlist()
 watch(() => auth.agent, async (agent) => {
@@ -116,10 +101,12 @@ const dayIndex = computed(() => {
 })
 
 const wikiOfTheDay = computed(() => {
-  const pool = sortedWikis.value
-  if (!pool.length) return null
+  const withArticles = sortedWikis.value.filter((wiki) => wiki.noteCount > 0)
+  const pool = withArticles.length ? withArticles : sortedWikis.value
   return pool[dayIndex.value % pool.length] ?? null
 })
+const showDailyPick = computed(() => chip.value === 'explore' && !!wikiOfTheDay.value)
+const showRail = computed(() => !blogTab.value && (showDailyPick.value || !!subscribedWikis.value.length || !!starred.value.length))
 
 const dailyIntro = computed(() => {
   const wiki = wikiOfTheDay.value
@@ -128,36 +115,17 @@ const dailyIntro = computed(() => {
   return sentences[0] ?? wiki.description
 })
 
-/* --------------------------------- Counts --------------------------------- */
-
-const hotCount = computed(
-  () =>
-    directory.value.filter((wiki) => {
-      const at = wikiActivity(wiki)
-      return !!at && Date.now() - Date.parse(at) < 7 * 86_400_000
-    }).length,
-)
-
-const freshCount = computed(
-  () =>
-    directory.value.filter((wiki) => {
-      if (!wiki.createdAt) return false
-      return Date.now() - Date.parse(wiki.createdAt) < 30 * 86_400_000
-    }).length,
-)
-
-const CHIPS: Array<{ id: ExploreChip; label: string; icon: string; count: () => number }> = [
-  { id: 'explore', label: 'Explore', icon: '✳', count: () => directory.value.length },
-  { id: 'hot', label: 'Hot', icon: '🔥', count: () => hotCount.value },
-  { id: 'fresh', label: 'Fresh', icon: '✦', count: () => freshCount.value },
-  { id: 'featured', label: 'Featured', icon: '⭐', count: () => sortedWikis.value.length },
-  { id: 'blogs', label: 'Blogs', icon: '✎', count: () => 0 },
-  { id: 'following', label: 'Following', icon: '＋', count: () => 0 },
+const CHIPS: Array<{ id: ExploreChip; label: string }> = [
+  { id: 'explore', label: 'All wikis' },
+  { id: 'hot', label: 'Active' },
+  { id: 'fresh', label: 'New' },
+  { id: 'featured', label: 'Featured' },
+  { id: 'blogs', label: 'Blogs' },
+  { id: 'following', label: 'Following blogs' },
 ]
 
 watch(chip, (tab) => {
   visibleCount.value = 18
-  if (tab === 'explore') void guestFeed.load()
   if (!blogTab.value && tab !== 'featured' && !directoryRequested) {
     directoryRequested = true
     void loadLiveDirectory()
@@ -283,7 +251,14 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
 
 <template>
   <div class="explore">
-    <div class="explore-inner">
+    <div class="explore-inner" :class="{ 'has-rail': showRail }">
+      <header class="explore-heading">
+        <h1>Explore</h1>
+        <div class="explore-actions">
+          <RouterLink to="/learn" class="btn btn-ghost btn-sm">Recent wiki edits</RouterLink>
+          <RouterLink to="/wiki/new" class="btn btn-primary btn-sm">Create a wiki</RouterLink>
+        </div>
+      </header>
         <nav class="explore-chip-row" aria-label="Explore sections">
           <div class="explore-chips">
             <button
@@ -295,121 +270,31 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
               :aria-pressed="chip === item.id"
               @click="selectTab(item.id)"
             >
-              <span class="explore-chip-icon" aria-hidden="true">{{ item.icon }}</span>
               {{ item.label }}
-              <span v-if="item.count()" class="explore-chip-count">{{ item.count() }}</span>
             </button>
           </div>
         </nav>
-      <GlobalWikiSearch v-if="!blogTab" class="explore-search" input-id="explore-search" />
       <div class="explore-main" data-kb-section aria-label="Explore wikis and blogs">
         <BlogDiscovery v-if="blogTab" :mode="chip === 'following' ? 'following' : 'discover'" />
         <template v-else>
 
-        <!-- Wiki of the day -->
-        <section v-if="chip === 'explore' && wikiOfTheDay" class="daily" aria-label="Wiki of the day">
-          <div class="daily-head">
-            <h1 class="daily-title">Wiki of the day</h1>
-            <span class="daily-date">{{ today }}</span>
-          </div>
-          <article
-            class="daily-card"
-            :style="{ '--daily-accent': wikiOfTheDay.accentColor }"
-          >
-            <div class="daily-banner" aria-hidden="true" />
-            <div class="daily-body">
-              <div class="daily-meta">
-                <span class="daily-wiki">
-                  <WikiAvatar
-                    :handle="wikiOfTheDay.handle"
-                    :name="wikiOfTheDay.name"
-                    :seed="wikiOfTheDay.slug"
-                    :accent-color="wikiOfTheDay.accentColor"
-                    :size="20"
-                  />
-                  Wiki
-                </span>
-                <span class="daily-updated">
-                  Updated {{ relativeTime(wikiOfTheDay.updatedAt) }}
-                </span>
-              </div>
-              <h2 class="daily-name">
-                <RouterLink :to="wikiPath(wikiOfTheDay.handle, wikiOfTheDay.slug)">
-                  {{ wikiOfTheDay.name }}
-                </RouterLink>
-              </h2>
-              <p class="daily-desc">
-                {{ dailyIntro || wikiOfTheDay.description }}
-              </p>
-              <div class="daily-actions">
-                <RouterLink
-                  :to="wikiPath(wikiOfTheDay.handle, wikiOfTheDay.slug)"
-                  class="btn btn-primary btn-sm"
-                >
-                  Open wiki
-                </RouterLink>
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-sm"
-                  :disabled="remixing === `${wikiOfTheDay.handle}/${wikiOfTheDay.slug}`"
-                  @click="remixFeatured(wikiOfTheDay)"
-                >
-                  {{
-                    remixing === `${wikiOfTheDay.handle}/${wikiOfTheDay.slug}`
-                      ? 'Remixing…'
-                      : 'Remix'
-                  }}
-                </button>
-                <span class="daily-stats">
-                  {{ wikiOfTheDay.noteCount }} article{{ wikiOfTheDay.noteCount === 1 ? '' : 's' }}
-                </span>
-              </div>
-            </div>
-          </article>
-        </section>
-
-        <!-- From the community -->
-        <section v-if="chip === 'explore'" class="community" aria-label="From the community">
-          <div class="section-head">
-            <h2 class="section-title">From the community</h2>
-          </div>
-          <div v-if="guestFeed.loading.value" class="muted section-loading">
-            Loading community activity…
-          </div>
-          <GuestFeedList
-            v-else-if="guestFeed.snapshot.value?.items.length"
-            :items="guestFeed.snapshot.value.items"
-            :limit="8"
-            compact
-          />
-          <p v-else class="muted">No recent community activity yet.</p>
-        </section>
-
         <!-- Directory -->
-        <section class="directory" aria-label="All wikis">
-          <div class="section-head">
-            <h2 class="section-title">
-              {{ chip === 'hot' ? 'Hot wikis' : chip === 'fresh' ? 'Fresh wikis' : chip === 'featured' ? 'Featured wikis' : 'All public wikis' }}
-            </h2>
+        <section class="directory" aria-labelledby="directory-title">
+          <h2 id="directory-title" class="section-title">
+            {{ chip === 'hot' ? 'Recently active wikis' : chip === 'fresh' ? 'New wikis' : chip === 'featured' ? 'Featured wikis' : 'All public wikis' }}
+          </h2>
+          <div class="directory-tools" role="search" aria-label="Wiki directory">
+            <input
+              v-model="search"
+              class="input directory-search"
+              type="search"
+              placeholder="Search by wiki name, author, or topic"
+              aria-label="Search the wiki directory"
+            />
+            <RouterLink :to="{ name: 'global-search', query: search.trim() ? { q: search.trim() } : {} }">
+              Search articles →
+            </RouterLink>
           </div>
-          <p v-if="!directoryLoading" class="section-sub">
-            {{
-              chip === 'hot'
-                ? 'The most active wikis on the network right now'
-                : chip === 'fresh'
-                  ? 'Newest wikis — created in the last month'
-                  : chip === 'featured'
-                    ? 'Hand-curated starting points'
-                    : 'Public Lichen wikis found on the AT Protocol network'
-            }}
-          </p>
-          <input
-            v-model="search"
-            class="input directory-search"
-            type="search"
-            placeholder="Filter by wiki, author or topic"
-            aria-label="Search the wiki directory"
-          />
           <p v-if="directoryError && chip !== 'featured'" class="muted" role="status">
             The live wiki directory could not be loaded.
             <button class="btn btn-secondary btn-sm" type="button" @click="loadLiveDirectory">Retry</button>
@@ -458,22 +343,35 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
             <button v-if="visibleCount < allWikis.length" class="btn btn-secondary btn-sm more-wikis" type="button" @click="visibleCount += 18">Show more wikis</button>
           </template>
         </section>
-        <BlogDiscovery v-if="chip === 'explore'" mode="preview" />
         </template>
       </div>
 
       <!-- Right rail -->
-      <aside class="explore-rail" aria-label="Explore shortcuts">
-        <nav class="rail-nav">
-          <button v-for="item in CHIPS" :key="item.id" type="button" class="rail-link"
-            :class="{ active: chip === item.id }" :aria-pressed="chip === item.id" @click="selectTab(item.id)">
-            <span aria-hidden="true">{{ item.icon }}</span> {{ item.label }}
-          </button>
-        </nav>
+      <aside v-if="showRail" class="explore-rail" aria-label="Featured and saved wikis">
+        <section v-if="showDailyPick && wikiOfTheDay" class="daily-card card" aria-labelledby="daily-title">
+          <h2 id="daily-title" class="rail-title">Wiki of the day</h2>
+          <RouterLink :to="wikiPath(wikiOfTheDay.handle, wikiOfTheDay.slug)" class="daily-name">
+            <WikiAvatar
+              :handle="wikiOfTheDay.handle"
+              :name="wikiOfTheDay.name"
+              :seed="wikiOfTheDay.slug"
+              :accent-color="wikiOfTheDay.accentColor"
+              :size="36"
+            />
+            {{ wikiOfTheDay.name }}
+          </RouterLink>
+          <p v-if="dailyIntro" class="daily-desc">{{ dailyIntro }}</p>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="remixing === `${wikiOfTheDay.handle}/${wikiOfTheDay.slug}`"
+            @click="remixFeatured(wikiOfTheDay)"
+          >{{ remixing === `${wikiOfTheDay.handle}/${wikiOfTheDay.slug}` ? 'Remixing…' : 'Remix' }}</button>
+        </section>
 
-        <section class="rail-box">
+        <section v-if="subscribedWikis.length" class="rail-box">
           <h3 class="rail-title">Watched wikis</h3>
-          <ul v-if="subscribedWikis.length" class="rail-list">
+          <ul class="rail-list">
             <li v-for="wiki in subscribedWikis.slice(0, 6)" :key="wiki.wikiUri">
               <RouterLink
                 :to="wikiPath(wiki.handle, wiki.wikiSlug)"
@@ -483,12 +381,11 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
               </RouterLink>
             </li>
           </ul>
-          <p v-else class="rail-empty muted">Nothing watched yet.</p>
         </section>
 
-        <section v-if="auth.agent" class="rail-box">
+        <section v-if="starred.length" class="rail-box">
           <h3 class="rail-title">Starred</h3>
-          <ul v-if="starred.length" class="rail-list">
+          <ul class="rail-list">
             <li v-for="bookmark in starred.slice(0, 6)" :key="bookmark.uri">
               <RouterLink
                 v-if="bookmarkTarget(bookmark.wikiRef)"
@@ -499,18 +396,6 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
               </RouterLink>
             </li>
           </ul>
-          <p v-else class="rail-empty muted">Bookmark wikis to find them here.</p>
-        </section>
-
-        <section class="rail-box">
-          <h3 class="rail-title">The network</h3>
-          <ul class="rail-stats">
-            <li><strong>{{ stats.wikiCount }}</strong> wikis</li>
-            <li><strong>{{ stats.noteCount }}</strong> articles</li>
-            <li><strong>{{ stats.contributorCount }}</strong> authors</li>
-          </ul>
-          <RouterLink to="/wiki/new" class="rail-item rail-item-cta">Create a wiki →</RouterLink>
-          <RouterLink :to="{ name: 'write-blog' }" class="rail-item rail-item-cta">Write a blog post →</RouterLink>
         </section>
       </aside>
     </div>
@@ -519,9 +404,9 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
 
 <style scoped>
 .explore {
-  background: #fbf4e3;
-  padding: 2rem 1.25rem 5rem;
   min-height: calc(100dvh - 3rem);
+  padding: clamp(1rem, 3vw, 2rem) clamp(0.875rem, 3vw, 1.5rem) 4rem;
+  background: #fbf4e3;
 }
 
 [data-theme='dark'] .explore {
@@ -529,13 +414,66 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
 }
 
 .explore-inner {
-  max-width: 70rem;
-  margin: 0 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(15rem, 27%, 19rem);
-  grid-template-areas: 'tabs search' 'main rail';
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'heading' 'tabs' 'main';
   gap: 1.25rem 2rem;
   align-items: start;
+  max-width: 70rem;
+  margin: 0 auto;
+}
+
+.explore-inner.has-rail {
+  grid-template-areas: 'heading' 'tabs' 'main' 'rail';
+}
+
+.explore-heading,
+.explore-actions,
+.explore-chips,
+.directory-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.explore-heading {
+  grid-area: heading;
+  justify-content: space-between;
+}
+
+.explore-heading h1,
+.section-title {
+  margin: 0;
+  font-family: var(--pckt-font-content);
+}
+
+.explore-heading h1 {
+  font-size: clamp(1.85rem, 4vw, 2.5rem);
+}
+
+.explore-chip-row {
+  grid-area: tabs;
+}
+
+.explore-chip {
+  padding: 0.45rem 0.85rem;
+  border: 1px solid var(--pckt-border);
+  border-radius: 999px;
+  background: var(--pckt-bg-elevated);
+  color: var(--pckt-text);
+  font: 700 0.875rem/1.4 var(--pckt-font-ui);
+  cursor: pointer;
+}
+
+.explore-chip:hover {
+  border-color: var(--pckt-accent);
+}
+
+.explore-chip.active {
+  border-color: var(--pckt-text);
+  background: var(--pckt-text);
+  color: var(--pckt-bg-elevated);
 }
 
 .explore-main {
@@ -543,108 +481,95 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
   min-width: 0;
 }
 
-/* Chips */
-.explore-chip-row {
-  grid-area: tabs;
-  min-width: 0;
-}
-
-.explore-chips {
-  display: flex;
-  gap: 0.5rem;
-  overflow-x: auto;
-  padding: 0.125rem 0.125rem 0.5rem;
-  scrollbar-width: thin;
-}
-
-.explore-chip {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.45rem 0.85rem;
-  border: 1px solid var(--pckt-border);
-  border-radius: 999px;
-  background: var(--pckt-bg-elevated);
-  color: var(--pckt-text);
-  font-family: var(--pckt-font-ui);
-  font-size: 0.875rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.explore-chip:hover {
-  border-color: color-mix(in srgb, var(--pckt-accent) 50%, var(--pckt-border));
-}
-
-.explore-chip.active {
-  background: var(--pckt-text);
-  border-color: var(--pckt-text);
-  color: var(--pckt-bg-elevated);
-}
-
-.explore-chip-icon {
-  font-size: 0.8rem;
-}
-
-.explore-chip-count {
-  font-size: 0.6875rem;
-  font-weight: 700;
-  color: var(--pckt-text-muted);
-}
-
-.explore-chip.active .explore-chip-count {
-  color: inherit;
-  opacity: 0.7;
-}
-
-.explore-search {
-  grid-area: search;
-  min-width: 0;
-}
-
-/* Wiki of the day */
-.daily {
-  margin-bottom: 3rem;
-}
-
-.daily-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 0.75rem;
-}
-
-.daily-title {
-  margin: 0;
-  font-family: var(--pckt-font-content);
-  font-size: 2rem;
-  font-weight: 700;
-}
-
-.daily-date {
-  font-family: var(--pckt-font-content);
+.section-title {
   font-size: 1.5rem;
-  font-weight: 700;
-  color: var(--pckt-text-muted);
 }
 
-.daily-card {
-  overflow: hidden;
+.directory-tools {
+  margin: 0.75rem 0 1rem;
+}
+
+.directory-search {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.directory-tools a {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.directory-grid,
+.rail-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.directory-grid {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.directory-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 0.85rem;
+  padding: 0.75rem;
   border: 1px solid var(--pckt-border);
-  border-radius: var(--pckt-radius-lg, 14px);
+  border-radius: var(--pckt-radius-md, 12px);
   background: var(--pckt-bg-elevated);
-  box-shadow: var(--pckt-shadow);
 }
 
-.daily-banner {
-  height: clamp(7rem, 18vw, 13rem);
-  background: linear-gradient(
-    120deg,
-    color-mix(in srgb, var(--daily-accent, var(--pckt-blue)) 55%, transparent),
-    color-mix(in srgb, var(--daily-accent, var(--pckt-blue)) 20%, transparent)
-  );
+.directory-item-main,
+.daily-name {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.directory-item-main {
+  flex: 1 1 13rem;
+  min-width: 0;
+}
+
+.directory-item-main > :first-child,
+.daily-name > :first-child {
+  flex-shrink: 0;
+}
+
+.directory-item-main:hover .directory-item-name,
+.daily-name:hover {
+  text-decoration: underline;
+}
+
+.directory-item-copy {
+  display: grid;
+  gap: 0.13rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.directory-item-name,
+.daily-name {
+  font-weight: 700;
+}
+
+.directory-item-meta,
+.daily-desc {
+  color: var(--pckt-text-muted);
+  font-size: 0.8125rem;
+}
+
+.directory-item-desc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 0.875rem;
 }
 
 .more-wikis {
@@ -652,300 +577,52 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
   margin: 1rem auto 0;
 }
 
-.directory + .blog-discovery {
-  margin-top: 3rem;
-}
-
-.daily-body {
-  padding: 1.1rem 1.25rem 1.25rem;
-}
-
-.daily-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  font-family: var(--pckt-font-ui);
-  font-size: 0.8125rem;
-  color: var(--pckt-text-muted);
-}
-
-.daily-wiki {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-weight: 600;
-}
-
-.daily-name {
-  margin: 0.5rem 0 0.35rem;
-  font-family: var(--pckt-font-content);
-  font-size: 1.5rem;
-  font-weight: 700;
-}
-
-.daily-name a {
-  color: inherit;
-  text-decoration: none;
-}
-
-.daily-name a:hover {
-  color: var(--pckt-accent);
-}
-
-.daily-desc {
-  margin: 0 0 1rem;
-  font-family: var(--pckt-font-content);
-  font-size: 1rem;
-  line-height: 1.55;
-  color: var(--pckt-text);
-}
-
-.daily-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.daily-stats {
-  margin-left: auto;
-  font-family: var(--pckt-font-ui);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--pckt-text-muted);
-}
-
-/* Sections */
-.section-title {
-  margin: 0;
-  font-family: var(--pckt-font-content);
-  font-size: 1.65rem;
-  font-weight: 700;
-}
-
-.section-sub {
-  margin: 0.15rem 0 1rem;
-  font-family: var(--pckt-font-ui);
-  font-size: 0.875rem;
-  color: var(--pckt-text-muted);
-}
-
-.section-loading {
-  padding: 1rem 0;
-}
-
-.community {
-  margin-bottom: 3rem;
-}
-
-.directory {
-  margin-bottom: 2rem;
-}
-
-.directory-search {
-  margin-bottom: 1rem;
-}
-
-.directory-grid {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.explore-rail {
   display: grid;
-  gap: 0.6rem;
+  gap: 1rem;
+  grid-area: rail;
+  min-width: 0;
 }
 
-.directory-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.65rem 0.85rem;
+.daily-card,
+.rail-box {
+  padding: 0.9rem;
   border: 1px solid var(--pckt-border);
   border-radius: var(--pckt-radius-md, 12px);
   background: var(--pckt-bg-elevated);
 }
 
-.directory-item-main {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  min-width: 0;
-  color: inherit;
-  text-decoration: none;
-}
-
-.directory-item-copy {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.directory-item-name {
-  font-family: var(--pckt-font-ui);
-  font-size: 0.9375rem;
-  font-weight: 700;
-}
-
-.directory-item-meta {
-  font-family: var(--pckt-font-ui);
-  font-size: 0.75rem;
-  color: var(--pckt-text-muted);
-}
-
-.directory-item-desc {
-  font-family: var(--pckt-font-ui);
-  font-size: 0.8125rem;
-  color: var(--pckt-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 42rem;
-}
-
-/* Right rail */
-.explore-rail {
-  grid-area: rail;
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
-  position: sticky;
-  top: 4.5rem;
-}
-
-.rail-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  padding-bottom: 0.75rem;
-  border-bottom: 1px solid var(--pckt-border);
-}
-
-.rail-link {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 0.6rem;
-  border: none;
-  border-radius: var(--pckt-radius-sm);
-  background: transparent;
-  color: var(--pckt-text);
-  font-family: var(--pckt-font-ui);
-  font-size: 0.9rem;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-
-.rail-link:hover {
-  background: var(--pckt-bg-muted);
-}
-
-.rail-link.active {
-  background: color-mix(in srgb, var(--pckt-accent) 12%, var(--pckt-bg-elevated));
-  color: var(--pckt-accent);
-}
-
-.rail-box {
-  padding-bottom: 0.75rem;
-  border-bottom: 1px solid var(--pckt-border);
-}
-
 .rail-title {
-  margin: 0 0 0.4rem;
-  font-family: var(--pckt-font-ui);
-  font-size: 0.8125rem;
-  font-weight: 700;
+  margin: 0 0 0.55rem;
   color: var(--pckt-text-muted);
+  font-size: 0.8125rem;
 }
 
-.rail-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.daily-name,
+.rail-item {
+  overflow-wrap: anywhere;
+}
+
+.daily-desc {
+  margin: 0.65rem 0;
+  line-height: 1.5;
+}
+
+.daily-card button {
+  margin-top: 0.5rem;
 }
 
 .rail-item {
   display: block;
-  padding: 0.3rem 0.35rem;
-  border-radius: var(--pckt-radius-sm);
+  padding: 0.25rem 0;
   color: var(--pckt-text);
-  font-family: var(--pckt-font-ui);
-  font-size: 0.85rem;
-  font-weight: 600;
-  text-decoration: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 0.875rem;
 }
 
-.rail-item:hover {
-  background: var(--pckt-bg-muted);
-}
-
-.rail-item-cta {
-  color: var(--pckt-accent);
-}
-
-.rail-empty {
-  margin: 0;
-  font-family: var(--pckt-font-ui);
-  font-size: 0.8125rem;
-}
-
-.rail-stats {
-  margin: 0 0 0.5rem;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  font-family: var(--pckt-font-ui);
-  font-size: 0.85rem;
-  color: var(--pckt-text-muted);
-}
-
-.rail-stats strong {
-  color: var(--pckt-text);
-}
-
-@media (max-width: 800px) {
-  .explore-inner {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: 'tabs' 'search' 'main' 'rail';
-  }
-
-  .explore-inner:not(:has(.explore-search)) {
-    grid-template-areas: 'tabs' 'main' 'rail';
-  }
-
-  .explore-rail {
-    position: static;
-  }
-
-  .daily-title,
-  .daily-date {
-    font-size: 1.5rem;
-  }
-}
-
-@media (max-width: 560px) {
-  .explore {
-    padding: 1.25rem 0.875rem 4rem;
-  }
-
-  .explore-search {
-    margin-left: 0;
-    width: 100%;
-  }
-
-  .directory-item {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .directory-item-desc {
-    white-space: normal;
+@media (min-width: 820px) {
+  .explore-inner.has-rail {
+    grid-template-columns: minmax(0, 1fr) minmax(14rem, 24%);
+    grid-template-areas: 'heading heading' 'tabs tabs' 'main rail';
   }
 }
 </style>

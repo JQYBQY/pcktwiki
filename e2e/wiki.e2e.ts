@@ -43,6 +43,25 @@ test.describe('Wikis', () => {
     await expect(screen.getByRole('link', 'Locations')).toBeVisible()
   })
 
+  test('puts the directory first and links separately to wiki activity', async ({ app, screen }) => {
+    await app.open('/wikis')
+
+    await expect(screen.getByRole('heading', 'All public wikis')).toBeVisible()
+    await expect(screen.getByRole('searchbox', 'Search the wiki directory')).toBeVisible()
+    await expect(screen.getByRole('button', 'All wikis', { exact: true })).toHaveCount(1)
+    await expect(screen.getByRole('heading', 'From the community')).toHaveCount(0)
+    await expect(screen.getByRole('link', 'Recent wiki edits')).toHaveAttribute('href', '/learn')
+  })
+
+  test('shows public blog recommendations in the Blogs tab', async ({ app, screen }) => {
+    await app.open('/wikis')
+    await screen.getByRole('button', 'Blogs', { exact: true }).tap()
+
+    await expect(screen.getByRole('heading', 'Explore public blogs')).toBeVisible()
+    await expect(screen.getByRole('link', 'Notes from the trail')).toBeVisible()
+    await expect(screen.getByRole('heading', 'All public wikis')).toHaveCount(0)
+  })
+
   test('reads a public Lichen article by handle', async ({ app, screen }) => {
     await app.open(`/@${handle}/atlas/home`)
 

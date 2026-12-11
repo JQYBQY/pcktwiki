@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveHostRedirect } from '@/lib/host-routing'
+import { customWikiHandle, resolveHostRedirect } from '@/lib/host-routing'
 
 describe('resolveHostRedirect', () => {
   it('sends a bare username subdomain to that handle profile', () => {
@@ -41,16 +41,18 @@ describe('resolveHostRedirect', () => {
     expect(resolveHostRedirect('joyboy.wiki', '/blogs/write')).toBeNull()
   })
 
-  it('treats a custom-domain host as its own handle', () => {
-    expect(resolveHostRedirect('joyboy.wiki', '/')).toBe('/by/joyboy.wiki')
-    expect(resolveHostRedirect('joyboy.wiki', '')).toBe('/by/joyboy.wiki')
+  it('lets the custom-domain homepage load its own handle and still rewrites deep links', () => {
+    expect(customWikiHandle('joyboy.wiki')).toBe('joyboy.wiki')
+    expect(resolveHostRedirect('joyboy.wiki', '/')).toBeNull()
+    expect(resolveHostRedirect('joyboy.wiki', '')).toBeNull()
     expect(resolveHostRedirect('joyboy.wiki', '/my-wiki/article')).toBe(
       '/by/joyboy.wiki/my-wiki/article',
     )
   })
 
   it('handles www and leaves app routes alone on a custom domain', () => {
-    expect(resolveHostRedirect('www.joyboy.wiki', '/')).toBe('/by/joyboy.wiki')
+    expect(customWikiHandle('www.joyboy.wiki')).toBe('joyboy.wiki')
+    expect(resolveHostRedirect('www.joyboy.wiki', '/')).toBeNull()
     expect(resolveHostRedirect('joyboy.wiki', '/learn')).toBeNull()
     expect(resolveHostRedirect('joyboy.wiki', '/store')).toBeNull()
     expect(resolveHostRedirect('joyboy.wiki', '/by/joyboy.wiki')).toBeNull()
@@ -64,6 +66,10 @@ describe('resolveHostRedirect', () => {
   })
 
   it('does not treat preview or multi-label hosts as custom handles', () => {
+    expect(customWikiHandle('allour.wiki')).toBeNull()
+    expect(customWikiHandle('www.pckt.wiki')).toBeNull()
+    expect(customWikiHandle('oseanstudio.allour.wiki')).toBeNull()
+    expect(customWikiHandle('pcktwiki.pages.dev')).toBeNull()
     expect(resolveHostRedirect('xox.github.io', '/')).toBeNull()
     expect(resolveHostRedirect('pcktwiki.pages.dev', '/')).toBeNull()
     expect(resolveHostRedirect('a.b.allour.wiki', '/')).toBeNull()

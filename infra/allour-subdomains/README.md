@@ -14,8 +14,12 @@ certificates for arbitrary hosts on its own; Cloudflare's certificates can.
 
 The app reads `window.location.hostname` before the router starts and rewrites:
 
-- `/` → `/by/<label>` (that person's wiki list)
+- `/` on a username subdomain → `/by/<label>` (that person's wiki list)
 - `/<wiki>/<page>` → `/by/<label>/<wiki>/<page>`
+
+On a custom-domain homepage, the app verifies the domain as an AT Protocol
+handle and loads the account’s public wikis. It opens the wiki directly when
+there is one, or shows the account’s list when there is more than one.
 
 Deep links keep the label because it may name a custom-domain handle
 (`mfzx.net`). A redirect route resolves it — the handle itself first, then the

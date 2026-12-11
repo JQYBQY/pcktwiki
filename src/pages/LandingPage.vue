@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { defineAsyncComponent } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { customWikiHandle } from '@/lib/host-routing'
 import { markMotionEnterPlayed } from '@/composables/useMotionEnter'
 import { usePageRestoreKey } from '@/composables/usePageRestoreKey'
 import ColorStrip from '@/components/ColorStrip.vue'
@@ -18,6 +20,8 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const restoreKey = usePageRestoreKey()
+const hostHandle = customWikiHandle(window.location.hostname)
+const HandleProfilePage = defineAsyncComponent(() => import('@/pages/HandleProfilePage.vue'))
 
 onBeforeRouteLeave(() => {
   markMotionEnterPlayed()
@@ -36,7 +40,8 @@ if (auth.isAuthenticated && redirect) {
 </script>
 
 <template>
-  <div class="landing">
+  <HandleProfilePage v-if="hostHandle" :host-handle="hostHandle" />
+  <div v-else class="landing">
     <div data-kb-section aria-label="Introduction">
       <LandingIntroSection :key="restoreKey" />
     </div>

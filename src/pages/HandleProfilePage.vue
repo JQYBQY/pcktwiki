@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import WikiAvatar from '@/components/WikiAvatar.vue'
+import { useAuthStore } from '@/stores/auth'
 import { getReadAgentForRepo, resolveHandleToDid } from '@/lib/atproto/auth'
 import { listWikis } from '@/lib/atproto/lichen'
 import { loadWikiDirectory, pdsHostFromHandle, type DirectoryWiki } from '@/lib/lichen/wiki-directory'
@@ -16,8 +17,8 @@ import type { LichenWikiRecord } from '@/types/lichen'
 
 /**
  * `/by/:sub` — the wikis of one person, reached by a username subdomain
- * (`oseanstudio.allour.wiki`), a custom-domain handle (`joyboy.wiki`), or typed
- * directly.
+ * (`oseanstudio.allour.wiki`) or typed directly. A custom-domain homepage
+ * passes the full handle and opens its wiki when there is only one.
  *
  * A bare label maps to the default Bluesky handle (`oseanstudio.bsky.social`).
  * A dotted label is already a handle, so `joyboy.wiki` resolves directly;
@@ -34,9 +35,12 @@ interface ProfileWiki {
   pdsHost: string
 }
 
+const props = defineProps<{ hostHandle?: string }>()
 const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
 
-const sub = computed(() => String(route.params.sub ?? '').trim().toLowerCase())
+const sub = computed(() => props.hostHandle ?? String(route.params.sub ?? '').trim().toLowerCase())
 const primaryHandle = computed(() =>
   !sub.value ? '' : sub.value.includes('.') ? sub.value : defaultHandleForLabel(sub.value),
 )
@@ -45,6 +49,8 @@ const wikis = ref<ProfileWiki[]>([])
 const resolvedHandle = ref('')
 const loading = ref(true)
 const error = ref('')
+const ownerDid = ref<string | null>(null)
+const canCreateDomainWiki = computed(() => !!ownerDid.value && ownerDid.value === auth.did)
 
 const accent = computed(() => wikis.value[0]?.accentColor || '#3366cc')
 
@@ -90,7 +96,7 @@ function directoryMatches(directory: DirectoryWiki[]): ProfileWiki[] {
 }
 
 async function loadWikisForHandle(handle: string): Promise<{
-  resolved: boolean
+  did: string | null
   wikis: ProfileWiki[]
 }> {
   let did: string
@@ -99,23 +105,24 @@ async function loadWikisForHandle(handle: string): Promise<{
   } catch {
     // The handle itself doesn't exist — the directory fallback is what can
     // still find custom-domain handles (oseanstudio.com → its real handle).
-    return { resolved: false, wikis: [] }
+    return { did: null, wikis: [] }
   }
   const agent = await getReadAgentForRepo(did)
   const records = await listWikis(agent, did)
   return {
-    resolved: true,
+    did,
     wikis: records
-      .filter((record) => record.visibility === 'public' && !record.deletedAt)
+      .filter((record) => record.visibility === 'public' && !record.deletedAt && !record.redirectSlug)
       .map((record) => toProfileWiki(handle, record)),
   }
 }
 
-async function load() {
+async function load(isCurrent: () => boolean) {
   loading.value = true
   error.value = ''
   wikis.value = []
   resolvedHandle.value = ''
+  ownerDid.value = null
 
   if (!sub.value) {
     error.value = 'That address is missing a name.'
@@ -123,25 +130,32 @@ async function load() {
     return
   }
 
-  let resolved = false
-  let primary: ProfileWiki[] = []
-  if (primaryHandle.value) {
-    try {
-      const result = await loadWikisForHandle(primaryHandle.value)
-      resolved = result.resolved
-      primary = result.wikis
-      if (resolved) {
-        // The account exists even when it owns no wikis — show its handle.
-        resolvedHandle.value = primaryHandle.value
-      }
-    } catch {
-      // Resolve succeeded but listing failed (network hiccup) — the directory
-      // fallback below may still have a cached answer.
-    }
+  const handle = primaryHandle.value
+  const result = await loadWikisForHandle(handle).catch(() => null)
+  if (!isCurrent()) return
+  const primary = result?.wikis ?? []
+  if (result?.did) {
+    ownerDid.value = result.did
+    resolvedHandle.value = handle
+  }
+
+  if (props.hostHandle && !result?.did) {
+    error.value = `Could not load the wikis for @${handle}.`
+    loading.value = false
+    return
+  }
+
+  if (props.hostHandle && primary.length === 1 && !route.query.redirect && !route.query['sign-in']) {
+    await router.replace({
+      name: 'wiki-home',
+      params: { handle, wikiSlug: primary[0].slug },
+      query: route.query,
+      hash: route.hash,
+    })
+    return
   }
 
   if (primary.length) {
-    resolvedHandle.value = primaryHandle.value
     wikis.value = primary.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     loading.value = false
     return
@@ -150,7 +164,7 @@ async function load() {
   // A handle that resolved but owns zero public wikis is a legitimate empty
   // profile — crawling the whole network directory for one would hang the page
   // for minutes on a cold cache (joyboy.wiki did exactly that).
-  if (!shouldFallbackToDirectory(resolved, primary.length)) {
+  if (!shouldFallbackToDirectory(!!result?.did, primary.length)) {
     loading.value = false
     return
   }
@@ -163,6 +177,7 @@ async function load() {
     DIRECTORY_FALLBACK_TIMEOUT_MS,
     'Wiki directory',
   ).catch(() => [] as DirectoryWiki[])
+  if (!isCurrent()) return
   const fallback = directoryMatches(directory)
   if (fallback.length) {
     const exact = fallback.find(
@@ -174,8 +189,11 @@ async function load() {
   loading.value = false
 }
 
-onMounted(load)
-watch(() => route.params.sub, load)
+watch(sub, (_label, _previous, onCleanup) => {
+  let current = true
+  onCleanup(() => { current = false })
+  void load(() => current)
+}, { immediate: true })
 </script>
 
 <template>
@@ -222,6 +240,10 @@ watch(() => route.params.sub, load)
         </li>
       </ul>
 
+      <div v-else-if="!loading && !error && hostHandle" class="empty">
+        <p>No public wiki on this domain yet.</p>
+        <RouterLink v-if="canCreateDomainWiki" to="/wiki/new" class="btn btn-primary">Create a wiki</RouterLink>
+      </div>
       <p v-else-if="!loading && !error" class="empty">
         No public wikis yet for <strong>@{{ resolvedHandle || primaryHandle }}</strong>.
         <template v-if="!sub.includes('.')">

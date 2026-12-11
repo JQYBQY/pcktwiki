@@ -19,7 +19,7 @@ const APEX = {
 
 /**
  * Custom-domain handles served at their own apex. The whole host is the handle
- * (`joyboy.wiki`), so the app rewrites `/` to `/by/joyboy.wiki`.
+ * (`joyboy.wiki`), so the app opens that account's wiki from `/`.
  */
 const CUSTOM = {
   'joyboy.wiki': 'https://allour.wiki',
