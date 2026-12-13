@@ -54,6 +54,7 @@ const repo = {
 export async function mockServices(browser: Browser, appUrl: string, options: {
   rateLimitSearch?: boolean
   editableWiki?: boolean
+  directorySnapshot?: 'available' | 'missing'
 } = {}) {
   const origin = new URL(appUrl).origin
   const searchTimes: number[] = []
@@ -79,7 +80,19 @@ export async function mockServices(browser: Browser, appUrl: string, options: {
   }
   await browser.route('**/*', async (route) => {
     const url = new URL(route.request.url)
-    if (url.origin === origin) return route.continue()
+    if (url.origin === origin) {
+      if (!options.directorySnapshot || url.pathname !== '/wiki-directory-snapshot.json') return route.continue()
+      if (options.directorySnapshot === 'missing') return route.fulfill({ status: 404 })
+      return route.fulfill({ json: {
+        version: 1,
+        generatedAt: new Date().toISOString(),
+        wikis: [{
+          did, handle, slug: 'atlas', name: 'Atlas from snapshot', description: 'Cached public wiki',
+          pdsHost: 'atlas.example', accentColor: '#854EAB', createdAt,
+          lastActivity: new Date().toISOString(), noteCount: 2,
+        }],
+      } })
+    }
     if (url.protocol !== 'https:') return route.abort()
     requests.push(url)
     const headers = { 'access-control-allow-origin': '*' }
@@ -119,7 +132,7 @@ export async function mockServices(browser: Browser, appUrl: string, options: {
       case 'lichen.wiki':
         return json({ notes: [], wikis: [] })
       case 'relay1.us-west.bsky.network':
-        return json({ repos: [] })
+        return json({ repos: options.directorySnapshot ? [{ did }] : [] })
       case 'constellation.microcosm.blue':
         return json({ links: {}, records: [], total: 0 })
       case 'api.pub-search.waow.tech':

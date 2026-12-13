@@ -3,6 +3,27 @@ import { expect } from 'e2e'
 import { blogKey, did, mockServices, postKey, tangledRepoDid } from './fixtures'
 
 test.describe('Public integrations', () => {
+  test('loads the wiki directory snapshot before contacting live discovery', async ({ app, browser, screen }) => {
+    const { requests } = await mockServices(browser, app.baseUrl, { directorySnapshot: 'available' })
+    await app.open('/wikis')
+    await expect(screen.getByRole('link', /Atlas from snapshot/)).toBeVisible()
+    expect(requests.filter((url) => /listReposByCollection|searchWikis/.test(url.pathname))).toHaveLength(0)
+
+    await screen.getByRole('button', 'Active', { exact: true }).tap()
+    await expect(screen.getByRole('link', /Atlas from snapshot/)).toBeVisible()
+    await screen.getByRole('button', 'All wikis', { exact: true }).tap()
+    await screen.getByRole('button', 'Refresh directory').tap()
+    await expect(screen.getByRole('link', /Field Atlas/)).toBeVisible()
+    expect(requests.filter((url) => url.pathname.endsWith('listReposByCollection'))).toHaveLength(1)
+  })
+
+  test('uses live discovery when the directory snapshot is missing', async ({ app, browser, screen }) => {
+    const { requests } = await mockServices(browser, app.baseUrl, { directorySnapshot: 'missing' })
+    await app.open('/wikis')
+    await expect(screen.getByRole('link', /Field Atlas/)).toBeVisible()
+    expect(requests.filter((url) => url.pathname.endsWith('listReposByCollection'))).toHaveLength(1)
+  })
+
   test('waits for Retry-After before retrying a Tangled search', async ({ app, browser, screen }) => {
     const { searchTimes } = await mockServices(browser, app.baseUrl, { rateLimitSearch: true })
     await app.open('/repos')

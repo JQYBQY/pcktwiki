@@ -13,6 +13,7 @@ import {
   mergeWikiDiscoveries,
   type DirectoryWiki,
 } from '@/lib/lichen/wiki-directory'
+import { fetchWikiDirectorySnapshot } from '@/lib/lichen/wiki-directory-snapshot'
 import { listBookmarks } from '@/lib/lichen/bookmarks'
 import { remixWiki } from '@/lib/lichen/fork-wiki'
 import { useAuthStore } from '@/stores/auth'
@@ -54,23 +55,32 @@ watch(() => auth.agent, async (agent) => {
   if (auth.agent === agent) starred.value = rows
 }, { immediate: true })
 
-async function loadLiveDirectory() {
+async function loadDirectory(refresh = false) {
+  if (directoryLoading.value) return
   directoryLoading.value = true
   directoryError.value = false
+  try {
+    const snapshot = !refresh && await fetchWikiDirectorySnapshot()
+    if (snapshot) directWikis.value = snapshot.wikis
+    else await loadLiveDirectory(refresh)
+  } finally {
+    directoryLoading.value = false
+  }
+}
+
+async function loadLiveDirectory(force: boolean) {
   const index = loadIndexedLichenWikis().then((wikis) => {
     indexedWikis.value = wikis
     return true
   }).catch(() => false)
   try {
-    const wikis = await loadWikiDirectory()
+    const wikis = await loadWikiDirectory({ force })
     directWikis.value = wikis
     await index
     const dids = [...new Set(directory.value.filter((wiki) => !wiki.lastActivity).map((wiki) => wiki.did).filter(Boolean))]
     directoryStats.value = await loadDirectoryStats(dids)
   } catch {
     directoryError.value = !await index
-  } finally {
-    directoryLoading.value = false
   }
 }
 
@@ -128,7 +138,7 @@ watch(chip, (tab) => {
   visibleCount.value = 18
   if (!blogTab.value && tab !== 'featured' && !directoryRequested) {
     directoryRequested = true
-    void loadLiveDirectory()
+    void loadDirectory()
   }
 }, { immediate: true })
 watch([search, chip], ([value, tab], _, onCleanup) => {
@@ -291,13 +301,15 @@ function bookmarkTarget(ref: string): { handle: string; slug: string } | null {
               placeholder="Search by wiki name, author, or topic"
               aria-label="Search the wiki directory"
             />
+            <button v-if="chip !== 'featured'" class="btn btn-ghost btn-sm" type="button"
+              :disabled="directoryLoading" @click="loadDirectory(true)">Refresh directory</button>
             <RouterLink :to="{ name: 'global-search', query: search.trim() ? { q: search.trim() } : {} }">
               Search articles →
             </RouterLink>
           </div>
           <p v-if="directoryError && chip !== 'featured'" class="muted" role="status">
             The live wiki directory could not be loaded.
-            <button class="btn btn-secondary btn-sm" type="button" @click="loadLiveDirectory">Retry</button>
+            <button class="btn btn-secondary btn-sm" type="button" @click="loadDirectory(true)">Retry</button>
           </p>
           <div v-if="directoryLoading && !allWikis.length && chip !== 'featured'" class="muted section-loading" role="status">Loading public wikis…</div>
           <template v-else>

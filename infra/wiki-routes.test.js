@@ -34,6 +34,27 @@ describe('hosted wiki deep links', () => {
     expect(asset.status).toBe(404)
   })
 
+  it('normalizes GitHub Pages wiki shell responses on the apex', async () => {
+    const upstream = vi.fn(async () => new Response(null, {
+      status: 404, headers: { 'Content-Type': 'text/html' },
+    }))
+    vi.stubGlobal('fetch', upstream)
+    for (const path of ['/@author.example/demo', '/%40author.example/demo', '/by/author/demo/home']) {
+      const url = `https://allour.wiki${path}`
+      const request = new Request(url, { method: 'HEAD' })
+      const wiki = await subdomains.fetch(request)
+      expect(wiki.status).toBe(200)
+      expect(wiki.headers.get('Cache-Control')).toBe('no-cache')
+      expect(upstream).toHaveBeenLastCalledWith(request, { redirect: 'manual' })
+    }
+    const missing = await subdomains.fetch(new Request('https://allour.wiki/@author.example/demo/missing.png', {
+      headers: { 'Sec-Fetch-Dest': 'image' },
+    }))
+    expect(missing.status).toBe(404)
+    const unrelated = await subdomains.fetch(new Request('https://allour.wiki/fonts/missing.woff2'))
+    expect(unrelated.status).toBe(404)
+  })
+
   it('supports switching the legacy handle domains to pckt.wiki', async () => {
     const upstream = vi.fn(async () => new Response(null, {
       status: 301, headers: { location: 'https://pckt.wiki/repos/' },

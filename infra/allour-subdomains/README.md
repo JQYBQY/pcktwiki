@@ -49,25 +49,19 @@ The orange cloud is required: Cloudflare Universal SSL covers
 
 ### 2. Deploy the Worker
 
-Using the dashboard:
+The Worker also fixes direct wiki URLs on the apex. GitHub Pages remains the
+origin. Cloudflare must proxy the existing apex A records for its wiki routes to
+run. Preserve the origin addresses and keep the AT Protocol and mail records.
 
-1. **Workers & Pages → Create → Worker**.
-2. Paste `worker.js`, deploy.
-3. **Settings → Domains & Routes → Add route**:
-   `*.allour.wiki/*` (zone `allour.wiki`).
-4. Repeat for `*.pckt.wiki/*` if that domain is also on the account.
-
-Using Wrangler:
+Run this from the repository root with Wrangler authenticated to the account
+that owns both zones.
 
 ```sh
-cd infra/allour-subdomains
-npx wrangler deploy worker.js \
-  --name allour-subdomains \
-  --compatibility-date 2026-01-01 \
-  --route '*.allour.wiki/*'
+npx wrangler deploy --config infra/allour-subdomains/wrangler.toml --keep-vars
 ```
 
-Add `--route '*.pckt.wiki/*'` as well if needed.
+The config declares the production wildcard, apex wiki routes, and Joyboy
+routes. Check existing Worker routes before deploying to a different account.
 
 ### 3. Custom-domain handle (`joyboy.wiki`)
 
@@ -84,17 +78,8 @@ attach to zones Cloudflare serves — so move its nameservers to Cloudflare firs
    enough when the Worker route handles every request. Do the same for `www`,
    and give each host its own route — a route without a wildcard host matches
    only that hostname.
-4. Add `joyboy.wiki` to `CUSTOM` in `worker.js`, then deploy with the extra
-   routes:
-
-   ```sh
-   npx wrangler deploy worker.js \
-     --name allour-subdomains \
-     --compatibility-date 2026-01-01 \
-     --route '*.allour.wiki/*' \
-     --route 'joyboy.wiki/*' \
-     --route 'www.joyboy.wiki/*'
-   ```
+4. The `CUSTOM` map and Wrangler config already declare both Joyboy hosts.
+   Deploy with the command above.
 
 5. Build the site so the custom origin can finish OAuth sign-in:
 

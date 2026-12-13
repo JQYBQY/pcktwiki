@@ -1,4 +1,4 @@
-import { isHandleWikiPath } from '../wiki-routes.js'
+import { isCanonicalWikiPath, isHandleWikiPath } from '../wiki-routes.js'
 
 /**
  * Cloudflare Worker: username subdomains for allour.wiki / pckt.wiki, plus
@@ -32,6 +32,12 @@ export default {
   async fetch(request, env = {}) {
     const url = new URL(request.url)
     const host = url.hostname.toLowerCase()
+
+    // A same-zone fetch from a Worker route goes directly to the Pages origin.
+    if (host === 'allour.wiki' || host === 'www.allour.wiki') {
+      const response = await fetch(request, { redirect: 'manual' })
+      return normalizeWikiShell(request, response, isCanonicalWikiPath(url.pathname))
+    }
 
     // A custom-domain handle: the whole host is the label.
     const customHost = host.startsWith('www.') ? host.slice(4) : host
@@ -72,14 +78,17 @@ async function proxy(request, url, targetOrigin, label) {
     return rewritten
   }
 
-  // Pages serves the app as its HTML 404. Short wiki links need that shell
-  // while missing files keep the upstream status.
-  if (response.status === 404 && response.headers.get('Content-Type')?.startsWith('text/html')
-    && (request.method === 'GET' || request.method === 'HEAD') && isHandleWikiPath(url.pathname)) {
-    const headers = new Headers(response.headers)
-    headers.set('Cache-Control', 'no-cache')
-    return new Response(response.body, { status: 200, headers })
-  }
+  return normalizeWikiShell(request, response, isHandleWikiPath(url.pathname))
+}
 
-  return response
+function normalizeWikiShell(request, response, wikiPath) {
+  const destination = request.headers.get('Sec-Fetch-Dest')
+  // Browser requests for assets must retain their upstream status.
+  if (!wikiPath || (destination && destination !== 'document' && destination !== 'iframe') ||
+    (request.method !== 'GET' && request.method !== 'HEAD') || response.status !== 404 ||
+    !response.headers.get('Content-Type')?.startsWith('text/html')) return response
+
+  const headers = new Headers(response.headers)
+  headers.set('Cache-Control', 'no-cache')
+  return new Response(response.body, { status: 200, headers })
 }

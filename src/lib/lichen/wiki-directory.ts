@@ -53,7 +53,24 @@ export function directoryKey(handle: string, slug: string): string {
 }
 
 export async function loadIndexedLichenWikis(query?: string, signal?: AbortSignal): Promise<DirectoryWiki[]> {
-  const { wikis } = await searchLichenWikis({ query, signal })
+  return indexedDirectoryRows((await searchLichenWikis({ query, signal })).wikis)
+}
+
+export async function loadIndexedDirectory(): Promise<DirectoryWiki[]> {
+  const rows: DirectoryWiki[] = []
+  const seen = new Set<string>()
+  let cursor: string | undefined
+  do {
+    const page = await searchLichenWikis({ cursor })
+    rows.push(...indexedDirectoryRows(page.wikis))
+    cursor = page.cursor
+    if (!cursor) return rows
+    if (seen.has(cursor) || seen.size >= 199) throw new Error('Incomplete Lichen directory pagination.')
+    seen.add(cursor)
+  } while (true)
+}
+
+function indexedDirectoryRows(wikis: Awaited<ReturnType<typeof searchLichenWikis>>['wikis']): DirectoryWiki[] {
   return wikis.map((wiki) => {
     const handle = wiki.ownerHandle && /^[a-z0-9.-]+$/i.test(wiki.ownerHandle) ? wiki.ownerHandle : wiki.did
     return {
@@ -75,7 +92,7 @@ export function mergeWikiDiscoveries(indexed: DirectoryWiki[], direct: Directory
     if (match && !wiki.did) continue
     if (match) matches.delete(directoryKey(match.did, match.slug))
     matches.set(directoryKey(wiki.did || wiki.handle, wiki.slug), {
-      ...wiki, lastActivity: match?.lastActivity, noteCount: match?.noteCount,
+      ...wiki, lastActivity: match?.lastActivity ?? wiki.lastActivity, noteCount: match?.noteCount ?? wiki.noteCount,
     })
   }
   return [...matches.values()]
@@ -163,6 +180,14 @@ export function getCachedWikiDirectory(): DirectoryWiki[] | null {
   return stored.wikis
 }
 
+export async function crawlWikiDirectory(additionalDids: string[] = []) {
+  const dids = [...new Set([...(await listReposByCollection(COLLECTIONS.wiki)), ...additionalDids])]
+  const results = await runSettledWithConcurrency(dids, WIKI_DIRECTORY_CONCURRENCY, loadRepoWikis)
+  const wikis = results.flatMap((result) => result.status === 'fulfilled' ? result.value : [])
+  const failedRepos = dids.filter((_, index) => results[index].status === 'rejected')
+  return { wikis, failedRepos, repoCount: dids.length }
+}
+
 export async function loadWikiDirectory(options?: { force?: boolean }): Promise<DirectoryWiki[]> {
   if (!options?.force) {
     const cached = getCachedWikiDirectory()
@@ -171,17 +196,8 @@ export async function loadWikiDirectory(options?: { force?: boolean }): Promise<
   }
 
   const run = (async () => {
-    const dids = await listReposByCollection(COLLECTIONS.wiki)
-
-    const results = await runSettledWithConcurrency(dids, WIKI_DIRECTORY_CONCURRENCY, (did) =>
-      loadRepoWikis(did),
-    )
-
-    const wikis: DirectoryWiki[] = []
-    for (const result of results) {
-      if (result.status === 'fulfilled') wikis.push(...result.value)
-    }
-
+    const { wikis, failedRepos, repoCount } = await crawlWikiDirectory()
+    if (repoCount && failedRepos.length === repoCount) throw new Error('Could not reach the wiki repositories.')
     const merged = mergeFeaturedPlaceholders(wikis)
     writeStored(merged)
     return merged

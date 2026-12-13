@@ -31,6 +31,7 @@
     "prebuild": "node scripts/build-silkdown.mjs && npm run build:libs",
     "predev": "node scripts/build-silkdown.mjs && npm run build:libs",
     "pretest": "node scripts/build-silkdown.mjs && npm run build:libs",
+    "build:directory": "node scripts/build-directory-snapshot.mjs",
     "build:featured": "node scripts/build-featured-snapshot.mjs"
   },
   "dependencies": {

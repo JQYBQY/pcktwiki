@@ -400,7 +400,7 @@ export default defineConfig({
         // Keep the app entry available offline after updating the AT Protocol SDK.
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2,json}'],
-        globIgnores: ['**/node_modules/**/*', 'fonts/allo/*.woff2'],
+        globIgnores: ['**/node_modules/**/*', 'fonts/allo/*.woff2', 'wiki-directory-snapshot.json'],
         navigateFallback: `${base}index.html`,
         // The PDS fetches this document directly; it must never be answered
         // with the app shell.

@@ -40,6 +40,7 @@ test.describe('Wiki editing', () => {
   })
 
   test('saves the removal of every top link', async ({ app, browser, screen }) => {
+    await browser.setViewport({ width: 1600, height: 900 })
     const { repoRecords } = await mockServices(browser, app.baseUrl, { editableWiki: true })
     await app.open(`${wikiPath}/home`)
     await screen.getByRole('heading', 'Map Room').waitFor()
