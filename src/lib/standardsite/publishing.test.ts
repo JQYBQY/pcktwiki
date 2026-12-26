@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@atproto/api'
 import {
-  discoverBlogPosts, followPublication, publishPost, STANDARD_DOCUMENT,
+  discoverBlogPosts, followPublication, listStandardDocuments, publishPost, STANDARD_DOCUMENT,
   STANDARD_PUBLICATION, STANDARD_SUBSCRIPTION,
 } from '@pocket-app/publishing'
 
@@ -12,6 +12,17 @@ const uri = `at://${did}/${STANDARD_DOCUMENT}/3mqugb2zpyp2s`
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Pocket publishing', () => {
+  it.each([[0, 0], [2, 2], [undefined, 3]])('respects a page budget of %s across empty and short pages', async (maxPages, calls) => {
+    const listRecords = vi.fn()
+      .mockResolvedValueOnce({ data: { records: [], cursor: 'next+a' } })
+      .mockResolvedValueOnce({ data: { records: [{ uri, value: { site: 'other' } }], cursor: 'next+b' } })
+      .mockResolvedValueOnce({ data: { records: [{ uri, value: { site: publication } }] } })
+    const agent = { com: { atproto: { repo: { listRecords } } } } as unknown as Agent
+    const docs = await listStandardDocuments(agent, did, { site: publication, maxPages })
+    expect(listRecords).toHaveBeenCalledTimes(calls)
+    expect(docs.map((doc) => doc.uri)).toEqual(maxPages == null ? [uri] : [])
+  })
+
   it('finds Pckt documents and rejects undiscoverable URL schemes', async () => {
     const fetch = vi.fn(async () => Response.json({ results: [
       { uri, title: 'Wiki trails', platform: 'pckt', url: 'https://example.pckt.blog/wiki-trails' },

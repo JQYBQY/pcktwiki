@@ -1,3 +1,5 @@
+import { isDiscoverableWiki } from '@pocket-app/wiki'
+import { peekWikiCache } from '@/lib/lichen/wiki-cache'
 import { wikiPath } from '@/data/featured-wikis'
 import { GLOBAL_SEARCH_ARTICLE_BUDGET, WIKI_FETCH_CONCURRENCY } from '@/lib/cache-constants'
 import { runSettledWithConcurrency } from '@/lib/concurrency'
@@ -5,8 +7,8 @@ import { getCachedActorAvatar, preloadActorAvatars } from '@/lib/atproto/actor-a
 import { isAtprotoBlobUrl, resolveBlobDisplayUrl } from '@/lib/atproto/blobs'
 import { loadPublicWikiData } from '@/lib/lichen/load-public-wiki'
 import { extractFirstImageUrl } from '@/lib/lichen/note-images'
-import { searchWikiNotes } from '@/lib/lichen/search'
-import { loadWikiDirectory, type DirectoryWiki } from '@/lib/lichen/wiki-directory'
+import { isSearchableNote, searchWikiNotes } from '@/lib/lichen/search'
+import { loadSearchDirectory, type DirectoryWiki } from '@/lib/lichen/wiki-directory'
 import type { LichenNoteWithContent } from '@/types/lichen'
 
 export interface GlobalSearchWiki {
@@ -29,7 +31,7 @@ export interface GlobalSearchWiki {
  */
 export interface GlobalSearchIndex {
   wikis: GlobalSearchWiki[]
-  notesByWiki: Map<string, LichenNoteWithContent[]>
+  notesByWiki: Map<string, LichenNoteWithContent[] | null>
   indexedWikis: Set<string>
   noteThumbnails: Map<string, string>
   wikiThumbnails: Map<string, string>
@@ -81,21 +83,6 @@ async function resolveSearchImageUrl(did: string, image: string): Promise<string
   }
 }
 
-function findWikiThumbnail(notes: LichenNoteWithContent[]): string | null {
-  const home = notes.find((note) => note.slug === 'home')
-  if (home) {
-    const image = extractFirstImageUrl(home.content)
-    if (image) return image
-  }
-
-  for (const note of notes) {
-    const image = extractFirstImageUrl(note.content)
-    if (image) return image
-  }
-
-  return null
-}
-
 function resolveThumbnail(
   index: GlobalSearchIndex,
   wiki: GlobalSearchWiki,
@@ -115,21 +102,16 @@ function resolveThumbnail(
   )
 }
 
-async function loadWikiNotes(handle: string, slug: string): Promise<LichenNoteWithContent[]> {
-  try {
-    const data = await loadPublicWikiData(handle, slug)
-    return data.notesWithContent
-  } catch {
-    return []
-  }
+async function loadWikiNotes(wiki: GlobalSearchWiki) {
+  const data = await loadPublicWikiData(wiki.handle, wiki.slug)
+  // A stale directory or an owner's session cache can point at a withdrawn wiki.
+  if ((wiki.did && data.did !== wiki.did) || !data.wiki || !isDiscoverableWiki(data.wiki)) return null
+  return data.sessionOnly ? [] : data.notesWithContent
 }
 
-/**
- * Phase one: every public wiki the relay knows about, metadata only. Fast
- * enough to answer "does this wiki exist" for the whole network.
- */
+/** Load public metadata before spending the article budget. */
 export async function loadGlobalSearchIndex(): Promise<GlobalSearchIndex> {
-  const directory = await loadWikiDirectory()
+  const directory = await loadSearchDirectory()
 
   return {
     wikis: directory.map(toSearchWiki),
@@ -166,6 +148,24 @@ export function selectArticleTargets(
     .map((entry) => entry.wiki)
 }
 
+/** A query's scores stay fixed while article batches fill the index. */
+export function* articleBatches(index: GlobalSearchIndex, query: string) {
+  const ranked = selectArticleTargets(index, query, index.wikis.length)
+  const seen = new Set<string>()
+  let batch: GlobalSearchWiki[] = []
+  for (const wiki of ranked) {
+    const key = wikiKey(wiki.handle, wiki.slug)
+    if (seen.has(key)) continue
+    seen.add(key)
+    batch.push(wiki)
+    if (batch.length === GLOBAL_SEARCH_ARTICLE_BUDGET) {
+      yield batch
+      batch = []
+    }
+  }
+  if (batch.length) yield batch
+}
+
 /**
  * Phase two: pull articles for a subset of wikis and fold them into a new index
  * object. Returns a fresh object rather than mutating so reactive consumers see
@@ -177,9 +177,7 @@ export async function indexArticlesFor(
 ): Promise<GlobalSearchIndex> {
   if (!wikis.length) return index
 
-  const results = await runSettledWithConcurrency(wikis, WIKI_FETCH_CONCURRENCY, (wiki) =>
-    loadWikiNotes(wiki.handle, wiki.slug),
-  )
+  const results = await runSettledWithConcurrency(wikis, WIKI_FETCH_CONCURRENCY, loadWikiNotes)
 
   const notesByWiki = new Map(index.notesByWiki)
   const indexedWikis = new Set(index.indexedWikis)
@@ -196,20 +194,23 @@ export async function indexArticlesFor(
 
     const notes = result.value
     notesByWiki.set(key, notes)
+    if (!notes) continue
 
+    const home = notes.find((note) => note.slug === 'home')
+    let firstImage: string | null | undefined
+    let homeImage: string | null | undefined
     for (const note of notes) {
+      if (!isSearchableNote(note)) continue
       const image = extractFirstImageUrl(note.content)
-      if (image) {
-        const resolved = await resolveSearchImageUrl(wiki.did, image)
-        if (resolved) noteThumbnails.set(note.uri, resolved)
-      }
+      if (!image) continue
+      const resolved = await resolveSearchImageUrl(wiki.did, image)
+      if (resolved) noteThumbnails.set(note.uri, resolved)
+      if (firstImage === undefined) firstImage = resolved
+      if (note === home) homeImage = resolved
     }
 
-    const wikiImage = findWikiThumbnail(notes)
-    if (wikiImage) {
-      const resolved = await resolveSearchImageUrl(wiki.did, wikiImage)
-      if (resolved) wikiThumbnails.set(key, resolved)
-    }
+    const thumbnail = homeImage === undefined ? firstImage : homeImage
+    if (thumbnail) wikiThumbnails.set(key, thumbnail)
   }
 
   const authorAvatars = await loadAuthorAvatars(index.authorAvatars, wikis)
@@ -282,17 +283,25 @@ export function searchGlobalIndex(
   const results: GlobalSearchResult[] = []
 
   for (const wiki of index.wikis) {
+    const key = wikiKey(wiki.handle, wiki.slug)
+    const indexed = index.notesByWiki.get(key)
     const wikiScore = scoreWiki(wiki, terms)
+    if (!wikiScore && indexed === undefined) continue
+    const cached = peekWikiCache(wiki.handle, wiki.slug)
+    if (cached && (cached.sessionOnly || (wiki.did && cached.did !== wiki.did) || !cached.wiki || !isDiscoverableWiki(cached.wiki))) continue
+    if (indexed === null || (indexed !== undefined && !cached)) continue
+    // Reuse thumbnails only for the article set from which they were extracted.
+    const notes = indexed === undefined ? undefined : cached?.notesWithContent
+    const currentImages = notes === indexed
     if (wikiScore > 0) {
       results.push({
         kind: 'wiki',
         wiki,
         score: wikiScore,
-        thumbnailUrl: resolveThumbnail(index, wiki),
+        thumbnailUrl: currentImages ? resolveThumbnail(index, wiki) : undefined,
       })
     }
 
-    const notes = index.notesByWiki.get(wikiKey(wiki.handle, wiki.slug))
     if (!notes?.length) continue
 
     for (const noteResult of searchWikiNotes(notes, query, 5)) {
@@ -302,7 +311,7 @@ export function searchGlobalIndex(
         note: noteResult.note,
         snippet: noteResult.snippet,
         score: noteResult.score,
-        thumbnailUrl: resolveThumbnail(index, wiki, noteResult.note),
+        thumbnailUrl: currentImages ? resolveThumbnail(index, wiki, noteResult.note) : undefined,
       })
     }
   }

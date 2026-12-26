@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { defineAsyncComponent } from 'vue'
+import { LazyMotion, domAnimation } from 'motion-v'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { customWikiHandle } from '@/lib/host-routing'
@@ -41,36 +42,38 @@ if (auth.isAuthenticated && redirect) {
 
 <template>
   <HandleProfilePage v-if="hostHandle" :host-handle="hostHandle" />
-  <div v-else class="landing">
-    <div data-kb-section aria-label="Introduction">
-      <LandingIntroSection :key="restoreKey" />
+  <LazyMotion v-else :features="domAnimation">
+    <div class="landing">
+      <div data-kb-section aria-label="Introduction">
+        <LandingIntroSection :key="restoreKey" />
+      </div>
+      <ColorStrip />
+      <div data-kb-section aria-label="Guest feed">
+        <LandingGuestFeedSection :featured="true" :compact-header="true" />
+      </div>
+      <div data-kb-section aria-label="Wiki demo">
+        <LandingWikiDemoSection />
+      </div>
+      <div data-kb-section aria-label="How it works">
+        <LandingHowItWorksSection />
+      </div>
+      <div data-kb-section aria-label="Features">
+        <LandingFeaturesSection />
+      </div>
+      <div data-kb-section aria-label="About">
+        <LandingAboutSection />
+      </div>
+      <div data-kb-section aria-label="Community">
+        <LandingCommunitySection />
+      </div>
+      <div data-kb-section aria-label="Explore">
+        <LandingExploreSection />
+      </div>
+      <div data-kb-section aria-label="Footer">
+        <LandingFooterSection />
+      </div>
     </div>
-    <ColorStrip />
-    <div data-kb-section aria-label="Guest feed">
-      <LandingGuestFeedSection :featured="true" :compact-header="true" />
-    </div>
-    <div data-kb-section aria-label="Wiki demo">
-      <LandingWikiDemoSection />
-    </div>
-    <div data-kb-section aria-label="How it works">
-      <LandingHowItWorksSection />
-    </div>
-    <div data-kb-section aria-label="Features">
-      <LandingFeaturesSection />
-    </div>
-    <div data-kb-section aria-label="About">
-      <LandingAboutSection />
-    </div>
-    <div data-kb-section aria-label="Community">
-      <LandingCommunitySection />
-    </div>
-    <div data-kb-section aria-label="Explore">
-      <LandingExploreSection />
-    </div>
-    <div data-kb-section aria-label="Footer">
-      <LandingFooterSection />
-    </div>
-  </div>
+  </LazyMotion>
 </template>
 
 <style scoped>

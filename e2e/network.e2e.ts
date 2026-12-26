@@ -1,8 +1,55 @@
 import { test } from '@e2e-dev/web'
 import { expect } from 'e2e'
-import { blogKey, did, mockServices, postKey, tangledRepoDid } from './fixtures'
+import { blogKey, did, handle, mockServices, postKey, tangledRepoDid } from './fixtures'
 
 test.describe('Public integrations', () => {
+  test('reads a public article without loading member tools, the disabled dock or unrelated blogs', async ({ app, browser, screen }) => {
+    const { requests } = await mockServices(browser, app.baseUrl)
+    await app.open(`/@${handle}/atlas`)
+    await expect(screen.getByText('The atlas records the northern trails and their landmarks.')).toBeVisible()
+    const reads = requests.map((url) => url.searchParams.get('collection'))
+    expect(reads).toContain('wiki.pckt.policy')
+    for (const collection of [
+      'wiki.lichen.membership', 'wiki.pckt.pageGrant', 'wiki.pckt.approvedMedia',
+      'wiki.pckt.dockItem', 'site.standard.publication', 'site.standard.document',
+    ]) expect(reads).not.toContain(collection)
+  })
+
+  test('follows backlinks in the same document and marks the current page', async ({ app, browser, screen }) => {
+    const { requests, repoRecords } = await mockServices(browser, app.baseUrl, { editableWiki: true })
+    const home = [...repoRecords.values()].find((row) => row.value.slug === 'home')!
+    const revision = [...repoRecords.values()].find((row) => row.value.noteRef === home.uri)!
+    revision.value.diff = 'Visit [[guide]] or [[home]] and [[missing]].'
+    await app.open(`/@${handle}/atlas/guide`)
+    await expect(screen.getByText('Follow the old trail uphill.')).toBeVisible()
+    const link = browser.locator('.backlinks a[href$="/atlas/home"]')
+    await expect(link).toHaveText('Map Room')
+    await link.tap()
+    await expect(browser).toHaveURL(/\/atlas\/home$/)
+    await expect(browser.locator('.backlinks a[aria-current="page"]')).toHaveText('Map Room')
+    await expect(browser.locator('.wikilink-missing')).toHaveText('missing')
+    expect(requests.filter((url) => url.searchParams.get('collection') === 'wiki.lichen.note')).toHaveLength(1)
+  })
+
+  test('opens sidebar links in the same document and updates the current article', async ({ app, browser, screen }) => {
+    const { requests } = await mockServices(browser, app.baseUrl, { editableWiki: true })
+    await app.open(`/@${handle}/atlas/home`)
+    const current = browser.locator('.wiki-nav-link[aria-current="page"]')
+    await expect(current).toHaveText('Map Room')
+    await browser.locator('.wiki-nav-link[href$="/atlas/guide"]').tap()
+    await expect(screen.getByText('Follow the old trail uphill.')).toBeVisible()
+    await expect(current).toHaveText('Trail Guide')
+    await expect(browser).toHaveURL(/\/atlas\/guide$/)
+
+    await browser.evaluate(() => {
+      document.querySelector<HTMLAnchorElement>('.wiki-nav-link[href$="/atlas/home"]')!.focus()
+      return true
+    })
+    await browser.keyboard.press('Enter')
+    await expect(current).toHaveText('Map Room')
+    expect(requests.filter((url) => url.searchParams.get('collection') === 'wiki.lichen.note')).toHaveLength(1)
+  })
+
   test('loads the wiki directory snapshot before contacting live discovery', async ({ app, browser, screen }) => {
     const { requests } = await mockServices(browser, app.baseUrl, { directorySnapshot: 'available' })
     await app.open('/wikis')

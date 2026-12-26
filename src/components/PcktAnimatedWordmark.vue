@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { motion, useReducedMotion } from 'motion-v'
+import { m as motion, useReducedMotion } from 'motion-v'
 import { skipMotionEnter } from '@/composables/useMotionEnter'
 import {
   PCKT_WORDMARK_LETTERS,

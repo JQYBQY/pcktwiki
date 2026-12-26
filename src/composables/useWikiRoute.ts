@@ -17,7 +17,7 @@ export function useWikiRoute(includeHistory = false) {
     const slug = wikiSlug.value
     const viewer = auth.did
     if (!owner || !slug) return
-    const did = await loadWikiByHandle(lichen, { handle: owner, wikiSlug: slug, viewerDid: viewer, authAgent: auth.agent })
+    const did = await loadWikiByHandle(lichen, { handle: owner, wikiSlug: slug, viewerDid: viewer, authAgent: auth.agent, includeHistory })
     if (includeHistory && did && handle.value === owner && wikiSlug.value === slug && viewer === auth.did) {
       await lichen.ensureFullHistory(auth.agent)
     }

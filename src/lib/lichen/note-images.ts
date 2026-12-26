@@ -3,34 +3,18 @@ import { findMarkdownImages } from '@/lib/editor/image-align'
 
 const HTML_IMAGE_RE = /<img[^>]+src=["']([^"']+)["']/i
 
-/**
- * First image URL suitable for small UI (search thumbs, cards). Prefers a
- * compact `thumb:` companion when the markdown image declares one.
- */
-export function extractFirstImageUrl(content: string): string | null {
+/** Compact cards prefer a thumb companion. Full-size previews use the same first image. */
+function firstImage(content: string, compact: boolean): string | null {
   const { body } = parseNoteContent(content)
-
-  const markdownImages = findMarkdownImages(body)
-  if (markdownImages.length) {
-    const first = markdownImages[0]!
-    return first.thumbUrl || first.url
-  }
-
-  const htmlMatch = body.match(HTML_IMAGE_RE)
-  if (htmlMatch?.[1]) return htmlMatch[1]
-
-  return null
+  const [image] = findMarkdownImages(body, 0, body.length, 1)
+  if (image) return compact && image.thumbUrl ? image.thumbUrl : image.url
+  return body.match(HTML_IMAGE_RE)?.[1] ?? null
 }
 
-/** Full-resolution image URL (ignores thumb companions). */
+export function extractFirstImageUrl(content: string): string | null {
+  return firstImage(content, true)
+}
+
 export function extractFirstFullImageUrl(content: string): string | null {
-  const { body } = parseNoteContent(content)
-
-  const markdownImages = findMarkdownImages(body)
-  if (markdownImages.length) return markdownImages[0]!.url
-
-  const htmlMatch = body.match(HTML_IMAGE_RE)
-  if (htmlMatch?.[1]) return htmlMatch[1]
-
-  return null
+  return firstImage(content, false)
 }

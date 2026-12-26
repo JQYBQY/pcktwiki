@@ -1,6 +1,7 @@
 import type { BrowserOAuthClient, OAuthSession } from '@atproto/oauth-client-browser'
 import type { Agent } from '@atproto/api'
-import { createPublicReadCache, fetchPublicQuery } from '@pocket-app/atproto'
+import type { PublicAgent } from './public-agent'
+import { createPublicReadCache, fetchPublicQuery, type RepoReader } from '@pocket-app/atproto'
 import { getDevLoopbackClientMetadata, getOAuthConfig } from '@/lib/config'
 import { getRepoReadAgent, resolveDidDoc } from '@/lib/atproto/pds'
 import { getCachedDid, setCachedDid } from '@/lib/atproto/handle-cache'
@@ -170,7 +171,7 @@ export async function getAuthenticatedAgent(): Promise<Agent | null> {
   }
 }
 
-let publicAgent: Promise<Agent> | null = null
+let publicAgent: Promise<PublicAgent> | null = null
 const lookupHandle = createPublicReadCache<string, string>(HANDLE_CACHE_TTL_MS)
 
 export class HandleMismatchError extends Error {}
@@ -202,12 +203,9 @@ export async function resolveHandleToDid(handle: string): Promise<string> {
   }
 }
 
-export function getPublicAgent(): Promise<Agent> {
-  return publicAgent ??= import('@atproto/api').then(({ Agent }) =>
-    new Agent({
-      service: 'https://public.api.bsky.app',
-      fetch: boundedAtprotoFetch(fetchPublicQuery),
-    }),
+export function getPublicAgent(): Promise<PublicAgent> {
+  return publicAgent ??= import('./public-agent').then(({ publicReadAgent }) =>
+    publicReadAgent('https://public.api.bsky.app', boundedAtprotoFetch(fetchPublicQuery)),
   ).catch((error) => {
     publicAgent = null
     throw error
@@ -219,7 +217,7 @@ export async function getReadAgentForRepo(
   repoDid: string,
   authenticatedAgent: Agent | null = null,
   viewerDid: string | null = null,
-): Promise<Agent> {
+): Promise<RepoReader> {
   if (authenticatedAgent && viewerDid === repoDid) {
     return authenticatedAgent
   }

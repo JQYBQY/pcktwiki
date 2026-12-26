@@ -1,4 +1,5 @@
 import type { Agent } from '@atproto/api'
+import type { RepoReader } from '@pocket-app/atproto'
 import * as TID from '@atcute/tid'
 import { getRecord, listRecords, parseAtUri } from '@/lib/atproto/lichen'
 import { fetchBacklinks } from '@/lib/constellation/client'
@@ -206,7 +207,7 @@ async function api(url: string) {
 
 /** Resolve one shared button record from its at-uri (creator's repo, public). */
 export async function getDockButton(
-  agent: Agent,
+  agent: RepoReader,
   buttonUri: string,
 ): Promise<DockButtonRecord | null> {
   const parsed = parseAtUri(buttonUri)
@@ -249,7 +250,7 @@ export async function resolveDockButtonArt(
 
 /** Buttons shared by a given wiki's owner (their repo, their wikiRef). */
 export async function listDockButtonsForWiki(
-  agent: Agent,
+  agent: RepoReader,
   ownerDid: string,
   wikiRef: string,
 ): Promise<DockButtonRecord[]> {
@@ -345,7 +346,7 @@ export async function createForumTopic(
 
 /** Topics for a wiki via Constellation backlinks on .wikiRef (any author's repo). */
 export async function listForumTopics(
-  agent: Agent,
+  agent: RepoReader,
   wikiRef: string,
 ): Promise<ForumTopicRecord[]> {
   const linking = await fetchBacklinks({

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   formatMoney,
   isDonationsConfigured,
@@ -16,11 +16,15 @@ const TIERS: DonationTier[] = [
 
 describe('formatMoney', () => {
   it('formats whole minor units without cents', () => {
-    expect(formatMoney(2500, 'USD')).toBe('$25')
+    expect(formatMoney(2500, 'USD')).toBe(
+      new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(25),
+    )
   })
 
   it('keeps cents when the amount has them', () => {
-    expect(formatMoney(2550, 'USD')).toBe('$25.50')
+    expect(formatMoney(2550, 'USD')).toBe(
+      new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).format(25.5),
+    )
   })
 })
 
@@ -42,7 +46,7 @@ describe('timeAgo', () => {
 
   it('formats minutes with a relative formatter', () => {
     const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000).toISOString()
-    expect(timeAgo(fiveMinutesAgo)).toMatch(/5 minutes? ago/)
+    expect(timeAgo(fiveMinutesAgo)).toBe(new Intl.RelativeTimeFormat().format(-5, 'minute'))
   })
 })
 
@@ -67,4 +71,29 @@ describe('isDonationsConfigured', () => {
   it('mirrors whether an API URL is baked in at build time', () => {
     expect(isDonationsConfigured()).toBe(Boolean(import.meta.env.VITE_DONATIONS_API_URL))
   })
+})
+
+it('leaves bodyless donation reads simple and sends JSON only with the checkout request', async () => {
+  vi.stubEnv('VITE_DONATIONS_API_URL', 'https://donations.example')
+  vi.resetModules()
+  const requests: Request[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    requests.push(new Request(url, init))
+    return Response.json({})
+  })
+  try {
+    const api = await import('@/lib/donations')
+    await api.fetchDonationsConfig()
+    await api.fetchDonationSummary()
+    await api.fetchDonationCredits()
+    await api.createDonationCheckout({ amount: 500, interval: 'one_time' })
+    expect(requests.map((request) => [request.method, request.headers.get('Content-Type')])).toEqual([
+      ['GET', null], ['GET', null], ['GET', null], ['POST', 'application/json'],
+    ])
+    expect(await requests[3].json()).toEqual({ amount: 500, interval: 'one_time' })
+  } finally {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    vi.resetModules()
+  }
 })

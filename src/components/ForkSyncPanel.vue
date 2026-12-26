@@ -307,11 +307,6 @@ onMounted(() => {
   margin-top: 0.625rem;
 }
 
-.fork-change-diff-label {
-  margin: 0 0 0.35rem;
-  font-size: 0.75rem;
-}
-
 code {
   font-family: var(--pckt-font-mono);
 }

@@ -188,10 +188,6 @@ export function useKeyboardBrowse({
     link?.click()
   }
 
-  function onEscape(): boolean {
-    return exitSection()
-  }
-
   const layer: KeyboardNavLayer = {
     id,
     label,
@@ -202,7 +198,7 @@ export function useKeyboardBrowse({
     onActivate,
     moveFocus,
     onShortcut,
-    onEscape,
+    onEscape: exitSection,
   }
 
   let observer: ResizeObserver | undefined

@@ -25,13 +25,17 @@ function binary(length: number, fill: (data: DataView, bytes: Uint8Array) => voi
   return bytes
 }
 
-function byteOrder(a: string, b: string): number {
-  const left = utf8.encode(a)
-  const right = utf8.encode(b)
+function byteOrder(left: Uint8Array, right: Uint8Array): number {
   for (let i = 0; i < Math.min(left.length, right.length); i++) {
     if (left[i] !== right[i]) return left[i] - right[i]
   }
   return left.length - right.length
+}
+
+// Both ZIM tables use UTF-8 byte order. Encode each key once per table.
+function sortedIndices<T>(files: T[], key: (file: T) => string): number[] {
+  const keys = files.map((file) => utf8.encode(key(file)))
+  return files.map((_, index) => index).sort((a, b) => byteOrder(keys[a], keys[b]) || a - b)
 }
 
 /** Write a ZIM 6.0 archive with standard directory tables and uncompressed clusters. */
@@ -41,7 +45,7 @@ export function createZim(
   mainPath: string,
   illustration?: { pixels: number; png: Uint8Array },
 ): Blob {
-  const dataFiles = files.map((entry) => ({ ...entry, namespace: 'A' }))
+  const entries = files.map((entry) => ({ ...entry, namespace: 'A' }))
   if (new Set(files.map((entry) => entry.path)).size !== files.length ||
     files.some((entry) => !entry.path || entry.path.startsWith('/') || entry.path.includes('\0') ||
       !entry.mimeType || entry.mimeType.includes('\0') || entry.data.length > 90 * 1024 * 1024)) {
@@ -56,9 +60,9 @@ export function createZim(
     Publisher: metadata.publisher,
     Date: metadata.date,
   })) {
-    dataFiles.push({ namespace: 'M', path, mimeType: 'text/plain', data: utf8.encode(value) })
+    entries.push({ namespace: 'M', path, mimeType: 'text/plain', data: utf8.encode(value) })
   }
-  if (illustration) dataFiles.push({
+  if (illustration) entries.push({
     namespace: 'M',
     path: `Illustration_${illustration.pixels}x${illustration.pixels}@1`,
     mimeType: 'image/png',
@@ -66,11 +70,11 @@ export function createZim(
   })
   const counts = new Map<string, number>()
   for (const file of files) counts.set(file.mimeType, (counts.get(file.mimeType) ?? 0) + 1)
-  dataFiles.push({
+  entries.push({
     namespace: 'M', path: 'Counter', mimeType: 'text/plain',
     data: utf8.encode([...counts].map(([type, count]) => `${type}=${count}`).join(';')),
   })
-  dataFiles.sort((a, b) => byteOrder(`${a.namespace}/${a.path}`, `${b.namespace}/${b.path}`))
+  const dataFiles = sortedIndices(entries, (file) => `${file.namespace}/${file.path}`).map((index) => entries[index])
   const main = dataFiles.findIndex((entry) => entry.namespace === 'A' && entry.path === mainPath)
   if (main < 0) throw new Error('The wiki export has no home page.')
 
@@ -109,13 +113,10 @@ export function createZim(
   const titleTable = urlTable + dirents.length * 8
   const clusterTable = titleTable + dirents.length * 4
   const checksum = clusterTable + clusters.length * 8
-  const titleOrder = dataFiles.map((file, index) => ({ file, index })).sort((a, b) =>
-    byteOrder(`${a.file.namespace}/${a.file.title || a.file.path}`, `${b.file.namespace}/${b.file.title || b.file.path}`)
-    || a.index - b.index,
-  )
+  const titleOrder = sortedIndices(dataFiles, (file) => `${file.namespace}/${file.title || file.path}`)
   parts.push(
     binary(dirents.length * 8, (view) => dirents.forEach((position, index) => view.setBigUint64(index * 8, BigInt(position), true))),
-    binary(titleOrder.length * 4, (view) => titleOrder.forEach(({ index }, position) => view.setUint32(position * 4, index, true))),
+    binary(titleOrder.length * 4, (view) => titleOrder.forEach((index, position) => view.setUint32(position * 4, index, true))),
     binary(clusters.length * 8, (view) => clusters.forEach((position, index) => view.setBigUint64(index * 8, BigInt(position), true))),
   )
   const header = binary(80, (view, bytes) => {

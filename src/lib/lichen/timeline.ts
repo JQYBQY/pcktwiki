@@ -1,5 +1,5 @@
 import type { LichenNoteWithContent } from '@/types/lichen'
-import { parseNoteContent } from '@/lib/lichen/content-meta'
+import { parseFrontmatter } from '@/lib/lichen/frontmatter'
 import { isBranchSlug } from '@/lib/lichen/branches'
 import { isTalkSlug } from '@/lib/lichen/content-meta'
 
@@ -14,7 +14,7 @@ export function listTimelineEvents(notes: LichenNoteWithContent[]): TimelineEven
   const events: TimelineEvent[] = []
   for (const note of notes) {
     if (isTalkSlug(note.slug) || isBranchSlug(note.slug)) continue
-    const meta = parseNoteContent(note.content)
+    const meta = parseFrontmatter(note.content).frontmatter
     if (meta.template !== 'event' && !meta.date && !meta.era) continue
     if (!meta.date && !meta.era) continue
     const date = meta.date ?? ''
@@ -40,7 +40,7 @@ export function noteMatchesFilters(
   note: LichenNoteWithContent,
   filters: NoteFilters,
 ): boolean {
-  const meta = parseNoteContent(note.content)
+  const meta = parseFrontmatter(note.content).frontmatter
   if (filters.template && meta.template !== filters.template) return false
   if (filters.status && meta.status !== filters.status) return false
   if (filters.canon && (meta.canon ?? 'main') !== filters.canon) return false
@@ -55,5 +55,6 @@ export function filterNotes(
   notes: LichenNoteWithContent[],
   filters: NoteFilters,
 ): LichenNoteWithContent[] {
+  if (!filters.template && !filters.status && !filters.canon && !filters.hideNonMain) return notes.slice()
   return notes.filter((note) => noteMatchesFilters(note, filters))
 }

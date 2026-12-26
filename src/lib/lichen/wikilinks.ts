@@ -1,3 +1,4 @@
+import { wikilinkBodies } from '@/lib/lichen/wikilink-scan'
 import { parseRelationFromWikilink } from '@/lib/lichen/relations'
 import { routeHref } from '@/lib/base-url'
 
@@ -12,6 +13,7 @@ export interface WikilinkTarget {
 }
 
 export function slugifyHeading(value: string): string {
+  if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) return value
   return value
     .toLowerCase()
     .trim()
@@ -91,15 +93,17 @@ export function parseWikilinkTarget(
     }
   }
 
+  // Unslugifiable targets (e.g. CJK) keep their raw form.
+  const noteSlug = slugifyHeading(rawTarget) || rawTarget
+  const label = rawLabel || `${rawTarget}${sectionSuffix}`
+  if (currentWikiSlug && !currentOwnerHandle && !section) {
+    return { wikiSlug: currentWikiSlug, noteSlug, label }
+  }
   return {
     ...(currentOwnerHandle ? { ownerHandle: currentOwnerHandle } : {}),
     ...(currentWikiSlug ? { wikiSlug: currentWikiSlug } : {}),
-    // Plain targets canonicalize to article slugs so [[Yameii]] resolves the
-    // same as [[yameii]] — hrefs, backlinks, and missing-page detection all
-    // compare against lowercase slug sets. Unslugifiable targets (e.g. CJK)
-    // keep their raw form.
-    noteSlug: slugifyHeading(rawTarget) || rawTarget,
-    label: rawLabel || `${rawTarget}${sectionSuffix}`,
+    noteSlug,
+    label,
     ...(section ? { section } : {}),
   }
 }
@@ -107,27 +111,18 @@ export function parseWikilinkTarget(
 export function extractWikilinks(content: string, currentWikiSlug?: string): WikilinkTarget[] {
   const seen = new Set<string>()
   const links: WikilinkTarget[] = []
-  let pos = 0
-
-  while (pos < content.length) {
-    if (content[pos] === '[' && content[pos + 1] === '[') {
-      const closeIdx = content.indexOf(']]', pos + 2)
-      if (closeIdx === -1) break
-      const target = parseWikilinkTarget(content.slice(pos + 2, closeIdx), currentWikiSlug)
-      if (target && (target.noteSlug || target.wikiSlug)) {
-        const noteSlug = target.noteSlug || 'home'
-        const key = `${target.wikiSlug ?? currentWikiSlug ?? ''}:${noteSlug}`
-        if (!seen.has(key)) {
-          seen.add(key)
-          links.push({ ...target, noteSlug })
-        }
+  for (const inner of wikilinkBodies(content)) {
+    const target = parseWikilinkTarget(inner, currentWikiSlug)
+    if (target && (target.noteSlug || target.wikiSlug)) {
+      const noteSlug = target.noteSlug || 'home'
+      const key = `${target.wikiSlug ?? currentWikiSlug ?? ''}:${noteSlug}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        target.noteSlug = noteSlug
+        links.push(target)
       }
-      pos = closeIdx + 2
-    } else {
-      pos += 1
     }
   }
-
   return links
 }
 

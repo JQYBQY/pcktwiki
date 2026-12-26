@@ -4,87 +4,58 @@ import {
   indexArticlesFor,
   loadGlobalSearchIndex,
   searchGlobalIndex,
-  selectArticleTargets,
+  articleBatches,
+  wikiKey,
   type GlobalSearchIndex,
   type GlobalSearchResult,
 } from '@/lib/lichen/global-search'
 import { toUserFacingNetworkError } from '@/lib/http-retry'
 
-const CACHE_TTL_MS = BROWSE_CACHE_TTL_MS
-
 let cachedAt = 0
-let inflight: Promise<GlobalSearchIndex> | null = null
+let inflight: Promise<GlobalSearchIndex | null> | null = null
 const query = ref('')
 
-/**
- * Article indexing runs in rounds against whatever query is current. Tracking
- * the query a round was started for lets a new keystroke abandon the old sweep
- * instead of finishing work nobody is waiting for.
- */
-let articleSweepQuery: string | null = null
-
-/**
- * Shared with the index itself: the header bar and the search page are separate
- * component instances driving one sweep, so a per-instance flag would leave
- * whichever did not start it reporting the wrong state.
- */
-const indexingArticles = ref(false)
+// The header and results page share a single search. A repeated query can have an older round pending.
+const sweep = shallowRef<{ query: string } | null>(null)
+const indexingArticles = computed(() => sweep.value !== null)
 const loading = ref(false)
 const indexReady = ref(false)
 const error = ref<string | null>(null)
 const index = shallowRef<GlobalSearchIndex | null>(null)
 
-function cachedIndexValue(): GlobalSearchIndex | null {
-  return index.value
-}
-
 export function useGlobalWikiSearch() {
-  function publish(next: GlobalSearchIndex): void {
-    index.value = next
-  }
-
   async function ensureIndex(force = false): Promise<GlobalSearchIndex | null> {
-    const cached = cachedIndexValue()
-
-    if (!force && cached && Date.now() - cachedAt < CACHE_TTL_MS) {
-      indexReady.value = true
+    if (!force && inflight) return inflight
+    if (!force && index.value && Date.now() - cachedAt < BROWSE_CACHE_TTL_MS) {
       void sweepArticles()
-      return cached
-    }
-
-    if (inflight && !force) {
-      await inflight
-      indexReady.value = !!cachedIndexValue()
-      void sweepArticles()
-      return cachedIndexValue()
+      return index.value
     }
 
     loading.value = true
     error.value = null
 
-    inflight = loadGlobalSearchIndex()
+    const request: Promise<GlobalSearchIndex | null> = loadGlobalSearchIndex()
       .then((result) => {
+        if (inflight !== request) return null
         cachedAt = Date.now()
-        publish(result)
+        index.value = result
         indexReady.value = true
+        sweep.value = null
+        void sweepArticles()
         return result
       })
       .catch((err) => {
-        error.value = toUserFacingNetworkError(err)
-        throw err
+        if (inflight === request) error.value = toUserFacingNetworkError(err)
+        return null
       })
       .finally(() => {
-        loading.value = false
-        inflight = null
+        if (inflight === request) {
+          loading.value = false
+          inflight = null
+        }
       })
-
-    try {
-      const result = await inflight
-      void sweepArticles()
-      return result
-    } catch {
-      return null
-    }
+    inflight = request
+    return request
   }
 
   /**
@@ -94,33 +65,20 @@ export function useGlobalWikiSearch() {
    */
   async function sweepArticles(): Promise<void> {
     const current = query.value.trim()
-    if (current.length < 2 || !cachedIndexValue()) return
-    if (articleSweepQuery === current) return
-
-    articleSweepQuery = current
-    indexingArticles.value = true
+    if (!index.value || current.length < 2 || sweep.value?.query === current) return
+    const run = { query: current }
+    sweep.value = run
 
     try {
-      for (;;) {
-        const snapshot = cachedIndexValue()
-        if (articleSweepQuery !== current || !snapshot) return
-
-        const targets = selectArticleTargets(snapshot, current)
-        if (!targets.length) return
-
-        const next = await indexArticlesFor(snapshot, targets)
-        if (articleSweepQuery !== current) return
-
-        publish(next)
+      for (const targets of articleBatches(index.value, current)) {
+        const next = await indexArticlesFor(index.value, targets)
+        if (sweep.value !== run || query.value.trim() !== current) return
+        index.value = next
       }
     } catch {
-      // A failed round leaves the wikis it covered unindexed; the next query
-      // retries them. Wiki-level results are unaffected.
+      // The next query can retry the interrupted round.
     } finally {
-      if (articleSweepQuery === current) {
-        articleSweepQuery = null
-        indexingArticles.value = false
-      }
+      if (sweep.value === run) sweep.value = null
     }
   }
 
@@ -136,7 +94,7 @@ export function useGlobalWikiSearch() {
   const articlesComplete = computed(() => {
     const value = index.value
     if (!value) return false
-    return value.indexedWikis.size >= value.wikis.length
+    return value.wikis.every((wiki) => value.indexedWikis.has(wikiKey(wiki.handle, wiki.slug)))
   })
 
   return {

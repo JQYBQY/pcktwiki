@@ -45,6 +45,26 @@ export function gitCommand(args, { input, env = process.env } = {}) {
   })
 }
 
+// Git frames each --batch response as a header, the exact blob bytes, then LF.
+// Count bytes before decoding so embedded newlines and Unicode stay intact.
+async function readMarkdownBatch(git, batch, files) {
+  if (!batch.length) return
+  const input = batch.map(({ oid }) => oid).join('\n') + '\n'
+  const output = await git(['cat-file', '--batch'], { input })
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let offset = 0
+  for (const { file, header, size } of batch) {
+    const start = offset + header.length
+    const end = start + size
+    if (output.toString('utf8', offset, start) !== header || output[end] !== 10) {
+      throw new Error(`Unexpected Git blob response for ${file}.`)
+    }
+    files.set(file, decoder.decode(output.subarray(start, end)))
+    offset = end + 1
+  }
+  if (offset !== output.length) throw new Error('Unexpected trailing Git blob data.')
+}
+
 export async function createGitRepository(location, { remote, pushRemote = remote, branch, directory = '' }) {
   const ref = `refs/heads/${branch}`
   await gitCommand(['check-ref-format', ref])
@@ -82,11 +102,13 @@ export async function createGitRepository(location, { remote, pushRemote = remot
     const files = new Map()
     const assets = new Map()
     const reserved = new Set()
+    let batch = []
+    let batchBytes = 0
     const records = (await git(['ls-tree', '-r', '-l', '-z', commit, ...treeSelector])).toString('utf8').split('\0')
     for (const record of records) {
       if (!record) continue
       const tab = record.indexOf('\t')
-      const [mode, type, oid, size] = record.slice(0, tab).trim().split(/\s+/)
+      const [mode, type, oid, rawSize] = record.slice(0, tab).trim().split(/\s+/)
       const path = record.slice(tab + 1)
       if (!path.startsWith(prefix)) continue
       const file = path.slice(prefix.length)
@@ -95,14 +117,23 @@ export async function createGitRepository(location, { remote, pushRemote = remot
         reserved.add(file)
         continue
       }
+      const size = Number(rawSize)
       if (/\.md$/i.test(file)) {
-        if (Number(size) > 900_000) throw new Error(`Markdown exceeds the Lichen record limit: ${file}`)
-        const data = await git(['cat-file', 'blob', oid])
-        files.set(file, new TextDecoder('utf-8', { fatal: true }).decode(data))
+        if (size > 900_000) throw new Error(`Markdown exceeds the Lichen record limit: ${file}`)
+        const header = `${oid} blob ${size}\n`
+        const bytes = header.length + size + 1
+        if (batchBytes + bytes > byteLimit) {
+          await readMarkdownBatch(git, batch, files)
+          batch = []
+          batchBytes = 0
+        }
+        batch.push({ file, oid, header, size })
+        batchBytes += bytes
       } else {
-        assets.set(file, { oid, size: Number(size) })
+        assets.set(file, { oid, size })
       }
     }
+    await readMarkdownBatch(git, batch, files)
     const renames = new Map()
     if (previous && previous !== commit) {
       const fields = (await git(['diff', '--name-status', '-z', '-M', safeCommit(previous), commit, ...treeSelector])).toString('utf8').split('\0')

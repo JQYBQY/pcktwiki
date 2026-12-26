@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { moveBlockContaining } from '@/lib/editor-blocks'
 import { applyAction, activeActions } from '@/lib/editor/actions'
 import {
   findConsecutiveImageRun,
   findImageAt,
   findMarkdownImages,
-  moveBlockContaining,
+  findMasonryRun,
+  masonryRuns,
   moveImageToPosition,
   moveImageWithinRun,
   parseImageAlign,
@@ -44,6 +46,11 @@ function apply(
   return doc.slice(0, patch.from) + patch.insert + doc.slice(patch.to)
 }
 
+const plainLayout = {
+  align: null, size: null, crop: null, masonry: false, gap: null,
+  thumbUrl: null, width: null, height: null, isCaption: false,
+}
+
 describe('parseImageAlign', () => {
   it('accepts exact keywords only', () => {
     expect(parseImageAlign('left')).toBe('left')
@@ -53,120 +60,36 @@ describe('parseImageAlign', () => {
     expect(parseImageAlign('')).toBeNull()
   })
 
+  it('distinguishes absent layout from caption text', () => {
+    expect(parseImageTitle('   ')).toEqual(plainLayout)
+    expect(parseImageTitle('A coastal map')).toEqual({ ...plainLayout, isCaption: true })
+    expect(parseImageTitle('left A coastal map')).toEqual({ ...plainLayout, align: 'left', isCaption: true })
+  })
+
   it('reads align beside a thumb token', () => {
     expect(parseImageAlign('center thumb:blob:bafythumb')).toBe('center')
     expect(parseImageTitle('thumb:blob:bafythumb').thumbUrl).toBe('blob:bafythumb')
-    expect(parseImageTitle('right thumb:blob:bafythumb')).toEqual({
-      align: 'right',
-      size: null,
-      crop: null,
-      masonry: false,
-      gap: null,
-      thumbUrl: 'blob:bafythumb',
-      width: null,
-      height: null,
-      isCaption: false,
-    })
+    expect(parseImageTitle('right thumb:blob:bafythumb')).toEqual({ ...plainLayout, align: 'right', thumbUrl: 'blob:bafythumb' })
   })
 
   it('reads intrinsic dimensions', () => {
-    expect(parseImageTitle('1600x900')).toEqual({
-      align: null,
-      size: null,
-      crop: null,
-      masonry: false,
-      gap: null,
-      thumbUrl: null,
-      width: 1600,
-      height: 900,
-      isCaption: false,
-    })
-    expect(parseImageTitle('center thumb:blob:x 800x600')).toEqual({
-      align: 'center',
-      size: null,
-      crop: null,
-      masonry: false,
-      gap: null,
-      thumbUrl: 'blob:x',
-      width: 800,
-      height: 600,
-      isCaption: false,
-    })
+    expect(parseImageTitle('1600x900')).toEqual({ ...plainLayout, width: 1600, height: 900 })
+    expect(parseImageTitle('center thumb:blob:x 800x600')).toEqual({ ...plainLayout, align: 'center', thumbUrl: 'blob:x', width: 800, height: 600 })
   })
 
   it('reads display size tokens', () => {
-    expect(parseImageTitle('md')).toEqual({
-      align: null,
-      size: 'md',
-      crop: null,
-      masonry: false,
-      gap: null,
-      thumbUrl: null,
-      width: null,
-      height: null,
-      isCaption: false,
-    })
-    expect(parseImageTitle('left sm thumb:blob:x 800x600')).toEqual({
-      align: 'left',
-      size: 'sm',
-      crop: null,
-      masonry: false,
-      gap: null,
-      thumbUrl: 'blob:x',
-      width: 800,
-      height: 600,
-      isCaption: false,
-    })
+    expect(parseImageTitle('md')).toEqual({ ...plainLayout, size: 'md' })
+    expect(parseImageTitle('left sm thumb:blob:x 800x600')).toEqual({ ...plainLayout, align: 'left', size: 'sm', thumbUrl: 'blob:x', width: 800, height: 600 })
   })
 
   it('reads masonry token', () => {
-    expect(parseImageTitle('masonry')).toEqual({
-      align: null,
-      size: null,
-      crop: null,
-      masonry: true,
-      gap: null,
-      thumbUrl: null,
-      width: null,
-      height: null,
-      isCaption: false,
-    })
-    expect(parseImageTitle('md masonry 800x600')).toEqual({
-      align: null,
-      size: 'md',
-      crop: null,
-      masonry: true,
-      gap: null,
-      thumbUrl: null,
-      width: 800,
-      height: 600,
-      isCaption: false,
-    })
+    expect(parseImageTitle('masonry')).toEqual({ ...plainLayout, masonry: true })
+    expect(parseImageTitle('md masonry 800x600')).toEqual({ ...plainLayout, size: 'md', masonry: true, width: 800, height: 600 })
   })
 
   it('reads crop tokens', () => {
-    expect(parseImageTitle('square')).toEqual({
-      align: null,
-      size: null,
-      crop: 'square',
-      masonry: false,
-      gap: null,
-      thumbUrl: null,
-      width: null,
-      height: null,
-      isCaption: false,
-    })
-    expect(parseImageTitle('left md circle 800x600')).toEqual({
-      align: 'left',
-      size: 'md',
-      crop: 'circle',
-      masonry: false,
-      gap: null,
-      thumbUrl: null,
-      width: 800,
-      height: 600,
-      isCaption: false,
-    })
+    expect(parseImageTitle('square')).toEqual({ ...plainLayout, crop: 'square' })
+    expect(parseImageTitle('left md circle 800x600')).toEqual({ ...plainLayout, align: 'left', size: 'md', crop: 'circle', width: 800, height: 600 })
   })
 
   it('reads gallery gap tokens', () => {
@@ -382,6 +305,24 @@ describe('setImageGapAt', () => {
     expect(active.has('imageGapFlush')).toBe(false)
     expect(active.has('imageMasonry')).toBe(true)
   })
+})
+
+it('keeps galleries separate across ordinary images or text while preserving their order and gaps', () => {
+  const doc = [
+    '![A](blob:a "masonry gaplg")  ![B](blob:b "masonry")',
+    '![plain](blob:c)',
+    '![D](blob:d "masonry")',
+    'Text between galleries.',
+    '![E](blob:e "masonry gap0")',
+    '',
+    '![F](blob:f "masonry")',
+  ].join('\n')
+  const runs = [...masonryRuns(doc)]
+  expect(runs.map((run) => run.map((image) => image.alt))).toEqual([['A', 'B'], ['D'], ['E', 'F']])
+  expect(runs.map((run) => run[0].gap)).toEqual(['lg', null, 'flush'])
+  const images = findMarkdownImages(doc)
+  expect(findMasonryRun(doc, images[2])).toEqual([])
+  expect(findMasonryRun(doc, images[5])).toEqual(runs[2])
 })
 
 describe('findConsecutiveImageRun', () => {

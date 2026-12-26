@@ -14,14 +14,12 @@ import type { Env } from '../src/types'
 function localDb() {
   const sqlite = new DatabaseSync(':memory:')
   const prepare = (sql: string, args: SQLInputValue[] = []) => {
-    const run = () => {
-      const parameters = Object.fromEntries(args.map((value, index) => [`?${index + 1}`, value]))
-      return { meta: { changes: sqlite.prepare(sql).run(parameters).changes } }
-    }
     const parameters = Object.fromEntries(args.map((value, index) => [`?${index + 1}`, value]))
     return {
       bind: (...values: SQLInputValue[]) => prepare(sql, values),
-      run,
+      run: () => /^\s*SELECT\b/i.test(sql)
+        ? { results: sqlite.prepare(sql).all(parameters) }
+        : { meta: { changes: sqlite.prepare(sql).run(parameters).changes } },
       first: () => sqlite.prepare(sql).get(parameters) ?? null,
       all: () => ({ results: sqlite.prepare(sql).all(parameters) }),
     }
@@ -262,6 +260,54 @@ describe('Printful', () => {
 })
 
 describe('donation modes', () => {
+  it('reads each public view in one batch while keeping consent, categories and currencies separate', async () => {
+    sqlite.exec(`
+      INSERT INTO supporters
+        (customer_id, name, company, handle, listed, currency, subscription_id, subscription_status,
+         monthly_amount, total_paid, updated_at, livemode)
+      VALUES
+        ('corp', 'Owner', 'Atlas', NULL, 1, 'usd', 's1', 'active', 5000, 5000, 't', 1),
+        ('person', '', NULL, 'writer.example', 1, 'usd', 's2', 'active', 1000, 1000, 't', 1),
+        ('past', 'Former', NULL, NULL, 1, 'usd', 's3', 'canceled', NULL, 250, 't', 1),
+        ('once', 'Once', NULL, NULL, 1, 'usd', NULL, NULL, NULL, 500, 't', 1),
+        ('private', 'Unlisted', NULL, NULL, 0, 'usd', NULL, NULL, NULL, 100, 't', 1),
+        ('euro', 'Other', NULL, NULL, 1, 'eur', 's4', 'active', 8000, 8000, 't', 1);
+      INSERT INTO donations (event_id, kind, amount, currency, customer_id, created_at, livemode)
+      VALUES
+        ('a', 'monthly', 1000, 'usd', 'person', '2026-01-01', 1),
+        ('b', 'monthly', 1000, 'usd', 'person', '2026-02-01', 1),
+        ('c', 'one_time', 100, 'usd', 'private', '2026-03-01', 1),
+        ('d', 'monthly', 8000, 'eur', 'euro', '2026-04-01', 1);
+    `)
+    const batch = vi.spyOn(env.DB, 'batch')
+    expect(await getSummary(env, 'usd', true)).toEqual({
+      totalRaised: 2100, supporterCount: 2, monthlyTotal: 6000, activeMonthlyCount: 2, currency: 'usd',
+      recent: [
+        { amount: 100, name: null, createdAt: '2026-03-01' },
+        { amount: 1000, name: 'writer.example', createdAt: '2026-02-01' },
+        { amount: 1000, name: 'writer.example', createdAt: '2026-01-01' },
+      ],
+    })
+    const common = { url: null, tier: null, since: null }
+    expect(await getCredits(env, 'usd', true)).toEqual({
+      corporate: [{ ...common, name: 'Atlas', monthlyAmount: 5000 }],
+      individual: [{ ...common, name: 'writer.example', handle: 'writer.example', monthlyAmount: 1000 }],
+      past: [{ ...common, name: 'Former', handle: null, monthlyAmount: null }],
+      oneTime: [{ name: 'Once', url: null, handle: null, since: null }],
+    })
+    expect(batch.mock.calls.map(([statements]) => statements.length)).toEqual([3, 4])
+  })
+
+  it('distinguishes empty donation reports from failed reads', async () => {
+    expect(await getSummary(env, 'usd', true)).toEqual({
+      totalRaised: 0, currency: 'usd', supporterCount: 0, monthlyTotal: 0, activeMonthlyCount: 0, recent: [],
+    })
+    expect(await getCredits(env, 'usd', true)).toEqual({ corporate: [], individual: [], past: [], oneTime: [] })
+    sqlite.exec('DROP TABLE supporters')
+    await expect(getSummary(env, 'usd', true)).rejects.toThrow(/supporters/)
+    await expect(getCredits(env, 'usd', true)).rejects.toThrow(/supporters/)
+  })
+
   it('keeps sandbox totals and supporter credits out of live mode', async () => {
     const inputs = [false, true].map((liveMode) => recordCompletedCheckout(env, {
       eventId: `event-${liveMode}`, sessionId: `session-${liveMode}`, customerId: `customer-${liveMode}`,
@@ -276,4 +322,27 @@ describe('donation modes', () => {
     expect(() => getStripeLiveMode({ ...env, STRIPE_PUBLISHABLE_KEY: 'pk_test_example', STRIPE_SECRET_KEY: 'sk_live_example' }))
       .toThrow('same mode')
   })
+})
+
+it('checks deployment prerequisites without touching customer records', () => {
+  const db = new DatabaseSync(':memory:')
+  const sql = (file: string) => readFileSync(new URL('../db/' + file, import.meta.url), 'utf8')
+  const missing = () => db.prepare(sql('check-schema.sql')).all().map((row) => row.missing)
+  try {
+    expect(missing()).toHaveLength(7)
+    db.exec(sql('migrations/0001_initial.sql'))
+    db.exec('PRAGMA query_only = ON')
+    expect(missing()).toEqual([
+      'donations.livemode', 'store_checkout_snapshots', 'store_downloads.object_key',
+      'store_printful_orders', 'supporters.livemode',
+    ])
+    db.exec('PRAGMA query_only = OFF')
+    db.exec(sql('migrations/0002_commerce_fulfilment.sql'))
+    expect(missing()).toEqual([])
+    db.exec('ALTER TABLE store_printful_orders RENAME COLUMN tracking_json TO other')
+    db.exec('ALTER TABLE store_orders RENAME COLUMN currency TO old_currency')
+    expect(missing()).toEqual(['store_orders.currency', 'store_printful_orders.tracking_json'])
+  } finally {
+    db.close()
+  }
 })

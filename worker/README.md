@@ -127,6 +127,12 @@ installations and classify their historical donations as sandbox rows,
 matching this project's deployed Stripe mode. Operators with historical
 live donations must classify those records for their own account.
 
+Before deploying, check the target schema from this directory. This read-only query lists missing tables and columns. An empty result checks names only. Also confirm migration history, column types, historical payment mode and the intended binding. Use query mode for this check because remote file mode runs a D1 import.
+
+```sh
+npx wrangler d1 execute donations --remote --command "$(cat db/check-schema.sql)" --json
+```
+
 ### 2. Add your Stripe keys as secrets
 
 From the Stripe dashboard API keys page take the **secret key**

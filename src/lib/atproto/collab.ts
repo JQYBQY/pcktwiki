@@ -1,4 +1,5 @@
 import type { Agent } from '@atproto/api'
+import type { RepoReader } from '@pocket-app/atproto'
 import * as TID from '@atcute/tid'
 import { blobRefToJson } from '@/lib/atproto/blobs'
 import { resolvePdsUrl } from '@/lib/atproto/pds'
@@ -27,7 +28,7 @@ function typedRecord(collection: string, fields: RecordValue): RecordValue {
 // Policy
 // ---------------------------------------------------------------------------
 
-export async function listPolicies(agent: Agent, did: string): Promise<LichenPolicyRecord[]> {
+export async function listPolicies(agent: RepoReader, did: string): Promise<LichenPolicyRecord[]> {
   return listRecords(agent, did, COLLECTIONS.policy, (uri, cid, _rkey, value) => ({
     uri,
     cid,
@@ -140,7 +141,7 @@ export async function updatePolicyRecord(
 // Page grants
 // ---------------------------------------------------------------------------
 
-export async function listPageGrants(agent: Agent, did: string): Promise<LichenPageGrantRecord[]> {
+export async function listPageGrants(agent: RepoReader, did: string): Promise<LichenPageGrantRecord[]> {
   return listRecords(agent, did, COLLECTIONS.pageGrant, (uri, cid, _rkey, value) => ({
     uri,
     cid,
@@ -302,7 +303,7 @@ export async function updateSuggestionStatus(
 // ---------------------------------------------------------------------------
 
 export async function listApprovedMedia(
-  agent: Agent,
+  agent: RepoReader,
   did: string,
 ): Promise<LichenApprovedMediaRecord[]> {
   return listRecords(

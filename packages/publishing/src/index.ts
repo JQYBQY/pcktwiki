@@ -1,6 +1,6 @@
 import * as TID from '@atcute/tid'
 import type { Agent } from '@atproto/api'
-import { httpsUrl, parseAtRecordUri, repoRecords, type RepoReadAgent } from '@pocket-app/atproto'
+import { httpsUrl, parseAtRecordUri, repoRecords, type RepoReader } from '@pocket-app/atproto'
 
 export const STANDARD_PUBLICATION = 'site.standard.publication'
 export const STANDARD_DOCUMENT = 'site.standard.document'
@@ -69,14 +69,14 @@ function document({ uri, cid, value }: RecordEntry): StandardSiteDocument {
   }
 }
 
-async function getRecord(agent: RepoReadAgent, uri: string, collection: string) {
+async function getRecord(agent: RepoReader, uri: string, collection: string) {
   const ref = parseAtRecordUri(uri)
   if (ref?.collection !== collection) return null
   const { data } = await agent.com.atproto.repo.getRecord({ repo: ref.did, collection, rkey: ref.rkey })
   return data
 }
 
-export async function listStandardPublications(agent: RepoReadAgent, did: string) {
+export async function listStandardPublications(agent: RepoReader, did: string) {
   const rows: StandardSitePublication[] = []
   for await (const record of repoRecords(agent, did, STANDARD_PUBLICATION)) {
     rows.push(publication(record))
@@ -85,26 +85,24 @@ export async function listStandardPublications(agent: RepoReadAgent, did: string
 }
 
 export async function listStandardDocuments(
-  agent: RepoReadAgent,
+  agent: RepoReader,
   did: string,
   options: { site?: string; maxPages?: number } = {},
 ) {
   const rows: StandardSiteDocument[] = []
-  let read = 0
-  for await (const record of repoRecords(agent, did, STANDARD_DOCUMENT)) {
+  for await (const record of repoRecords(agent, did, STANDARD_DOCUMENT, 100, { maxPages: options.maxPages })) {
     const entry = document(record)
     if (!options.site || options.site === entry.site) rows.push(entry)
-    if (++read >= (options.maxPages ?? Infinity) * 100) break
   }
   return rows.sort((a, b) => (b.publishedAt ?? b.updatedAt ?? '').localeCompare(a.publishedAt ?? a.updatedAt ?? ''))
 }
 
-export async function readDocument(agent: RepoReadAgent, uri: string) {
+export async function readDocument(agent: RepoReader, uri: string) {
   const record = await getRecord(agent, uri, STANDARD_DOCUMENT)
   return record ? document(record) : null
 }
 
-export async function readPublication(agent: RepoReadAgent, uri: string) {
+export async function readPublication(agent: RepoReader, uri: string) {
   const record = await getRecord(agent, uri, STANDARD_PUBLICATION)
   return record ? publication(record) : null
 }

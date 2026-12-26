@@ -12,7 +12,6 @@ export interface Backlink {
 export function computeBacklinks(
   notes: LichenNoteWithContent[],
   wikiSlug: string,
-  knownWikiSlugs: Set<string>,
 ): Backlink[] {
   const backlinks: Backlink[] = []
 
@@ -20,7 +19,6 @@ export function computeBacklinks(
     const targets = extractWikilinks(note.content, wikiSlug)
     for (const target of targets) {
       const targetWikiSlug = target.wikiSlug ?? wikiSlug
-      if (!knownWikiSlugs.has(targetWikiSlug)) continue
       backlinks.push({
         sourceNoteUri: note.uri,
         sourceSlug: note.slug,

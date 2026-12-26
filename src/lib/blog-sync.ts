@@ -1,6 +1,6 @@
 import type { LichenNoteWithContent, StandardSiteDocument } from '@/types/lichen'
 import { uniqueSlug } from '@/lib/atproto/lichen'
-import { parseNoteContent } from '@/lib/lichen/content-meta'
+import { parseFrontmatter } from '@/lib/lichen/frontmatter'
 
 export function blogPathToSlug(path?: string): string | null {
   if (!path) return null
@@ -21,23 +21,39 @@ export interface BlogStubSuggestion {
   linkedByBlogPath: boolean
 }
 
+function indexBlogNotes(notes: LichenNoteWithContent[]) {
+  const bySlug = new Map<string, LichenNoteWithContent>()
+  for (const note of notes) {
+    if (!bySlug.has(note.slug)) bySlug.set(note.slug, note)
+  }
+
+  // Slugs take precedence. Only inspect frontmatter if a path needs a fallback.
+  let paths: Map<string, LichenNoteWithContent> | undefined
+  function byPath(path?: string) {
+    if (!path) return
+    if (!paths) {
+      paths = new Map()
+      for (const note of notes) {
+        const { blogPath } = parseFrontmatter(note.content).frontmatter
+        if (blogPath && !paths.has(blogPath)) paths.set(blogPath, note)
+      }
+    }
+    return paths.get(path)
+  }
+  return { bySlug, byPath }
+}
+
 export function findBlogStubSuggestions(
   posts: StandardSiteDocument[],
   notes: LichenNoteWithContent[],
 ): BlogStubSuggestion[] {
   const suggestions: BlogStubSuggestion[] = []
-  const existingSlugs = new Set(notes.map((note) => note.slug))
+  if (!posts.length) return suggestions
+  const { bySlug, byPath } = indexBlogNotes(notes)
 
   for (const post of posts) {
-    const suggestedSlug = blogPathToSlug(post.path) ?? uniqueSlug(post.title ?? 'post', [...existingSlugs])
-    const existingBySlug = notes.find((note) => note.slug === suggestedSlug)
-    const existingByPath = notes.find((note) => {
-      const parsed = parseNoteContent(note.content)
-      return parsed.blogPath && parsed.blogPath === post.path
-    })
-    const existingNote = existingBySlug ?? existingByPath
-
-    if (!existingNote) {
+    const suggestedSlug = blogPathToSlug(post.path) ?? uniqueSlug(post.title ?? 'post', bySlug)
+    if (!bySlug.has(suggestedSlug) && !byPath(post.path)) {
       suggestions.push({
         post,
         suggestedSlug,
@@ -49,20 +65,19 @@ export function findBlogStubSuggestions(
   return suggestions
 }
 
-export function findWikiNoteForBlogPost(
-  post: StandardSiteDocument,
+export function findBlogWikiLinks(
+  posts: StandardSiteDocument[],
   notes: LichenNoteWithContent[],
-): LichenNoteWithContent | undefined {
-  const slug = blogPathToSlug(post.path)
-  if (slug) {
-    const bySlug = notes.find((note) => note.slug === slug)
-    if (bySlug) return bySlug
+): Map<string, LichenNoteWithContent> {
+  const links = new Map<string, LichenNoteWithContent>()
+  if (!posts.length || !notes.length) return links
+  const { bySlug, byPath } = indexBlogNotes(notes)
+  for (const post of posts) {
+    const slug = blogPathToSlug(post.path)
+    const note = (slug ? bySlug.get(slug) : undefined) ?? byPath(post.path)
+    if (note) links.set(post.uri, note)
   }
-
-  return notes.find((note) => {
-    const parsed = parseNoteContent(note.content)
-    return parsed.blogPath && post.path && parsed.blogPath === post.path
-  })
+  return links
 }
 
 export function defaultBlogStubContent(

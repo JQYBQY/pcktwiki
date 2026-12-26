@@ -18,7 +18,30 @@ npm run review:changes -- --capture .e2e/before.json
 npm run review:changes -- --snapshot .e2e/before.json --actor Codex --expect wiki,identity
 ```
 
+Use a new filename if the snapshot exists. To guard remote work, append `--host "$expected_host" --root "$physical_root" --origin "$expected_origin"` to the capture command. Supply trusted values from the task. Never copy them from the target being checked. The origin comparison is exact, including a trailing `.git`. Keep credentials out of command arguments.
+
+Run `npm run verify:workflow` after changing the review tooling. A disposable checkout exercises wrong targets, repeated captures, paths pointing to the same file, independent snapshots, existing edits, binary changes and unexpected areas. Older snapshots omit binary assets, so capture a fresh one before editing assets.
+
 Open `.e2e/code-changes.html`. Protected features and changes outside the declared scope stand out, with their changed files and the behavior to verify. Area IDs and file patterns live in `scripts/review-areas.mjs`. A snapshot contains filenames and hashes. Attribution comes from the explicit `--actor` label. Git and file hashes cannot determine whether a person or an AI made an edit. Use `--base origin/main` for a branch-wide report. Pull request builds add the same review to the Actions summary.
+
+## Focus a change
+
+For broad local changes, `npm run verify:core` shares package preparation and runs the build, unit tests, Worker type check and Tangled tests. Wait for it to finish before `npm run test:e2e`. Use the individual commands below on memory-constrained machines or while diagnosing a failure.
+
+Use the installed workspace dependencies. A fresh checkout needs both `npm ci` and `npm ci --prefix worker`. The app's pretest, prebuild and browser hooks already build the Pocket packages. With dependencies installed, unit tests, Tangled tests and Worker type checks can run concurrently. Serialize steps that rebuild the same package outputs. Avoid starting a second dev server for e2e. The runner starts its own on a free loopback port.
+
+```sh
+npm test -- src/lib/atproto/recent-revisions.test.ts src/stores/lichen-window.test.ts
+npm test -- src/composables/useGlobalWikiSearch.test.ts src/lib/lichen/search-directory.test.ts
+npm test -- src/composables/useEditorDraft.test.ts
+npm test -- src/stores/lichen-offline.test.ts src/lib/offline/storage.test.ts src/lib/atproto/wiki-loader.test.ts src/lib/lichen/wiki-reader.test.ts
+npm test -- src/lib/lichen/global-search.test.ts src/lib/export/wiki-portable.test.ts
+npm run test:e2e -- wiki-editing.e2e.ts
+```
+
+For revision fixtures, use decreasing TIDs by default and opaque cursors. Cover the next page, stale navigation and an unavailable AppView. Never use a real account for editor tests. The owner fixture switches the viewer after mount. Wait for the editor and fonts before targeting the responsive navbar. Preserve a failing run's `.e2e/report.json` and traces before rerunning.
+
+On deep history routes verify both a cold load and a cached refresh. A scan may resume only within the same load. Test a non-round note count beyond the 13-page window, an abandoned route and a contributor head. For offline edits, test a full storage quota, owner switching and a lost PUT response against a synthetic PDS. Confirm that the retry reads back the exact original revision and never discards a conflict.
 
 ## Run the checks
 
@@ -36,7 +59,25 @@ The public request budget applies per origin in the running app. Different servi
 
 ## Measure changes
 
-`npm run verify:performance` measures a large wiki rewind, counts upstream reads under a burst of duplicate requests, and reports production source and JavaScript entry size. To compare against a previous workspace, save its `src/lib/lichen/wiki-versions.ts` and `src/lib/constellation/client.ts` in a directory under the project and run a production build to a separate output directory. Capture its source counts with `review:changes --capture`. Pass those paths to `verify:performance --baseline-modules`, `--baseline-build`, and `--baseline-snapshot`. After building the current code, pass `.e2e/performance.json` to `review:changes --metrics` to include the comparison in the visual report.
+Use a root-domain build and the same Node version for both sides. Run the first block before edits in a fresh comparison directory. Keep it inside the checkout so Vite can load the saved modules.
+
+```sh
+base=.e2e/baseline
+mkdir -p "$base"
+npm run review:changes -- --capture "$base/before.json"
+cp src/lib/lichen/wiki-versions.ts src/lib/constellation/client.ts "$base/"
+npm run build -- --outDir "$base/dist"
+```
+
+After edits, substitute the relevant area IDs.
+
+```sh
+npm run build
+npm run verify:performance -- --baseline-modules "$base" --baseline-build "$base/dist" --baseline-snapshot "$base/before.json"
+npm run review:changes -- --snapshot "$base/before.json" --actor Codex --expect wiki,discovery --metrics .e2e/performance.json
+```
+
+The comparison checks both patch-only histories and histories with snapshots. It counts upstream backlink reads and measures the combined gzip size of the entry script and its static module preloads. Lazy route chunks and service-worker installation are excluded. The saved modules use current shared imports. If those imports changed, run the benchmark in each checkout separately. Use `npx vue-tsc -b --force` for a fresh diagnostic pass when changing the build graph.
 
 The project MCP config registers Cameron Rye’s public-data AT Protocol tools with a read-only allowlist and the Kapa AT Protocol documentation endpoint. The docs service uses Google or GitHub OAuth. [AT Protocol MCP package](https://cameronrye.github.io/atproto-mcp/) · [Kapa authentication](https://docs.kapa.ai/integrations/mcp/overview#authentication)
 

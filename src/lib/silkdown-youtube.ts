@@ -12,7 +12,6 @@ import {
   type DecorationSet,
 } from '@codemirror/view'
 import { parseYouTubeId, youTubeThumbUrl } from '@/lib/youtube'
-import { finishDecorationSet } from '@/lib/silkdown-decorate'
 
 /** `{{youtube ID}}` or `{{youtube <url>}}`, single line. */
 const YOUTUBE_RE = /\{\{youtube\s+([^\n}]+?)\}\}/gi
@@ -98,7 +97,7 @@ function decorateYoutube(doc: Text): DecorationSet {
       Decoration.replace({ widget: new YoutubeWidget(raw), block: true }),
     )
   }
-  return finishDecorationSet(builder)
+  return builder.finish()
 }
 
 const youtubeDecorations = StateField.define<DecorationSet>({

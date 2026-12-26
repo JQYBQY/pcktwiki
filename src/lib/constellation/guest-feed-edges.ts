@@ -1,30 +1,14 @@
+import { resolveAuthorHandle } from './author-handle'
 import { CONSTELLATION_FETCH_CONCURRENCY } from '@/lib/cache-constants'
 import { runSettledWithConcurrency } from '@/lib/concurrency'
-import { getPublicAgent, resolveHandleToDid } from '@/lib/atproto/auth'
+import { resolveHandleToDid } from '@/lib/atproto/auth'
 import { fetchBacklinks } from '@/lib/constellation/client'
 import { COLLECTIONS } from '@/lib/lichen/collections'
 import { wikiKey, type GuestFeedWiki } from '@/data/guest-feed'
 import type { GuestFeedWikiDisplay, WikiGraphEdge } from '@/lib/lichen/guest-feed'
 
-const handleCache = new Map<string, string | null>()
-
 async function wikiDid(wiki: GuestFeedWiki): Promise<string> {
   return resolveHandleToDid(wiki.handle)
-}
-
-async function resolveDidToHandle(did: string): Promise<string | null> {
-  if (handleCache.has(did)) return handleCache.get(did) ?? null
-
-  try {
-    const agent = await getPublicAgent()
-    const profile = await agent.getProfile({ actor: did })
-    const handle = profile.data.handle ?? null
-    handleCache.set(did, handle)
-    return handle
-  } catch {
-    handleCache.set(did, null)
-    return null
-  }
 }
 
 export async function discoverConstellationEdges(
@@ -74,7 +58,7 @@ export async function discoverConstellationEdges(
         if (seenPairs.has(pair)) continue
         seenPairs.add(pair)
 
-        const bookmarkerHandle = await resolveDidToHandle(record.did)
+        const bookmarkerHandle = await resolveAuthorHandle(record.did)
         const label = bookmarkerHandle
           ? `Bookmarked by @${bookmarkerHandle}`
           : 'Bookmarked on the network'

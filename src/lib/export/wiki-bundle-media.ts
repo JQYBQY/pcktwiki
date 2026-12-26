@@ -48,7 +48,7 @@ export interface WikiBundleChrome {
   headerImage?: BundleMediaRef | null
 }
 
-function extFromMime(mime: string | null, url: string): string {
+export function extFromMime(mime: string | null, url: string): string {
   if (mime?.includes('png')) return 'png'
   if (mime?.includes('webp')) return 'webp'
   if (mime?.includes('gif')) return 'gif'
@@ -64,7 +64,36 @@ function safeMediaName(sourceKey: string, ext: string): string {
   return `${base}.${ext}`
 }
 
-async function fetchBytes(url: string): Promise<{ bytes: Uint8Array; mime: string | null } | null> {
+/** Both ZIP layouts number collisions in the order that successful reads arrive. */
+export function mediaNameAllocator() {
+  const next = new Map<string, number>()
+  return (name: string) => {
+    let index = next.get(name)
+    if (index === undefined) {
+      next.set(name, 2)
+      return name
+    }
+    const dot = name.lastIndexOf('.')
+    const stem = name.slice(0, dot)
+    const ext = name.slice(dot)
+    let candidate: string
+    do {
+      candidate = stem + '-' + index++ + ext
+    } while (next.has(candidate))
+    next.set(name, index)
+    next.set(candidate, 2)
+    return candidate
+  }
+}
+
+interface ExportMedia {
+  bytes: Uint8Array
+  mime: string | null
+}
+
+export type ExportMediaCache = Map<string, ExportMedia>
+
+async function fetchBytes(url: string): Promise<ExportMedia | null> {
   try {
     const cached = await getMediaBlob(url)
     if (cached) {
@@ -87,6 +116,15 @@ async function fetchBytes(url: string): Promise<{ bytes: Uint8Array; mime: strin
   } catch {
     return null
   }
+}
+
+/** A ZIP's static site can reuse successful reads from its Markdown export. */
+export async function readExportMedia(url: string, cache?: ExportMediaCache) {
+  const cached = cache?.get(url)
+  if (cached) return cached
+  const media = await fetchBytes(url)
+  if (media) cache?.set(url, media)
+  return media
 }
 
 async function resolveFetchUrl(ownerDid: string, imageOrUrl: unknown): Promise<string | null> {
@@ -112,11 +150,12 @@ export interface PackedMedia {
 export async function packWikiMedia(
   wiki: LichenWikiRecord,
   notes: LichenNoteWithContent[],
+  cache?: ExportMediaCache,
 ): Promise<PackedMedia> {
   const files: Record<string, Uint8Array> = {}
   const urlMap = new Map<string, string>()
   const cidMap = new Map<string, string>()
-  const usedNames = new Set<string>()
+  const allocate = mediaNameAllocator()
 
   async function packOne(key: string, imageOrUrl: unknown): Promise<string | null> {
     const cid = typeof imageOrUrl === 'string' && imageOrUrl.startsWith('blob:')
@@ -132,19 +171,11 @@ export async function packWikiMedia(
     if (!fetchUrl) return null
     if (urlMap.has(fetchUrl)) return urlMap.get(fetchUrl)!
 
-    const fetched = await fetchBytes(fetchUrl)
+    const fetched = await readExportMedia(fetchUrl, cache)
     if (!fetched) return null
 
     const sourceKey = cid || key
-    let name = safeMediaName(sourceKey, extFromMime(fetched.mime, fetchUrl))
-    if (usedNames.has(name)) {
-      const stem = name.replace(/\.[^.]+$/, '')
-      const ext = name.slice(stem.length)
-      let i = 2
-      while (usedNames.has(`${stem}-${i}${ext}`)) i += 1
-      name = `${stem}-${i}${ext}`
-    }
-    usedNames.add(name)
+    const name = allocate(safeMediaName(sourceKey, extFromMime(fetched.mime, fetchUrl)))
     const path = `media/${name}`
     files[path] = fetched.bytes
 
@@ -177,16 +208,19 @@ export async function packWikiMedia(
   return { files, urlMap, cidMap }
 }
 
-export function rewriteContentUrls(content: string, urlMap: Map<string, string>): string {
-  if (!urlMap.size) return content
-  let next = content
-  // Longer keys first so getBlob URLs rewrite before shorter fragments.
-  const entries = [...urlMap.entries()].sort((a, b) => b[0].length - a[0].length)
-  for (const [from, to] of entries) {
-    if (!from) continue
-    next = next.split(from).join(to)
+// Prepare once per batch. Longer keys win, and later replacements can match earlier output.
+function mediaRewriter(entries: [string, string][]) {
+  entries.sort((a, b) => b[0].length - a[0].length)
+  return (content: string): string => {
+    for (const [from, to] of entries) {
+      if (content.includes(from)) content = content.split(from).join(to)
+    }
+    return content
   }
-  return next
+}
+
+export function createContentUrlRewriter(urlMap: ReadonlyMap<string, string>) {
+  return mediaRewriter([...urlMap].filter(([from]) => from))
 }
 
 export function toBundleMediaRef(
@@ -273,14 +307,8 @@ export async function uploadBundleMedia(
   return map
 }
 
-export function remapContentMedia(content: string, mediaMap: MediaUploadMap): string {
-  if (!mediaMap.size) return content
-  let next = content
-  const entries = [...mediaMap.entries()].sort((a, b) => b[0].length - a[0].length)
-  for (const [path, uploaded] of entries) {
-    next = next.split(path).join(uploaded.blobUrl)
-  }
-  return next
+export function createContentMediaRemapper(mediaMap: MediaUploadMap) {
+  return mediaRewriter(Array.from(mediaMap, ([path, uploaded]) => [path, uploaded.blobUrl]))
 }
 
 export function remapHeaderLinks(

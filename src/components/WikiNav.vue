@@ -8,7 +8,9 @@ import {
   watch,
 } from 'vue'
 import type { LichenNoteWithContent } from '@/types/lichen'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
+import { routeHref } from '@/lib/base-url'
+import { useInternalLinkNavigation } from '@/composables/useInternalLinkNavigation'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
@@ -32,6 +34,9 @@ const props = defineProps<{
 const auth = useAuthStore()
 const lichen = useLichenStore()
 const editMode = useWikiEditMode()
+const route = useRoute()
+const { onMarkdownClick: onArticleClick } = useInternalLinkNavigation()
+const routeSlug = computed(() => route.name === 'wiki-note' ? route.params.noteSlug : undefined)
 
 const COMMIT_ID = 'wiki-sidebar-order'
 
@@ -218,7 +223,6 @@ watch(
     }
     void refreshDragHandles()
   },
-  { deep: true },
 )
 
 watch(orderedNotes, () => {
@@ -259,59 +263,67 @@ onUnmounted(() => {
         class="wiki-nav"
         :class="{ 'is-reordering': reorderable }"
         aria-label="Wiki articles"
+        @click="onArticleClick"
+        @keydown.enter="!reorderable && $event.stopPropagation()"
       >
-        <div
-          v-for="(note, index) in orderedNotes"
-          :key="note.uri"
-          class="wiki-nav-row"
-          :data-block-index="reorderable ? index : undefined"
-        >
-          <button
-            v-if="reorderable"
-            type="button"
-            class="wiki-editor-block-handle wiki-nav-handle"
-            :aria-label="`Drag to reorder ${displayLabel(note)}`"
-            title="Drag to reorder"
-          >
-            <svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true">
-              <circle cx="2" cy="2" r="1.5" fill="currentColor" />
-              <circle cx="8" cy="2" r="1.5" fill="currentColor" />
-              <circle cx="2" cy="8" r="1.5" fill="currentColor" />
-              <circle cx="8" cy="8" r="1.5" fill="currentColor" />
-              <circle cx="2" cy="14" r="1.5" fill="currentColor" />
-              <circle cx="8" cy="14" r="1.5" fill="currentColor" />
-            </svg>
-          </button>
-          <input
-            v-if="reorderable"
-            class="wiki-nav-label-input"
-            type="text"
-            maxlength="64"
-            :value="draftNavTitleValue(note)"
-            :placeholder="note.title"
-            :aria-label="`Sidebar label for ${note.title}`"
-            title="Sidebar label — leave blank to use the page title"
-            @input="setDraftNavTitle(note.slug, ($event.target as HTMLInputElement).value)"
-          />
-          <RouterLink
-            v-else
-            :to="`${basePath}/${note.slug}`"
+        <template v-if="!reorderable">
+          <a
+            v-for="note in orderedNotes"
+            :key="note.uri"
+            :href="routeHref(`${basePath}/${note.slug}`)"
             class="wiki-nav-link"
-            :class="{ active: note.slug === activeSlug }"
+            :class="{
+              active: note.slug === activeSlug,
+              'router-link-active router-link-exact-active': note.slug === routeSlug,
+            }"
+            :aria-current="note.slug === routeSlug ? 'page' : undefined"
           >
-            {{ displayLabel(note) }}
-          </RouterLink>
-          <button
-            v-if="reorderable"
-            type="button"
-            class="wiki-nav-remove"
-            :aria-label="`Remove ${displayLabel(note)} from sidebar`"
-            title="Remove from sidebar"
-            @click="removeFromSidebar(note.slug)"
+            {{ noteNavLabel(note) }}
+          </a>
+        </template>
+        <template v-else>
+          <div
+            v-for="(note, index) in orderedNotes"
+            :key="note.uri"
+            class="wiki-nav-row"
+            :data-block-index="index"
           >
-            ×
-          </button>
-        </div>
+            <button
+              type="button"
+              class="wiki-editor-block-handle wiki-nav-handle"
+              :aria-label="`Drag to reorder ${displayLabel(note)}`"
+              title="Drag to reorder"
+            >
+              <svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true">
+                <circle cx="2" cy="2" r="1.5" fill="currentColor" />
+                <circle cx="8" cy="2" r="1.5" fill="currentColor" />
+                <circle cx="2" cy="8" r="1.5" fill="currentColor" />
+                <circle cx="8" cy="8" r="1.5" fill="currentColor" />
+                <circle cx="2" cy="14" r="1.5" fill="currentColor" />
+                <circle cx="8" cy="14" r="1.5" fill="currentColor" />
+              </svg>
+            </button>
+            <input
+              class="wiki-nav-label-input"
+              type="text"
+              maxlength="64"
+              :value="draftNavTitleValue(note)"
+              :placeholder="note.title"
+              :aria-label="`Sidebar label for ${note.title}`"
+              title="Sidebar label — leave blank to use the page title"
+              @input="setDraftNavTitle(note.slug, ($event.target as HTMLInputElement).value)"
+            />
+            <button
+              type="button"
+              class="wiki-nav-remove"
+              :aria-label="`Remove ${displayLabel(note)} from sidebar`"
+              title="Remove from sidebar"
+              @click="removeFromSidebar(note.slug)"
+            >
+              ×
+            </button>
+          </div>
+        </template>
 
         <p v-if="reorderable && !orderedNotes.length" class="wiki-nav-empty muted">
           No pages in the sidebar.
@@ -406,7 +418,6 @@ onUnmounted(() => {
 }
 
 .wiki-nav-link {
-  flex: 1;
   min-width: 0;
   display: block;
   padding: 0.55rem 0.65rem;

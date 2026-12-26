@@ -6,7 +6,8 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { syncWiki } from './bridge.mjs'
 import { createGitRepository, gitCommand } from './git.mjs'
-import { mergeText, planSync } from './plan.mjs'
+import { createMediaSync } from './media.mjs'
+import { digest, mergeText, planSync } from './plan.mjs'
 import { parseTangledPush } from './webhook.mjs'
 
 test('merges separate edits and stops overlapping edits and delete/edit races', () => {
@@ -53,7 +54,7 @@ test('only accepts authentic pushes for the configured repository and branch', (
   assert.equal(deliver(payload, { 'x-tangled-delivery': '../state' }).status, 400)
 })
 
-test('syncs in both directions and resumes a failed push without publishing again', async (t) => {
+async function temporaryDirectory(t) {
   const temporaryRoot = await realpath(tmpdir())
   const root = await mkdtemp(join(temporaryRoot, 'pckt-sync-test-'))
   t.after(async () => {
@@ -61,6 +62,63 @@ test('syncs in both directions and resumes a failed push without publishing agai
     assert.equal(dirname(path), temporaryRoot)
     await rm(path, { recursive: true })
   })
+  return root
+}
+
+test('snapshots repeated, empty and Unicode blobs across the Git output limit', async (t) => {
+  const root = await temporaryDirectory(t)
+  const git = (args, input) => gitCommand(['-C', root, ...args], { input }).then((result) => result.toString().trim())
+  await git(['init', '--bare', '--quiet', '--object-format=sha1'])
+  const repo = await createGitRepository(root, { branch: 'wiki' })
+  const blob = (data) => git(['hash-object', '-w', '--stdin'], data)
+  const tree = (entries) => git(['mktree'], entries.map(([name, oid]) => `100644 blob ${oid}\t${name}\n`).join(''))
+  const large = 'x'.repeat(900_000)
+  const text = 'Caf\u00e9\n\u{1f30a}\nwithout trailing LF'
+  const oid = await blob(large)
+  const repeated = Array.from({ length: 10 }, (_, i) => [`${i}.md`, oid])
+  const entries = [...repeated, ['empty.md', await blob('')], ['note.md', await blob(text)]]
+  const { files } = await repo.snapshot(await tree(entries))
+  assert.deepEqual([...files.keys()], entries.map(([name]) => name))
+  for (const [name] of repeated) assert.equal(files.get(name), large)
+  assert.equal(files.get('empty.md'), '')
+  assert.equal(files.get('note.md'), text)
+
+  const invalid = await tree([['invalid.md', await blob(Buffer.from([0xff]))]])
+  await assert.rejects(repo.snapshot(invalid), /encoded data|utf-8/i)
+  const oversized = await tree([['large.md', await blob(large + '!')]])
+  await assert.rejects(repo.snapshot(oversized), /exceeds the Lichen record limit/)
+})
+
+test('shares Lichen images per sync and fails closed on conflicts and unavailable files', async (t) => {
+  const url = '/blob/did:plc:example/abc123'
+  const image = Buffer.from('image')
+  const path = `attachments/${digest(image)}.png`
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response(image, {
+    headers: { 'content-type': 'image/png' },
+  }))
+  const git = { assets: new Map(), reserved: new Set() }
+  const start = () => createMediaSync({}, git, {})
+  const normalize = (media) => Promise.all([
+    media.normalizeNote({ uri: 'one', content: `![one](${url})` }, 'one.md'),
+    media.normalizeNote({ uri: 'two', content: `![two](https://lichen.wiki${url})` }, 'guide/two.md'),
+  ])
+  const media = start()
+  const [one, two] = await normalize(media)
+  assert.equal(request.mock.callCount(), 1)
+  assert.equal(one.content, `![one](${path})`)
+  assert.equal(two.content, `![two](../${path})`)
+  assert.deepEqual([...media.exports], [[path, image]])
+  git.reserved.add(path)
+  await assert.rejects(normalize(start()), /conflicts with Lichen attachment/)
+  git.reserved.clear()
+  request.mock.mockImplementationOnce(async () => new Response(null, { status: 503 }))
+  await assert.rejects(normalize(start()), /Could not read an image/)
+  await normalize(start())
+  assert.equal(request.mock.callCount(), 4)
+})
+
+test('syncs in both directions and resumes a failed push without publishing again', async (t) => {
+  const root = await temporaryDirectory(t)
   const remote = join(root, 'remote.git')
   const repo = join(root, 'author')
   const author = (...args) => gitCommand(['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args])

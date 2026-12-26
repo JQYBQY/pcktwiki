@@ -6,7 +6,8 @@
  * browser's native undo stack intact.
  */
 
-import { setImageAlignAt, setImageSizeAt, setImageCropAt, setImageMasonryAt, setImageGapAt, moveBlockContaining, findImageAt, effectiveImageGap, type ImageAlign, type ImageCrop, type ImageGap, type ImageSize } from '@/lib/editor/image-align'
+import { setImageAlignAt, setImageSizeAt, setImageCropAt, setImageMasonryAt, setImageGapAt, findImageAt, effectiveImageGap, type ImageAlign, type ImageCrop, type ImageGap, type ImageSize } from '@/lib/editor/image-align'
+import { moveBlockContaining } from '@/lib/editor-blocks'
 import { parseYouTubeId } from '@/lib/youtube'
 
 export interface EditPatch {
@@ -84,8 +85,6 @@ const BULLET_RE = /^([ \t]*)([-*+])[ \t]+/
 const TASK_RE = /^([ \t]*)([-*+])[ \t]+\[[ xX]\][ \t]+/
 const ORDERED_RE = /^([ \t]*)(\d+)([.)])[ \t]+/
 const QUOTE_RE = /^([ \t]*)(>[ \t]?)/
-
-export const INDENT = '  '
 
 /* ------------------------------------------------------------------ */
 /* Line helpers                                                        */

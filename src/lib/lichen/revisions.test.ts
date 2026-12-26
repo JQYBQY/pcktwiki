@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createDiff } from '@/lib/lichen/diff'
-import { reconstructNoteAtTime } from '@/lib/lichen/wiki-versions'
+import { planWikiRewind, reconstructNoteAtTime, rewindPlanIsNoop } from '@/lib/lichen/wiki-versions'
 import {
   SNAPSHOT_INTERVAL,
   attachContentToNotes,
@@ -48,6 +48,18 @@ describe('replayNote', () => {
     expect(reconstructNoteAtTime(NOTE, revisions, revisions[0].createdAt)).toBe('first')
     expect(reconstructNoteAtTime(NOTE, revisions, revisions[1].createdAt)).toBe('second')
     expect(reconstructNoteAtTime(NOTE, revisions, revisions[2].createdAt)).toBe('third')
+  })
+
+  it('rewinds at an inclusive timestamp across snapshots, ties and a broken parent', () => {
+    const revisions = chain(['first', 'a\nb', 'a\nbc', 'wrong', 'future'], { snapshotAt: [1, 4] })
+    revisions[1].snapshot = 'a\r\nb'
+    revisions[1].parentRevision = 'missing'
+    revisions[2].createdAt = revisions[1].createdAt
+    revisions[3] = { ...revisions[3], diffFormat: 'full-text', parentRevision: 'missing', diff: 'wrong' }
+    expect(reconstructNoteAtTime(NOTE, revisions, '2025')).toBeNull()
+    expect(reconstructNoteAtTime(NOTE, revisions, revisions[1].createdAt)).toBe('a\nbc')
+    expect(reconstructNoteAtTime(NOTE, revisions, revisions[3].createdAt)).toBe('a\nbc')
+    expect(reconstructNoteAtTime(NOTE, revisions, revisions[4].createdAt)).toBe('future')
   })
 
   it('reads upstream full-text revisions and retains the revision title and status', () => {
@@ -184,6 +196,45 @@ describe('replayNote', () => {
     const revisions = chain(['x'], { snapshotAt: [0] })
     revisions[0] = { ...revisions[0], snapshot: 'line1\r\nline2' }
     expect(replayNote(NOTE, revisions).content).toBe('line1\nline2')
+  })
+})
+
+describe('planWikiRewind', () => {
+  function page(slug: string, content: string, date: number) {
+    const uri = `at://did:plc:test/wiki.lichen.note/${slug}`
+    const createdAt = `2026-01-0${date}T00:00:00.000Z`
+    const revision = {
+      ...chain([content], { snapshotAt: [0] })[0],
+      uri: `at://did:plc:test/wiki.lichen.noteRevision/${slug}`,
+      noteRef: uri,
+      createdAt,
+    }
+    const note = {
+      uri, slug, title: slug, cid: slug, wikiRef: 'at://did:plc:test/wiki.lichen.wiki/w',
+      content, createdAt, latestRevisionUri: revision.uri,
+    }
+    return { note, revision }
+  }
+
+  it('restores an empty page without deleting it or borrowing text from another page', () => {
+    const empty = page('empty', '', 1)
+    const other = page('other', 'unchanged', 2)
+    const plan = planWikiRewind(
+      [{ ...empty.note, content: 'later edit' }, other.note],
+      [other.revision, empty.revision],
+      other.revision.createdAt,
+    )
+    expect(plan.restore).toMatchObject([{ note: { slug: 'empty' }, contentAtTime: '', existedAtTime: true }])
+    expect(plan.remove).toEqual([])
+    expect(plan.unchanged).toMatchObject([{ note: other.note, contentAtTime: 'unchanged' }])
+  })
+
+  it('distinguishes a removal-only rewind from a no-op', () => {
+    const { note, revision } = page('new', 'first version', 2)
+    const before = planWikiRewind([note], [revision], '2026-01-01T00:00:00.000Z')
+    expect(before.remove).toMatchObject([{ note, existedAtTime: false }])
+    expect(rewindPlanIsNoop(before)).toBe(false)
+    expect(rewindPlanIsNoop(planWikiRewind([note], [revision], revision.createdAt))).toBe(true)
   })
 })
 

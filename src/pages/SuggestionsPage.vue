@@ -69,12 +69,14 @@ const working = ref<string | null>(null)
 const reviewError = ref('')
 
 async function load() {
-  await loadWikiByHandle(lichen, {
+  const did = await loadWikiByHandle(lichen, {
     handle: handle.value,
     wikiSlug: wikiSlug.value,
     viewerDid: auth.did,
     authAgent: auth.agent,
+    includeHistory: true,
   })
+  if (!did) return
   // Suggestions replay branch revisions, which page views load newest-first.
   await lichen.ensureFullHistory(auth.agent)
   if (auth.agent && canReviewWiki.value && lichen.currentWiki) {

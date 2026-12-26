@@ -1,22 +1,36 @@
 <script setup lang="ts">
-import { RouterLink } from 'vue-router'
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+import { routeHref } from '@/lib/base-url'
+import { useInternalLinkNavigation } from '@/composables/useInternalLinkNavigation'
 import type { Backlink } from '@/lib/lichen/backlinks'
 
-defineProps<{
+const props = defineProps<{
   backlinks: Backlink[]
   ownerHandle: string
   wikiSlug: string
 }>()
+
+const route = useRoute()
+const currentSlug = computed(() => route.name === 'wiki-note' ? route.params.noteSlug : undefined)
+const basePath = computed(() =>
+  routeHref(`/@${encodeURIComponent(props.ownerHandle)}/${encodeURIComponent(props.wikiSlug)}/`),
+)
+const { onMarkdownClick: onLinkClick } = useInternalLinkNavigation()
 </script>
 
 <template>
   <section v-if="backlinks.length" class="backlinks card">
     <h2>Backlinks</h2>
-    <ul>
-      <li v-for="link in backlinks" :key="`${link.sourceNoteUri}-${link.targetNoteSlug}`">
-        <RouterLink :to="`/@${ownerHandle}/${wikiSlug}/${link.sourceSlug}`">
+    <ul @click="onLinkClick" @keydown.enter.stop>
+      <li v-for="link in backlinks" :key="link.sourceNoteUri + '/' + link.wikiSlug">
+        <a
+          :href="basePath + link.sourceSlug"
+          :class="{ 'router-link-active router-link-exact-active': link.sourceSlug === currentSlug }"
+          :aria-current="link.sourceSlug === currentSlug ? 'page' : undefined"
+        >
           {{ link.sourceTitle }}
-        </RouterLink>
+        </a>
       </li>
     </ul>
   </section>

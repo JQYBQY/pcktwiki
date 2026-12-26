@@ -441,10 +441,6 @@ onMounted(refresh)
   flex: none;
 }
 
-.dock-art--hidden {
-  visibility: hidden;
-}
-
 .dock-name {
   flex: 1;
   min-width: 0;

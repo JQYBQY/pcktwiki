@@ -1,6 +1,8 @@
+import * as TID from '@atcute/tid'
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, toRaw } from 'vue'
 import type { Agent } from '@atproto/api'
+import type { RepoReader } from '@pocket-app/atproto'
 import {
   deleteMembershipRecord,
   deleteNoteRecord,
@@ -12,6 +14,9 @@ import {
   listNotes,
   listRevisions,
   listRecentRevisions,
+  type RevisionScan,
+  readRevisionRecord,
+  listMissingNoteRevisions,
   listWikis,
   parseAtUri,
   putWikiAtSlug,
@@ -39,8 +44,16 @@ import {
 } from '@/lib/atproto/lichen'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import { getReadAgentForRepo } from '@/lib/atproto/auth'
-import { loadLichenRevisionAncestors, mergeLichenAppViewNotes, mergePrivateWikiNotes } from '@/lib/lichen/appview-notes'
 import {
+  canReadPrivateWikiNotes,
+  loadLichenRevisionAncestors,
+  mergeLichenAppViewNotes,
+  ownerPageBudget,
+  publicNoteHeads,
+  mergePrivateWikiNotes,
+} from '@/lib/lichen/appview-notes'
+import {
+  COLLECTIONS,
   canEdit,
   canManage,
   getAccessLevel,
@@ -48,6 +61,7 @@ import {
   type AccessLevel,
   type MemberRole,
 } from '@/lib/lichen/collections'
+import { countWantedPages } from '@/lib/lichen/maintenance'
 import { computeBacklinks, getBacklinksForNote, type Backlink } from '@/lib/lichen/backlinks'
 import { branchNameFromSlug, migratedBranchSlug } from '@/lib/lichen/branches'
 import {
@@ -55,22 +69,27 @@ import {
   buildNoteContents,
   clearNoteDamage,
   listRevisionHistory,
-  reconstructAtRevision,
+  replayNote,
   replayRevisions,
   shouldSnapshot,
 } from '@/lib/lichen/revisions'
-import { subscribeFirehose, applyFirehoseRevision } from '@/lib/lichen/firehose'
+import { subscribeFirehose, applyFirehoseRevision, carriesSnapshot } from '@/lib/lichen/firehose'
 import { toUserFacingNetworkError } from '@/lib/http-retry'
-import { getPublicWikiCache, loadPublicWikiCache, setPublicWikiCache, clearPublicWikiCache } from '@/lib/lichen/wiki-cache'
+import { removeStoredNotes, withdrawPublicCopy } from '@/lib/offline/wiki-store'
+import { getPublicWikiCache, loadPublicWikiCache, setPublicWikiCache, clearPublicWikiCache, withoutArchived } from '@/lib/lichen/wiki-cache'
 import {
   isWikiTrashExpired,
   isWikiTrashed,
 } from '@/lib/lichen/wiki-trash'
 import {
   getPendingEdits,
+  reserveUpload,
+  sameQueuedWiki,
+  readQueue,
+  type PendingEdit,
   isOnline,
   queueEdit,
-  removePendingEdit,
+  completePendingEdit,
 } from '@/lib/offline-queue'
 import { getPublicAgent } from '@/lib/atproto/auth'
 import { resolvePdsUrl } from '@/lib/atproto/pds'
@@ -205,7 +224,7 @@ export const useLichenStore = defineStore('lichen', () => {
   const incomingSuggestions = ref<LichenSuggestionRecord[]>([])
   const suggestionsLoading = ref(false)
   const currentViewerDid = ref<string | null>(null)
-  const firehoseUnsub = ref<(() => void) | null>(null)
+  const firehoseUnsub = ref<ReturnType<typeof subscribeFirehose> | null>(null)
   const activeWikiScope = ref<string | null>(null)
   const forkInfo = ref<ForkRecord | null>(null)
   const forkChanges = ref<ForkChange[]>([])
@@ -220,7 +239,10 @@ export const useLichenStore = defineStore('lichen', () => {
    * ensureFullHistory() before reading deep history.
    */
   const fullHistoryLoaded = ref(false)
-  const fullHistoryLoading = ref(false)
+  let historyRequest: Promise<void> | undefined
+  let refreshRequest: Promise<void> | undefined
+  let historyScan: RevisionScan | undefined
+  let historyRoute = () => true
 
   const activeWikis = computed(() =>
     wikis.value.filter((wiki) => !isWikiTrashed(wiki) && !wiki.redirectSlug),
@@ -284,6 +306,9 @@ export const useLichenStore = defineStore('lichen', () => {
     }
   }
 
+  // Live events can arrive before a failed archive-policy read recovers.
+  let unconfirmedPolicyUri: string | undefined
+
   function currentWikiAsPublicEntry(): PublicWikiCacheEntry {
     if (!currentWiki.value) throw new Error('No wiki selected')
     return {
@@ -303,18 +328,27 @@ export const useLichenStore = defineStore('lichen', () => {
     const handle = ownerHandle.value
     const wiki = currentWiki.value
     if (!handle || !wiki) return
-    const cached = getPublicWikiCache(handle, wiki.slug, Number.POSITIVE_INFINITY)
-    if (!cached) {
-      setPublicWikiCache(currentWikiAsPublicEntry())
+    let pending: Set<string>
+    try {
+      pending = new Set(readQueue().map((edit) => edit.noteUri))
+    } catch {
+      // Keep the last confirmed copy when local storage is inaccessible.
       return
     }
+    const hasPending = pending.size > 0 && notes.value.some((note) => pending.has(note.uri))
+    // Never expose an owner's unsent text or title through search or a later viewer's session.
+    const previous = hasPending ? getPublicWikiCache(handle, wiki.slug, Infinity) : null
+    const confirmed = hasPending ? buildNoteContents(revisions.value) : null
+    const titles = new Map(previous?.noteRecords.map((note) => [note.uri, note.title]))
+    const records = notes.value.map((note) => {
+      if (!pending.has(note.uri)) return { ...note }
+      const head = confirmed?.get(note.uri)
+      return { ...note, title: head?.title ?? titles.get(note.uri) ?? note.slug,
+        content: head?.content ?? '', latestRevisionUri: head?.latestRevisionUri ?? null }
+    })
     setPublicWikiCache({
-      ...cached,
-      wiki,
-      noteRecords: notes.value,
-      revisionRecords: revisions.value,
-      notesWithContent: notes.value,
-      fetchedAt: Date.now(),
+      ...currentWikiAsPublicEntry(), noteRecords: records, notesWithContent: records,
+      sessionOnly: hasPending || unconfirmedPolicyUri === wiki.uri,
     })
   }
 
@@ -329,11 +363,29 @@ export const useLichenStore = defineStore('lichen', () => {
     }
   }
 
+  // Share one set of reactive subscriptions across the read-only sidebar,
+  // graph, search and backlink passes. Editors still use the live notes.
+  const readerNotes = computed(() => notes.value.map((note) => ({
+    ...toRaw(note),
+    slug: note.slug,
+    title: note.title,
+    navTitle: note.navTitle,
+    content: note.content,
+  })))
+
+  const allLinks = computed(() =>
+    currentWiki.value ? computeBacklinks(readerNotes.value, currentWiki.value.slug) : [],
+  )
+
+  function getWantedCount(visible: LichenNoteWithContent[]) {
+    return countWantedPages(visible, allLinks.value)
+  }
+
   const backlinks = computed(() => {
     if (!currentWiki.value) return []
     const known = new Set(wikis.value.map((wiki) => wiki.slug))
     known.add(currentWiki.value.slug)
-    return computeBacklinks(notes.value, currentWiki.value.slug, known)
+    return allLinks.value.filter((link) => known.has(link.wikiSlug))
   })
 
   function stopFirehose() {
@@ -343,31 +395,50 @@ export const useLichenStore = defineStore('lichen', () => {
 
   function startFirehose(ownerDid: string) {
     stopFirehose()
-    firehoseUnsub.value = subscribeFirehose(ownerDid, (commit) => {
-      if (commit.collection === 'wiki.lichen.noteRevision' && commit.record) {
-        const noteRef = String(commit.record.noteRef ?? '')
-        const note = notes.value.find((item) => item.uri === noteRef)
-        if (!note) return
+    const stop = subscribeFirehose(ownerDid, async (commit) => {
+      if (!commit.record || commit.did !== ownerDid) return
+      const record = commit.record
+      const note = notes.value.find((item) => item.uri === record.noteRef)
+      if (!note) return
 
-        const applied = applyFirehoseRevision(revisions.value, commit)
-        if (!applied) return
-
-        revisions.value = applied.revisions
-        note.content = applied.content
-        note.latestRevisionUri = applied.latestRevisionUri
-        if (applied.damagedRevisions > 0) {
-          note.damagedRevisions = applied.damagedRevisions
-          note.damagedRevisionUris = applied.damagedRevisionUris
-        } else {
-          clearNoteDamage(note)
-        }
-        persistCurrentWikiContentCache()
+      let verified: LichenRevisionRecord | undefined
+      if (carriesSnapshot(record)) {
+        // A relay notification is not authority to replace an entire page.
+        const uri = 'at://' + ownerDid + '/' + commit.collection + '/' + commit.rkey
+        const parent = note.latestRevisionUri
+        if (!parent || parent !== record.parentRevision || commit.operation !== 'create' ||
+          (record.diffFormat === 'full-text' && typeof record.diff !== 'string') || toRaw(revisions.value).some((item) => item.uri === uri)) return
+        const result = await readRevisionRecord(await getReadAgentForRepo(ownerDid), uri)
+        if (!result || firehoseUnsub.value !== stop || !notes.value.includes(note) ||
+          note.latestRevisionUri !== parent) return
+        verified = result
       }
+      const pending = getPendingEdits().some((edit) => edit.noteUri === note.uri)
+      const applied = applyFirehoseRevision(toRaw(revisions.value), commit, verified)
+      if (!applied) return
+
+      revisions.value = applied.revisions
+      // Keep the new head for conflict detection while preserving the optimistic draft.
+      if (pending) {
+        persistCurrentWikiContentCache()
+        return
+      }
+      note.content = applied.content
+      note.latestRevisionUri = applied.latestRevisionUri
+      if (verified?.title) note.title = verified.title
+      if (applied.damagedRevisions > 0) {
+        note.damagedRevisions = applied.damagedRevisions
+        note.damagedRevisionUris = applied.damagedRevisionUris
+      } else {
+        clearNoteDamage(note)
+      }
+      persistCurrentWikiContentCache()
     })
+    firehoseUnsub.value = stop
   }
 
   async function resolveAccess(
-    _agent: Agent,
+    _agent: RepoReader | null,
     wiki: LichenWikiRecord,
     userDid: string | null,
     isCurrent = () => currentWiki.value?.uri === wiki.uri,
@@ -466,7 +537,7 @@ export const useLichenStore = defineStore('lichen', () => {
     archivedNotes.value = []
     revisions.value = []
     fullHistoryLoaded.value = false
-    fullHistoryLoading.value = false
+    historyRequest = refreshRequest = historyScan = undefined
     memberships.value = []
     access.value = 'none'
     capabilities.value = { ...NO_WIKI_ACCESS }
@@ -492,16 +563,15 @@ export const useLichenStore = defineStore('lichen', () => {
     handle: string | undefined,
   ): void {
     currentWiki.value = cacheHit.wiki
+    unconfirmedPolicyUri = cacheHit.sessionOnly ? cacheHit.wiki?.uri : undefined
     revisions.value = cacheHit.revisionRecords
     const rebuilt = attachContentToNotes(
       cacheHit.noteRecords,
       buildNoteContents(cacheHit.revisionRecords),
     )
+    if (handle) ownerHandle.value = handle
     partitionArchived(rebuilt)
     cachedFrom.value = cacheHit.fetchedAt
-    if (handle) {
-      ownerHandle.value = handle
-    }
   }
 
   /**
@@ -529,6 +599,9 @@ export const useLichenStore = defineStore('lichen', () => {
     }
     notes.value = notes.value.filter((item) => item.uri !== note.uri)
     archivedNotes.value = [...archivedNotes.value, note]
+    persistCurrentWikiContentCache()
+    const handle = ownerHandle.value
+    if (handle) void removeStoredNotes(handle, wiki.slug, wiki.uri, (item) => item.uri === note.uri)
   }
 
   /** Bring an archived page back — visible everywhere again. */
@@ -551,6 +624,7 @@ export const useLichenStore = defineStore('lichen', () => {
     }
     archivedNotes.value = archivedNotes.value.filter((item) => item.uri !== note.uri)
     notes.value = [...notes.value, note]
+    persistCurrentWikiContentCache()
     // The archived window may have skipped this note's older revisions —
     // pull the full chain so its content replays completely.
     fullHistoryLoaded.value = false
@@ -591,6 +665,25 @@ export const useLichenStore = defineStore('lichen', () => {
     }
     notes.value = visible
     archivedNotes.value = hidden
+    restoreQueuedText()
+  }
+
+  function matchesWiki(edit: PendingEdit, wiki: LichenWikiRecord): boolean {
+    return sameQueuedWiki(edit, wiki.uri, wiki.slug, ownerHandle.value ?? '')
+  }
+
+  function restoreQueuedText(): void {
+    const wiki = currentWiki.value
+    if (!wiki || !ownerHandle.value || currentViewerDid.value !== wiki.ownerDid) return
+    const latest = new Map(getPendingEdits().filter((edit) => matchesWiki(edit, wiki)).map((edit) => [edit.noteUri, edit]))
+    if (!latest.size) return
+    for (const note of notes.value) {
+      const edit = latest.get(note.uri)
+      if (edit && note.wikiRef === wiki.uri && edit.latestRevisionUri === note.latestRevisionUri) {
+        note.title = edit.title
+        note.content = edit.content
+      }
+    }
   }
 
   async function tryOfflineCache(
@@ -599,17 +692,20 @@ export const useLichenStore = defineStore('lichen', () => {
     ownerDid: string,
   ): Promise<PublicWikiCacheEntry | null> {
     const stored = await loadPublicWikiCache(handle, wikiSlug, { allowStale: true })
-    if (!stored?.wiki || stored.did !== ownerDid) return null
+    if (!stored?.wiki || stored.did !== ownerDid || stored.wiki.ownerDid !== ownerDid ||
+      stored.handle !== handle || stored.slug !== wikiSlug || stored.wiki.slug !== wikiSlug ||
+      stored.wiki.deletedAt || stored.wiki.redirectSlug) return null
     return stored
   }
 
   async function loadWiki(
-    agent: Agent,
+    agent: RepoReader | null,
     ownerDid: string,
     wikiSlug: string,
     viewerDid: string | null,
     handle?: string,
     isRouteCurrent = () => true,
+    includeHistory = false,
   ): Promise<void> {
     const scope = handle ? `${handle}/${wikiSlug}` : wikiSlug
     const sameWiki =
@@ -627,6 +723,9 @@ export const useLichenStore = defineStore('lichen', () => {
       clearWikiView()
     }
     currentViewerDid.value = viewerDid
+    historyRoute = isRouteCurrent
+    historyRequest = refreshRequest = historyScan = undefined
+    fullHistoryLoaded.value = false
 
     /**
      * The full fetch-and-apply pass. Also runs in the background after a
@@ -635,50 +734,87 @@ export const useLichenStore = defineStore('lichen', () => {
      */
     let pendingNotes: LichenNoteWithContent[] | null = null
 
-    const fetchAndApply = async (): Promise<void> => {
+    const fetchAndApply = async (agent: RepoReader): Promise<void> => {
       const cached =
         handle && wikiSlug ? getPublicWikiCache(handle, wikiSlug) : null
       const cacheHit =
         cached && cached.did === ownerDid && cached.wiki?.slug === wikiSlug ? cached : null
 
+      // With a verified handle, the profile only supplies optional display details.
+      const profileRequest = getPublicAgent()
+        .then((profileAgent) => getActorProfile(profileAgent, ownerDid))
+        .catch((): ActorProfile => ({}))
+      const readBlog = () => Promise.all([
+        listStandardPublications(agent, ownerDid).catch(() => [] as StandardSitePublication[]),
+        listStandardDocuments(agent, ownerDid).catch(() => [] as StandardSiteDocument[]),
+      ])
+
+      const scan: RevisionScan | undefined = includeHistory ? { records: [], seen: new Set() } : undefined
+      // Two full pages plus one distinct note can already justify a second
+      // continuation. Verify that against actual replay anchors before reading.
+      const expectedUri = `at://${ownerDid}/${COLLECTIONS.wiki}/${wikiSlug}`
+      const knownUris = new Set<string>()
+      let ready!: () => void
+      const largeWiki = new Promise<void>((resolve) => { ready = resolve })
+      let failed = false
+      const reading = () => !failed && isCurrent()
+      const offline = cacheHit && !isOnline() ? cacheHit : null
+      const notesDone = offline
+        ? Promise.resolve(offline.noteRecords)
+        : listNotes(agent, ownerDid, isCurrent, (note) => {
+          if (note.wikiRef !== expectedUri) return
+          knownUris.add(note.uri)
+          if (knownUris.size === 201) ready()
+        }).catch((error) => {
+          failed = true
+          throw error
+        })
       const [
         wiki,
-        noteRecords,
+        initialNotes,
         revisionResult,
         membershipRecords,
         policyRecords,
         grantRecords,
         approvedMediaRecords,
-        profileData,
-        publicationData,
-        documentData,
+        blog,
       ] = await Promise.all([
         // Always refresh wiki metadata when online so settings writes (header links,
         // navbar links, header image, theme, visibility) are not stuck behind the browse cache.
-        isOnline()
-          ? getWikiBySlug(agent, ownerDid, wikiSlug)
-          : cacheHit
-            ? Promise.resolve(cacheHit.wiki)
-            : getWikiBySlug(agent, ownerDid, wikiSlug),
-        // Always refresh notes/revisions when online so local writes (and Keep this
-        // version) are not stuck behind the browse cache after a refresh.
-        cacheHit && !isOnline()
-          ? Promise.resolve(cacheHit.noteRecords)
-          : listNotes(agent, ownerDid),
+        offline ? offline.wiki : getWikiBySlug(agent, ownerDid, wikiSlug),
+        Promise.race([notesDone, largeWiki]),
         // Newest-first with snapshot anchoring: pages needing full history
         // (page history, merges, rewind) call ensureFullHistory() instead.
-        cacheHit && !isOnline()
-          ? Promise.resolve({ records: cacheHit.revisionRecords, complete: true })
-          : listRecentRevisions(agent, ownerDid),
-        listMemberships(agent, ownerDid).catch(() => [] as LichenMembershipRecord[]),
-        listPolicies(agent, ownerDid).catch(() => []),
-        listPageGrants(agent, ownerDid).catch(() => []),
-        listApprovedMedia(agent, ownerDid).catch(() => []),
-        getPublicAgent().then((profileAgent) => getActorProfile(profileAgent, ownerDid)),
-        listStandardPublications(agent, ownerDid).catch(() => [] as StandardSitePublication[]),
-        listStandardDocuments(agent, ownerDid).catch(() => [] as StandardSiteDocument[]),
+        offline
+          ? { records: offline.revisionRecords, complete: true, cursor: undefined }
+          : listRecentRevisions(agent, ownerDid, { isCurrent, scan }),
+        viewerDid ? listMemberships(agent, ownerDid).catch(() => []) : [],
+        listPolicies(agent, ownerDid).catch(() => null),
+        viewerDid ? listPageGrants(agent, ownerDid).catch(() => []) : [],
+        viewerDid ? listApprovedMedia(agent, ownerDid).catch(() => []) : [],
+        viewerDid ? readBlog() : null,
       ])
 
+      const canOverlap = wiki?.visibility === 'public' && wiki.uri === expectedUri &&
+        !wiki.redirectSlug && !isWikiTrashed(wiki) && !!policyRecords
+      let listing: ReturnType<typeof publicNoteHeads> | undefined
+      function continueHistory(target: LichenWikiRecord, pending?: Promise<unknown>) {
+        const readHeads = () => listing ??= publicNoteHeads(target.uri, reading)
+        return listMissingNoteRevisions(
+          agent, ownerDid, revisionResult.cursor, knownUris, revisionResult.records, reading, scan,
+          target.visibility === 'public' ? {
+            notesDone: pending,
+            onContinue: canOverlap ? readHeads : undefined,
+            extraBudget: async (missing) => ownerPageBudget(ownerDid, missing, await readHeads()),
+          } : undefined,
+        )
+      }
+
+      // A failed or cancelled metadata read must never publish a partial wiki.
+      const [noteRecords, early] = await Promise.all([
+        notesDone,
+        !initialNotes && canOverlap && revisionResult.cursor ? continueHistory(wiki, notesDone) : undefined,
+      ])
       if (!isCurrent()) return
 
       if (!wiki) {
@@ -706,62 +842,96 @@ export const useLichenStore = defineStore('lichen', () => {
       }
 
       currentWiki.value = wiki
+      unconfirmedPolicyUri = policyRecords ? undefined : wiki.uri
+      const policy = policyRecords?.find((item) => item.wikiRef === wiki.uri) ?? null
 
-      if (cacheHit && !isOnline()) {
-        revisions.value = cacheHit.revisionRecords
+      // A guest needs publishing records only for a blog page. Check again
+      // after merging contributors because navigation reuses this wiki load.
+      let guestBlog: ReturnType<typeof readBlog> | undefined
+      function checkForBlog(pages: LichenNoteRecord[]) {
+        if (!blog && !guestBlog && wiki?.visibility === 'public' && pages.some((note) => note.slug === 'blog')) {
+          guestBlog = readBlog()
+        }
+      }
+
+      if (offline) {
+        revisions.value = offline.revisionRecords
         // Rebuild so damage flags match current replay rules, not a stale snapshot.
         notes.value = attachContentToNotes(
-          cacheHit.noteRecords,
-          buildNoteContents(cacheHit.revisionRecords),
+          offline.noteRecords,
+          buildNoteContents(offline.revisionRecords),
         ).filter((note) => note.status !== 'deleted')
-        cachedFrom.value = cacheHit.fetchedAt
+        cachedFrom.value = offline.fetchedAt
       } else {
-        const ownNotes = noteRecords.filter((note: LichenNoteRecord) => note.wikiRef === wiki.uri)
-        const knownUris = new Set(ownNotes.map((note) => note.uri))
+        const ownNotes = noteRecords.filter((note) => note.wikiRef === wiki.uri)
+        checkForBlog(ownNotes)
+        if (wiki.uri !== expectedUri) {
+          knownUris.clear()
+          for (const note of ownNotes) knownUris.add(note.uri)
+        }
         const ownRevisions = revisionResult.records.filter((revision) => knownUris.has(revision.noteRef))
+        if (revisionResult.cursor && (wiki.visibility === 'public' ||
+          canReadPrivateWikiNotes(wiki, membershipRecords, viewerDid))) {
+          const older = early ?? await continueHistory(wiki)
+          if (!isCurrent()) return
+          ownRevisions.push(...older)
+        }
+        const heads = listing && await listing
+        if (!isCurrent()) return
         const view = wiki.visibility === 'private'
           ? await mergePrivateWikiNotes(wiki, ownNotes, ownRevisions, membershipRecords, viewerDid)
-          : await mergeLichenAppViewNotes(wiki, ownNotes, ownRevisions)
+          : await mergeLichenAppViewNotes(wiki, ownNotes, ownRevisions, heads, isCurrent)
         if (!isCurrent()) return
         const filteredNotes = view.noteRecords
         const noteUris = new Set(filteredNotes.map((note) => note.uri))
         const byUri = new Map(revisionResult.records.filter((revision) => noteUris.has(revision.noteRef)).map((revision) => [revision.uri, revision]))
         for (const revision of view.revisionRecords) byUri.set(revision.uri, revision)
-        revisions.value = [...byUri.values()]
+        const loadedRevisions = [...byUri.values()]
+        revisions.value = loadedRevisions
         // The window covered the whole chain → this load has full history and
         // ensureFullHistory() is a no-op until the next wiki change.
         fullHistoryLoaded.value = revisionResult.complete &&
-          revisions.value.every((revision) => !revision.parentRevision || byUri.has(revision.parentRevision))
+          loadedRevisions.every((revision) => !revision.parentRevision || byUri.has(revision.parentRevision))
 
-        const contents = buildNoteContents(revisions.value)
+        if (!fullHistoryLoaded.value) historyScan = scan
+        const contents = buildNoteContents(loadedRevisions)
         pendingNotes = attachContentToNotes(filteredNotes, contents)
         cachedFrom.value = null
 
         if (handle) {
           const pdsUrl = await resolvePdsUrl(ownerDid).catch(() => null)
           if (!isCurrent()) return
+          // Policy is not part of the offline schema. Never expose archived pages
+          // by replaying a snapshot without it, or persist a locally edited window.
+          const stable = toRaw(revisions.value) === loadedRevisions && loadedRevisions.length === byUri.size
+          if (wiki.visibility !== 'public') void withdrawPublicCopy(handle, wikiSlug, wiki.uri)
+          const cacheable = stable && policyRecords && !policy?.archivedSlugs?.length && wiki.visibility === 'public'
           setPublicWikiCache(
-            {
+            withoutArchived({
               handle,
               slug: wikiSlug,
               did: ownerDid,
-              wiki,
+              // IndexedDB opens asynchronously. Keep subsequent reactive edits
+              // and revision pushes out of this public snapshot.
+              wiki: cacheable ? { ...wiki } : wiki,
+              sessionOnly: !policyRecords,
               noteRecords: filteredNotes,
-              revisionRecords: revisions.value,
-              notesWithContent: pendingNotes,
+              revisionRecords: cacheable ? loadedRevisions.slice() : revisions.value,
+              notesWithContent: pendingNotes.map((note) => ({ ...note })),
               fetchedAt: Date.now(),
-            },
-            {
-              access: wiki.visibility === 'private' ? 'private' : 'public',
-              pdsUrl,
-            },
+            }, policy?.archivedSlugs),
+            cacheable ? { access: 'public', pdsUrl } : undefined,
           )
         }
       }
 
+      checkForBlog(pendingNotes ?? notes.value)
+      const [publicationData, documentData] = blog ?? (guestBlog ? await guestBlog : [[], []])
+      if (!isCurrent()) return
+
       memberships.value = membershipRecords
-      policyRecord.value =
-        policyRecords.find((item: LichenPolicyRecord) => item.wikiRef === wiki.uri) ?? null
+      policyRecord.value = policy
+      if (handle) ownerHandle.value = handle
       if (pendingNotes) partitionArchived(pendingNotes)
       pendingNotes = null
       pageGrants.value = grantRecords.filter(
@@ -770,8 +940,17 @@ export const useLichenStore = defineStore('lichen', () => {
       approvedMedia.value = approvedMediaRecords.filter(
         (item: LichenApprovedMediaRecord) => item.wikiRef === wiki.uri,
       )
-      profile.value = { ...profileData, handle: handle ?? profileData.handle }
-      ownerHandle.value = handle ?? profileData.handle ?? null
+      if (handle) {
+        void profileRequest.then((data) => {
+          if (isCurrent() && currentWiki.value?.uri === wiki.uri) profile.value = { ...data, handle }
+        })
+      } else {
+        // DID-only imports need the profile's handle before loadWiki resolves.
+        const data = await profileRequest
+        if (!isCurrent()) return
+        profile.value = data
+        ownerHandle.value = data.handle ?? null
+      }
       publications.value = publicationData
       blogPosts.value = documentData
 
@@ -797,9 +976,13 @@ export const useLichenStore = defineStore('lichen', () => {
       const cacheHit =
         cached && cached.did === ownerDid && cached.wiki?.slug === wikiSlug ? cached : null
 
-      if (!cacheHit && !isOnline() && handle) {
+      if ((!isOnline() || !agent) && handle) {
         const offline = await tryOfflineCache(handle, wikiSlug, ownerDid)
         if (!isCurrent()) return
+        if (!agent && (offline?.wiki?.visibility !== 'public' || offline.sessionOnly)) {
+          error.value = 'Wiki is not available offline'
+          return
+        }
         if (offline) {
           applyCacheHit(offline, handle)
           if (offline.wiki) {
@@ -818,6 +1001,8 @@ export const useLichenStore = defineStore('lichen', () => {
         }
       }
 
+      if (!agent) return
+
       // Stale-while-revalidate: a cached wiki paints instantly (online or not),
       // then the live fetch runs in the background and quietly updates.
       if (cacheHit && cacheHit.wiki) {
@@ -834,7 +1019,7 @@ export const useLichenStore = defineStore('lichen', () => {
         refreshForkInfo()
         loading.value = false
         if (isOnline()) {
-          void fetchAndApply().catch(() => {
+          refreshRequest = fetchAndApply(agent).catch(() => {
             // The cached view stays on screen; a network failure is not worth
             // blanking it for.
           })
@@ -842,10 +1027,10 @@ export const useLichenStore = defineStore('lichen', () => {
         return
       }
 
-      await fetchAndApply()
+      await fetchAndApply(agent)
     } catch (err) {
       if (!isCurrent()) return
-      if (handle) {
+      if (agent && handle) {
         const stale = await tryOfflineCache(handle, wikiSlug, ownerDid)
         if (!isCurrent()) return
         if (stale?.wiki) {
@@ -1055,24 +1240,19 @@ export const useLichenStore = defineStore('lichen', () => {
       latestRevisionUri: revision.uri,
     }
     // Replace the array so every computed/watcher depending on `notes` refreshes.
-    notes.value = [...notes.value, withContent]
-    revisions.value = [...revisions.value, revision]
+    notes.value = [...toRaw(notes.value), withContent]
+    revisions.value = [...toRaw(revisions.value), revision]
 
-    const handle = ownerHandle.value
-    if (handle && currentWiki.value) {
-      const cached = getPublicWikiCache(handle, currentWiki.value.slug, Number.POSITIVE_INFINITY)
-      if (cached) {
-        setPublicWikiCache({
-          ...cached,
-          noteRecords: notes.value,
-          revisionRecords: revisions.value,
-          notesWithContent: notes.value,
-          fetchedAt: Date.now(),
-        })
-      }
-    }
-
+    persistCurrentWikiContentCache()
     return withContent
+  }
+
+  function guardBlankEdit(content: string, oldContent: string) {
+    if (!content.trim() && oldContent.trim()) {
+      throw new Error(
+        'This edit would blank the page. If you meant to delete it, use the page menu; old text can always be restored from history.',
+      )
+    }
   }
 
   async function saveNoteEdit(
@@ -1094,15 +1274,14 @@ export const useLichenStore = defineStore('lichen', () => {
     allowBlank = false,
     /** Delete every prior revision after this save — purge-on-save. */
     purgeHistory = false,
+    uploadKey?: string,
   ): Promise<void> {
     assertCanEdit()
-    const isCurrentWiki = () => currentWiki.value?.uri === note.wikiRef
+    const seq = loadSeq
+    const isCurrentWiki = () => currentWiki.value?.uri === note.wikiRef &&
+      (!uploadKey || (seq === loadSeq && currentViewerDid.value === agent.accountDid))
     if (!isCurrentWiki()) throw new Error('This page belongs to another wiki.')
-    if (!allowBlank && !content.trim() && oldContent.trim()) {
-      throw new Error(
-        'This edit would blank the page. If you meant to delete it, use the page menu; old text can always be restored from history.',
-      )
-    }
+    if (!allowBlank) guardBlankEdit(content, oldContent)
     saving.value = true
     error.value = null
     try {
@@ -1116,13 +1295,23 @@ export const useLichenStore = defineStore('lichen', () => {
         content,
         parentRevision,
         message,
-        undefined,
+        uploadKey,
         agent.assertDid,
         snapshot,
         blobs,
         snapshot ? title : titleChange,
+        !!uploadKey,
       )
 
+      // A relay echo and even its successor can arrive before the PUT response.
+      const echoed = isCurrentWiki() ? toRaw(revisions.value).findIndex((item) => item.uri === revision.uri) : -1
+      if (echoed !== -1) {
+        revisions.value[echoed] = revision
+        if (!purgeHistory && note.latestRevisionUri !== revision.uri && note.latestRevisionUri !== parentRevision) {
+          persistCurrentWikiContentCache()
+          return
+        }
+      }
       if (titleChange) note.title = titleChange
 
       note.content = content
@@ -1131,7 +1320,7 @@ export const useLichenStore = defineStore('lichen', () => {
       // incomplete-rebuild warning until the next full replay.
       clearNoteDamage(note)
       if (isCurrentWiki()) {
-        revisions.value.push(revision)
+        if (echoed === -1) revisions.value.push(revision)
         persistCurrentWikiContentCache()
       }
 
@@ -1173,7 +1362,7 @@ export const useLichenStore = defineStore('lichen', () => {
     assertCanEdit()
     const message = 'Kept current page text'
     if (!isOnline()) {
-      queueEdit({
+      enqueue({
         handle: handle ?? ownerHandle.value ?? '',
         wikiSlug: wikiSlug ?? currentWiki.value?.slug ?? '',
         noteSlug: note.slug,
@@ -1329,7 +1518,10 @@ export const useLichenStore = defineStore('lichen', () => {
   async function removeNote(agent: Agent, note: LichenNoteWithContent): Promise<void> {
     assertCanEdit()
     if (currentWiki.value?.uri !== note.wikiRef) throw new Error('This page belongs to another wiki.')
+    const handle = ownerHandle.value
+    const wiki = currentWiki.value
     await deleteNoteWithRevisions(agent, note.uri, wikiRepoDid())
+    if (handle) void removeStoredNotes(handle, wiki.slug, wiki.uri, (item) => item.uri === note.uri)
     if (currentWiki.value?.uri !== note.wikiRef) return
     notes.value = notes.value.filter((item) => item.uri !== note.uri)
     revisions.value = revisions.value.filter((item) => item.noteRef !== note.uri)
@@ -1816,21 +2008,7 @@ export const useLichenStore = defineStore('lichen', () => {
     await updateNoteSubheaderLinks(agent, note, links)
     note.subheaderLinks = links.length ? links : undefined
 
-    const handle = ownerHandle.value
-    if (handle) {
-      const cached = getPublicWikiCache(handle, currentWiki.value.slug, Number.POSITIVE_INFINITY)
-      if (cached) {
-        const nextNotes = notes.value
-        setPublicWikiCache({
-          ...cached,
-          noteRecords: nextNotes,
-          notesWithContent: nextNotes,
-          fetchedAt: Date.now(),
-        })
-      } else {
-        clearPublicWikiCache(handle, currentWiki.value.slug)
-      }
-    }
+    persistCurrentWikiContentCache()
   }
 
   /** Set or clear a note's sidebar label. Empty string clears back to `title`. */
@@ -1845,21 +2023,7 @@ export const useLichenStore = defineStore('lichen', () => {
     await updateNoteNavTitle(agent, note, trimmed)
     note.navTitle = trimmed
 
-    const handle = ownerHandle.value
-    if (handle) {
-      const cached = getPublicWikiCache(handle, currentWiki.value.slug, Number.POSITIVE_INFINITY)
-      if (cached) {
-        const nextNotes = notes.value
-        setPublicWikiCache({
-          ...cached,
-          noteRecords: nextNotes,
-          notesWithContent: nextNotes,
-          fetchedAt: Date.now(),
-        })
-      } else {
-        clearPublicWikiCache(handle, currentWiki.value.slug)
-      }
-    }
+    persistCurrentWikiContentCache()
   }
 
   async function setWikiHeaderImage(
@@ -1889,10 +2053,19 @@ export const useLichenStore = defineStore('lichen', () => {
     agent: Agent,
     visibility: LichenWikiRecord['visibility'],
   ): Promise<void> {
-    if (!currentWiki.value) return
-    await updateWikiVisibility(agent, currentWiki.value, visibility)
-    currentWiki.value.visibility = visibility
-    await resolveAccess(agent, currentWiki.value, agent.accountDid)
+    const wiki = currentWiki.value
+    if (!wiki) return
+    const handle = ownerHandle.value
+    await updateWikiVisibility(agent, wiki, visibility)
+    wiki.visibility = visibility
+    if (handle) {
+      const cached = getPublicWikiCache(handle, wiki.slug, Infinity)
+      if (cached?.wiki?.uri === wiki.uri) {
+        setPublicWikiCache({ ...cached, wiki: { ...cached.wiki, visibility }, fetchedAt: Date.now() })
+      }
+      if (visibility !== 'public') await withdrawPublicCopy(handle, wiki.slug, wiki.uri)
+    }
+    if (currentWiki.value === wiki) await resolveAccess(agent, wiki, agent.accountDid)
   }
 
   async function setWikiName(
@@ -1999,13 +2172,15 @@ export const useLichenStore = defineStore('lichen', () => {
     if (wiki.ownerDid !== agent.accountDid) {
       throw new Error('Only the wiki owner can purge history')
     }
+    const originalHead = note.latestRevisionUri
+    const originalContent = note.content
     const revisionUris = revisions.value
       .filter((item) => item.noteRef === note.uri)
       .map((item) => item.uri)
     // Delete every existing revision first — if any delete fails, stop before
     // writing the replacement so the note never loses its real history chain.
     await deleteNoteWithRevisionsPartial(agent, revisionUris, wiki.ownerDid)
-    await writeRevisionRecord(
+    const replacement = await writeRevisionRecord(
       agent,
       note.uri,
       '',
@@ -2016,16 +2191,24 @@ export const useLichenStore = defineStore('lichen', () => {
       wiki.ownerDid,
       true, // full snapshot; this is the only revision that exists now
     )
-    revisions.value = revisions.value.filter((item) => item.noteRef !== note.uri)
     const fresh = await listRevisions(agent, wiki.ownerDid)
-    revisions.value = fresh.filter(
-      (item) => item.noteRef === note.uri && !revisionUris.includes(item.uri),
-    )
-    const contents = buildNoteContents(revisions.value)
-    notes.value = attachContentToNotes(
-      notes.value.map(({ content: _c, latestRevisionUri: _l, ...record }) => record),
-      contents,
-    )
+    if (currentWiki.value !== wiki) return
+
+    // A repository read may lag the write. Keep the confirmed snapshot and
+    // any concurrent edits, updating only the page whose history changed.
+    const removed = new Set(revisionUris)
+    const history = new Map([[replacement.uri, replacement]])
+    for (const revision of [...fresh, ...revisions.value]) {
+      if (revision.noteRef === note.uri && !removed.has(revision.uri)) history.set(revision.uri, revision)
+    }
+    const updated = [...history.values()]
+    revisions.value = [...revisions.value.filter((item) => item.noteRef !== note.uri), ...updated]
+    const target = notes.value.find((item) => item.uri === note.uri)
+    if (target && target.latestRevisionUri === originalHead && target.content === originalContent) {
+      clearNoteDamage(target)
+      const [replayed] = attachContentToNotes([target], buildNoteContents(updated))
+      Object.assign(target, replayed)
+    }
   }
 
   /**
@@ -2596,31 +2779,121 @@ export const useLichenStore = defineStore('lichen', () => {
     }
   }
 
+  function enqueue(edit: Parameters<typeof queueEdit>[0]) {
+    try {
+      queueEdit({ ...edit, wikiUri: currentWiki.value?.uri })
+      error.value = null
+    } catch (err) {
+      error.value = 'Could not save this edit offline. Keep this tab open and check your browser storage.'
+      throw err
+    }
+  }
+
+  /** A lost PUT response is safe to acknowledge only for our exact saved snapshot. */
+  async function recoverUpload(agent: Agent, edit: PendingEdit, note: LichenNoteWithContent) {
+    if (!edit.uploadKey) return false
+    const createdAt = new Date(TID.parse(edit.uploadKey).timestamp / 1000).toISOString()
+    const uri = 'at://' + agent.accountDid + '/wiki.lichen.noteRevision/' + edit.uploadKey
+    const saved = await readRevisionRecord(agent, uri).catch((err) => {
+      if (err?.error === 'RecordNotFound') return null
+      throw err
+    })
+    if (!saved) return false
+    if (saved.uri !== uri || saved.noteRef !== edit.noteUri || saved.createdAt !== createdAt ||
+      (saved.parentRevision ?? null) !== edit.latestRevisionUri || saved.diffFormat !== 'full-text' ||
+      saved.diff !== edit.content || saved.title !== (edit.title || undefined) ||
+      saved.message !== (edit.message || undefined) || saved.status || saved.blobs?.length ||
+      (saved.snapshot !== undefined && saved.snapshot !== edit.content)) {
+      throw new Error('The uploaded revision does not match this offline edit.')
+    }
+    const latest = replayNote(note.uri, revisions.value, { enforceParentChain: true, headOnly: true })
+    if (currentWiki.value?.uri !== note.wikiRef || !notes.value.includes(note) ||
+      currentViewerDid.value !== agent.accountDid || firehoseUnsub.value?.hasPending(note.uri) ||
+      (latest.latestRevisionUri !== edit.latestRevisionUri && latest.latestRevisionUri !== uri) ||
+      (note.latestRevisionUri !== edit.latestRevisionUri && note.latestRevisionUri !== uri)) {
+      throw new Error('The page changed during sync.')
+    }
+    if (!revisions.value.some((item) => item.uri === uri)) revisions.value.push(saved)
+    note.latestRevisionUri = uri
+    error.value = null
+    note.content = edit.content
+    note.title = edit.title
+    clearNoteDamage(note)
+    return true
+  }
+
   const syncingOfflineWikis = new Set<string>()
 
   async function processOfflineQueue(agent: Agent): Promise<number> {
+    const seq = loadSeq
     const wiki = currentWiki.value
-    if (!isOnline() || !activeWikiScope.value || wiki?.ownerDid !== agent.accountDid) return 0
+    if (!isOnline() || !activeWikiScope.value || wiki?.ownerDid !== agent.accountDid ||
+      currentViewerDid.value !== agent.accountDid) return 0
+    const ids = getPendingEdits().filter((edit) => matchesWiki(edit, wiki)).map((edit) => edit.id)
+    if (!ids.length) return 0
     if (syncingOfflineWikis.has(wiki.uri)) return 0
     syncingOfflineWikis.add(wiki.uri)
     let synced = 0
-
+    const blocked = new Set<string>()
     try {
-      for (const edit of getPendingEdits()) {
-        if (currentWiki.value?.uri !== wiki.uri) break
+      // A pin may be months old. Compare against a live owner head on reconnect.
+      if (refreshRequest) await refreshRequest
+      if (seq !== loadSeq || !historyRoute()) return 0
+      if (cachedFrom.value !== null) {
+        const handle = ownerHandle.value
+        if (!handle) return 0
+        await loadWiki(agent, wiki.ownerDid, wiki.slug, agent.accountDid, handle, historyRoute)
+        if (refreshRequest) await refreshRequest
+        if (cachedFrom.value !== null || error.value || !historyRoute()) return 0
+      }
+      for (const id of ids) {
+        // A successful earlier upload may have advanced this edit's parent.
+        const edit = getPendingEdits().find((item) => item.id === id)
+        if (!edit || !matchesWiki(edit, wiki)) continue
+        if (currentWiki.value?.uri !== wiki.uri || currentViewerDid.value !== agent.accountDid) break
         const note = notes.value.find((item) => item.uri === edit.noteUri && item.wikiRef === wiki.uri)
-        if (!note) continue
+        if (!note || blocked.has(edit.noteUri)) continue
+        if (firehoseUnsub.value?.hasPending(edit.noteUri)) {
+          blocked.add(edit.noteUri)
+          continue
+        }
+        // The displayed body and title already include optimistic edits. Diffing
+        // against them can publish an empty patch and discard the only copy.
+        const head = replayNote(note.uri, revisions.value, { enforceParentChain: true, headOnly: true })
+        const attempted = edit.uploadKey && 'at://' + wiki.ownerDid + '/wiki.lichen.noteRevision/' + edit.uploadKey
+        if (head.latestRevisionUri !== attempted &&
+          (head.latestRevisionUri !== note.latestRevisionUri || head.latestRevisionUri !== edit.latestRevisionUri)) {
+          blocked.add(edit.noteUri)
+          continue
+        }
         try {
-          await saveNoteEdit(agent, note, edit.title, edit.content, edit.message)
-          removePendingEdit(edit.id)
+          if (!edit.uploadKey || !await recoverUpload(agent, edit, note)) {
+            if (head.latestRevisionUri !== edit.latestRevisionUri || currentWiki.value?.uri !== wiki.uri ||
+              currentViewerDid.value !== agent.accountDid || note.latestRevisionUri !== head.latestRevisionUri ||
+              !notes.value.includes(note) || (edit.uploadKey && (firehoseUnsub.value?.hasPending(edit.noteUri) ||
+                replayNote(note.uri, revisions.value, { enforceParentChain: true, headOnly: true }).latestRevisionUri !== edit.latestRevisionUri))) {
+              blocked.add(edit.noteUri)
+              continue
+            }
+            const key = edit.uploadKey ?? reserveUpload(edit)
+            edit.uploadKey = key
+            await saveNoteEdit(agent, note, edit.title, edit.content, edit.message, head.latestRevisionUri,
+              head.content, true, undefined, false, false, key)
+          }
+          const sent = 'at://' + wiki.ownerDid + '/wiki.lichen.noteRevision/' + edit.uploadKey
+          if (note.latestRevisionUri !== sent) throw new Error('Page changed during offline upload')
+          completePendingEdit(edit, sent)
           synced += 1
         } catch {
-          // Keep in queue for next attempt
+          // Do not upload a later edit ahead of its failed predecessor.
+          blocked.add(edit.noteUri)
         }
       }
+      if (synced && currentWiki.value?.uri === wiki.uri) persistCurrentWikiContentCache()
       return synced
     } finally {
       syncingOfflineWikis.delete(wiki.uri)
+      if (currentWiki.value?.uri === wiki.uri) restoreQueuedText()
     }
   }
 
@@ -2667,7 +2940,8 @@ export const useLichenStore = defineStore('lichen', () => {
     }
     assertCanEdit()
     if (!isOnline()) {
-      queueEdit({
+      guardBlankEdit(content, note.content)
+      enqueue({
         handle: handle ?? ownerHandle.value ?? '',
         wikiSlug: wikiSlug ?? currentWiki.value?.slug ?? '',
         noteSlug: note.slug,
@@ -2711,21 +2985,28 @@ export const useLichenStore = defineStore('lichen', () => {
    * covered the whole chain.
    */
   async function ensureFullHistory(agent: Agent | null): Promise<void> {
+    const seq = loadSeq
+    // A late window must not replace the complete history after it is applied.
+    if (refreshRequest) await refreshRequest
     const wiki = currentWiki.value
-    if (!wiki || fullHistoryLoaded.value || fullHistoryLoading.value) return
+    if (seq !== loadSeq || !wiki || cachedFrom.value !== null || fullHistoryLoaded.value || error.value || access.value === 'none' || !isOnline()) return
+    if (historyRequest) return historyRequest
     const viewer = currentViewerDid.value
-    const isCurrent = () => currentWiki.value?.uri === wiki.uri && currentViewerDid.value === viewer
-    fullHistoryLoading.value = true
-    try {
+    const isCurrent = () => seq === loadSeq && historyRoute() && currentWiki.value?.uri === wiki.uri && currentViewerDid.value === viewer
+    if (!isCurrent()) return
+    const scan = historyScan
+    historyScan = undefined
+    historyRequest = (async () => {
       const readAgent = await getReadAgentForRepo(wiki.ownerDid, agent, agent?.accountDid ?? null)
-      const all = await listRevisions(readAgent, wiki.ownerDid)
+      if (!isCurrent()) return
+      const all = await listRevisions(readAgent, wiki.ownerDid, isCurrent, scan)
       if (!isCurrent()) return
       const noteUris = new Set(notes.value.filter((note) => note.wikiRef === wiki.uri).map((note) => note.uri))
       const history = new Map(all.filter((revision) => noteUris.has(revision.noteRef)).map((revision) => [revision.uri, revision]))
       for (const revision of revisions.value) {
         if (noteUris.has(revision.noteRef) && !history.has(revision.uri)) history.set(revision.uri, revision)
       }
-      const complete = await loadLichenRevisionAncestors(history, notes.value)
+      const complete = await loadLichenRevisionAncestors(history, notes.value, isCurrent)
       if (!isCurrent()) return
       fullHistoryLoaded.value = complete
       const currentUris = new Set(notes.value.map((note) => note.uri))
@@ -2738,17 +3019,17 @@ export const useLichenStore = defineStore('lichen', () => {
         notes.value.map(({ content: _content, latestRevisionUri: _lru, ...record }) => record),
         contents,
       )
-    } finally {
-      if (isCurrent()) fullHistoryLoading.value = false
-    }
+      restoreQueuedText()
+    })().catch((err) => {
+      if (isCurrent()) throw err
+    }).finally(() => {
+      if (seq === loadSeq) historyRequest = undefined
+    })
+    return historyRequest
   }
 
   function getHistory(noteRef: string): LichenRevisionRecord[] {
     return listRevisionHistory(noteRef, revisions.value)
-  }
-
-  function getContentAtRevision(noteRef: string, revisionUri: string): string {
-    return reconstructAtRevision(noteRef, revisionUri, revisions.value)
   }
 
   function reset() {
@@ -2794,6 +3075,7 @@ export const useLichenStore = defineStore('lichen', () => {
     error,
     access,
     backlinks,
+    readerNotes,
     forkInfo,
     forkChanges,
     forkChecking,
@@ -2856,10 +3138,10 @@ export const useLichenStore = defineStore('lichen', () => {
     createAllBlogStubs,
     processOfflineQueue,
     queueOrSaveNoteEdit,
+    getWantedCount,
     getBacklinksFor,
     getHistory,
     ensureFullHistory,
-    getContentAtRevision,
     forkCurrentWiki,
     checkForkUpdates,
     acceptForkChange,

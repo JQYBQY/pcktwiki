@@ -1,10 +1,11 @@
+import { shallowReactive, toRaw } from 'vue'
 import { BROWSE_CACHE_TTL_MS } from '@/lib/cache-constants'
 import {
   getWiki as getStoredWiki,
   putWiki,
+  removeStoredNotes,
   setPinned,
   isPinned,
-  listPinned,
   listCached,
   deleteWiki as deleteStoredWiki,
   type StoredWikiEntry,
@@ -28,11 +29,18 @@ export interface PublicWikiCacheEntry {
   revisionRecords: LichenRevisionRecord[]
   notesWithContent: LichenNoteWithContent[]
   fetchedAt: number
+  /** Unpublished changes or unconfirmed archive policy. */
+  sessionOnly?: boolean
 }
 
 export type { StoredWikiEntry, WikiAccess }
 
-const memory = new Map<string, PublicWikiCacheEntry>()
+const memory = shallowReactive(new Map<string, PublicWikiCacheEntry | null>())
+
+/** Search tracks replacements by key without reading storage on each keystroke. */
+export function peekWikiCache(handle: string, slug: string) {
+  return memory.get(publicWikiCacheKey(handle, slug))
+}
 
 export function publicWikiCacheKey(handle: string, slug: string): string {
   return `${handle.replace(/^@/, '').toLowerCase()}:${slug}`
@@ -43,7 +51,6 @@ function storageKey(key: string): string {
 }
 
 function readStorage(key: string): PublicWikiCacheEntry | null {
-  if (typeof sessionStorage === 'undefined') return null
   try {
     const raw = sessionStorage.getItem(storageKey(key))
     if (!raw) return null
@@ -54,9 +61,14 @@ function readStorage(key: string): PublicWikiCacheEntry | null {
 }
 
 function writeStorage(key: string, entry: PublicWikiCacheEntry): void {
-  if (typeof sessionStorage === 'undefined') return
   try {
-    sessionStorage.setItem(storageKey(key), JSON.stringify(entry))
+    // Serialize the plain record arrays without wrapping each row in a Vue proxy.
+    sessionStorage.setItem(storageKey(key), JSON.stringify({
+      ...entry,
+      noteRecords: toRaw(entry.noteRecords),
+      revisionRecords: toRaw(entry.revisionRecords),
+      notesWithContent: toRaw(entry.notesWithContent),
+    }))
   } catch {
     // sessionStorage full or unavailable
   }
@@ -93,12 +105,16 @@ export async function loadPublicWikiCache(
   const fresh = getPublicWikiCache(handle, slug, maxAgeMs)
   if (fresh) {
     const stored = await getStoredWiki(handle, slug, maxAgeMs, options?.allowStale)
-    if (stored) return stored
+    if (stored?.access === 'public' && stored.wiki?.visibility === 'public' && stored.did === fresh.did &&
+      stored.wiki.uri === fresh.wiki?.uri && fresh.wiki.visibility === 'public' &&
+      !fresh.sessionOnly && (stored.fetchedAt > fresh.fetchedAt ||
+        (stored.pinned && options?.allowStale && stored.noteRecords.length > fresh.noteRecords.length))) return stored
+    const sameWiki = stored?.wiki?.uri === fresh.wiki?.uri
     return {
       ...fresh,
-      pinned: false,
-      access: 'public',
-      pdsUrl: null,
+      pinned: sameWiki && !!stored?.pinned,
+      access: fresh.wiki?.visibility === 'private' ? 'private' : 'public',
+      pdsUrl: sameWiki ? stored?.pdsUrl ?? null : null,
     }
   }
 
@@ -108,6 +124,23 @@ export async function loadPublicWikiCache(
     writeStorage(publicWikiCacheKey(handle, slug), stored)
   }
   return stored
+}
+
+/** Keep the owner's archive in the store, outside public search and offline replay. */
+export function withoutArchived(
+  entry: PublicWikiCacheEntry, slugs?: readonly string[], updateStored = true,
+): PublicWikiCacheEntry {
+  if (!slugs?.length || !entry.wiki) return entry
+  const archived = new Set(slugs)
+  const hidden = (note: LichenNoteRecord) => archived.has(note.slug)
+  if (updateStored) void removeStoredNotes(entry.handle, entry.slug, entry.wiki.uri, hidden)
+  const noteRecords = entry.noteRecords.filter((note) => !hidden(note))
+  const visible = new Set(noteRecords.map((note) => note.uri))
+  return {
+    ...entry, noteRecords,
+    notesWithContent: entry.notesWithContent.filter((note) => visible.has(note.uri)),
+    revisionRecords: entry.revisionRecords.filter((rev) => visible.has(rev.noteRef)),
+  }
 }
 
 export function setPublicWikiCache(
@@ -122,7 +155,7 @@ export function setPublicWikiCache(
 
 export function clearPublicWikiCache(handle: string, slug: string): void {
   const key = publicWikiCacheKey(handle, slug)
-  memory.delete(key)
+  memory.set(key, null)
   try {
     sessionStorage.removeItem(storageKey(key))
   } catch {
@@ -131,7 +164,7 @@ export function clearPublicWikiCache(handle: string, slug: string): void {
   void deleteStoredWiki(handle, slug)
 }
 
-export { setPinned, isPinned, listPinned, listCached }
+export { setPinned, isPinned, listCached }
 
 export function viewingCachedCopy(entry: PublicWikiCacheEntry | null): boolean {
   if (!entry) return false

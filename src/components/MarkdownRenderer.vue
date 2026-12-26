@@ -5,6 +5,7 @@ import { useInternalLinkNavigation } from '@/composables/useInternalLinkNavigati
 import { useLinkPreview, type LinkPreviewData } from '@/composables/useLinkPreview'
 import LinkPreviewCard from '@/components/LinkPreviewCard.vue'
 import { getSessionBlobPreview, resolveBlobSrcSync } from '@/lib/atproto/blobs'
+import { getCachedPdsUrl } from '@/lib/atproto/handle-cache'
 import { resolvePdsUrl } from '@/lib/atproto/pds'
 import { buildNotePreview } from '@/lib/link-preview'
 import { resolveRedirectTarget } from '@/lib/lichen/content-meta'
@@ -43,7 +44,7 @@ const pdsReady = ref(0)
 watch(
   () => props.ownerDid,
   (did) => {
-    if (!did) return
+    if (!did || getCachedPdsUrl(did)) return
     void resolvePdsUrl(did)
       .then(() => {
         pdsReady.value += 1
@@ -61,7 +62,7 @@ const html = computed(() => {
     wikiSlug: props.wikiSlug,
     ownerHandle: props.ownerHandle,
     ownerDid: props.ownerDid,
-    existingSlugs: existingSlugs.value,
+    get existingSlugs() { return existingSlugs.value },
     wikiNotes: props.wikiNotes,
     headingIdCounts: props.headingIdCounts,
   })

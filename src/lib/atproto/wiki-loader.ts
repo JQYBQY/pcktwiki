@@ -1,5 +1,7 @@
 import type { Agent } from '@atproto/api'
+import type { RepoReader } from '@pocket-app/atproto'
 import { getReadAgentForRepo, HandleMismatchError, resolveHandleToDid } from '@/lib/atproto/auth'
+import { InvalidDidDocumentError } from '@/lib/atproto/pds'
 import { getCachedDid } from '@/lib/atproto/handle-cache'
 import { normalizeHandle } from '@/lib/config'
 import { loadPublicWikiCache } from '@/lib/lichen/wiki-cache'
@@ -32,11 +34,12 @@ async function resolveDidOfflineAware(handle: string, wikiSlug: string): Promise
 
 async function followWikiRedirect(
   lichen: LichenStore,
-  agent: Agent,
+  agent: RepoReader,
   did: string,
   opts: {
     handle: string
     viewerDid: string | null
+    includeHistory?: boolean
   },
   isCurrent: (slug?: string) => boolean,
 ): Promise<void> {
@@ -51,7 +54,7 @@ async function followWikiRedirect(
     hash: route.hash,
   })
   if (!isCurrent(redirectSlug)) return
-  await lichen.loadWiki(agent, did, redirectSlug, opts.viewerDid, opts.handle, () => isCurrent(redirectSlug))
+  await lichen.loadWiki(agent, did, redirectSlug, opts.viewerDid, opts.handle, () => isCurrent(redirectSlug), opts.includeHistory)
   if (!isCurrent(redirectSlug)) return
   // Nested redirects (A→B→C) are unlikely; follow one more hop if needed.
   const nested = lichen.consumeWikiRedirectSlug()
@@ -63,7 +66,7 @@ async function followWikiRedirect(
       hash: router.currentRoute.value.hash,
     })
     if (isCurrent(nested)) {
-      await lichen.loadWiki(agent, did, nested, opts.viewerDid, opts.handle, () => isCurrent(nested))
+      await lichen.loadWiki(agent, did, nested, opts.viewerDid, opts.handle, () => isCurrent(nested), opts.includeHistory)
     }
   }
 }
@@ -75,6 +78,7 @@ export async function loadWikiByHandle(
     wikiSlug: string
     viewerDid: string | null
     authAgent: Agent | null
+    includeHistory?: boolean
   },
 ): Promise<string | null> {
   const matchesRoute = (slug: string) => {
@@ -95,7 +99,7 @@ export async function loadWikiByHandle(
       return null
     }
 
-    let agent: Agent
+    let agent: RepoReader | null = null
     if (!isOnline()) {
       const stored = await loadPublicWikiCache(opts.handle, opts.wikiSlug, { allowStale: true })
       if (stored?.pdsUrl) {
@@ -103,19 +107,28 @@ export async function loadWikiByHandle(
         agent = new AtAgent({ service: stored.pdsUrl })
       } else if (opts.authAgent && opts.viewerDid === did) {
         agent = opts.authAgent
-      } else {
+      } else if (stored?.access !== 'public') {
         agent = await getReadAgentForRepo(did, opts.authAgent, opts.viewerDid)
       }
     } else {
-      agent = await getReadAgentForRepo(did, opts.authAgent, opts.viewerDid)
+      try {
+        agent = await getReadAgentForRepo(did, opts.authAgent, opts.viewerDid)
+      } catch (err) {
+        if (err instanceof HandleMismatchError || err instanceof InvalidDidDocumentError) throw err
+        // A pinned public copy can outlive the cached PDS endpoint.
+        const stored = await loadPublicWikiCache(opts.handle, opts.wikiSlug, { allowStale: true })
+        if (stored?.access !== 'public' || stored.did !== did) throw err
+      }
     }
 
     if (!isCurrent()) return null
-    await lichen.loadWiki(agent, did, opts.wikiSlug, opts.viewerDid, opts.handle, isCurrent)
+    await lichen.loadWiki(agent, did, opts.wikiSlug, opts.viewerDid, opts.handle, isCurrent, opts.includeHistory)
     if (!isCurrent()) return null
+    if (!agent) return did
     await followWikiRedirect(lichen, agent, did, {
       handle: opts.handle,
       viewerDid: opts.viewerDid,
+      includeHistory: opts.includeHistory,
     }, isCurrent)
     return did
   } catch (err) {

@@ -22,7 +22,11 @@ export interface LichenNoteHead {
   status?: 'live' | 'deleted'
 }
 
-export async function listLichenNoteHeads(wiki: string, signal?: AbortSignal): Promise<LichenNoteHead[]> {
+export async function listLichenNoteHeads(
+  wiki: string,
+  signal?: AbortSignal,
+  isCurrent: () => boolean = () => true,
+): Promise<LichenNoteHead[]> {
   const url = new URL('https://lichen.wiki/xrpc/wiki.lichen.listNotes')
   url.searchParams.set('wiki', wiki)
   url.searchParams.set('limit', '100')
@@ -30,6 +34,7 @@ export async function listLichenNoteHeads(wiki: string, signal?: AbortSignal): P
   const seen = new Set<string>()
   const rows: LichenNoteHead[] = []
   do {
+    if (!isCurrent()) return []
     const response = await fetchPublicQuery(url, { signal })
     if (!response.ok) throw new Error(`Lichen note listing failed (${response.status}).`)
     const body = await response.json() as { notes: LichenNoteHead[]; cursor?: string }

@@ -5,11 +5,7 @@ import type { LichenNoteWithContent } from '@/types/lichen'
 import type { Backlink } from '@/lib/lichen/backlinks'
 import { categorySlug, parseNoteContent } from '@/lib/lichen/content-meta'
 import { extractWikilinks } from '@/lib/lichen/wikilinks'
-import {
-  collectWikiRelations,
-  formatRelationType,
-  relationsForNote,
-} from '@/lib/lichen/relations'
+import { formatRelationType, type relationsForNote } from '@/lib/lichen/relations'
 
 const props = defineProps<{
   note: LichenNoteWithContent
@@ -17,6 +13,7 @@ const props = defineProps<{
   wikiSlug: string
   wikiNotes?: LichenNoteWithContent[]
   backlinks: Backlink[]
+  relations: ReturnType<typeof relationsForNote>
 }>()
 
 const router = useRouter()
@@ -63,6 +60,7 @@ const connections = computed(() => {
     if (node.slug.startsWith('Category:') || node.slug.startsWith('talk:')) return
     const existing = bySlug.get(node.slug)
     if (!existing) {
+      if (bySlug.size === MAX_NODES) return
       bySlug.set(node.slug, {
         ...node,
         x: 0,
@@ -81,6 +79,7 @@ const connections = computed(() => {
   }
 
   for (const link of extractWikilinks(props.note.content, props.wikiSlug)) {
+    if (bySlug.size === MAX_NODES) break
     if (link.wikiSlug && link.wikiSlug !== props.wikiSlug) continue
     if (link.relationType) continue
     const slug = link.noteSlug
@@ -93,6 +92,7 @@ const connections = computed(() => {
   }
 
   for (const backlink of props.backlinks) {
+    if (bySlug.size === MAX_NODES) break
     if (!backlink.targetNoteSlug) continue
     push({
       slug: backlink.sourceSlug,
@@ -102,11 +102,7 @@ const connections = computed(() => {
     })
   }
 
-  const relations = relationsForNote(
-    collectWikiRelations(props.wikiNotes ?? [props.note]),
-    props.note.slug,
-  )
-  for (const edge of relations.outgoing) {
+  for (const edge of props.relations.outgoing) {
     push({
       slug: edge.targetSlug,
       label: titles.value.get(edge.targetSlug) ?? edge.label,
@@ -114,7 +110,7 @@ const connections = computed(() => {
       detail: formatRelationType(edge.type),
     })
   }
-  for (const edge of relations.incoming) {
+  for (const edge of props.relations.incoming) {
     push({
       slug: edge.sourceSlug,
       label: titles.value.get(edge.sourceSlug) ?? edge.sourceSlug,
@@ -123,7 +119,7 @@ const connections = computed(() => {
     })
   }
 
-  return [...bySlug.values()].slice(0, MAX_NODES)
+  return [...bySlug.values()]
 })
 
 /** Stable radial layout — wide ellipse so labels have room. */

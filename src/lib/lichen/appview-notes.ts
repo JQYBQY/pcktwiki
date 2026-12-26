@@ -1,11 +1,26 @@
 import { parseAtRecordUri } from '@pocket-app/atproto'
 import { LICHEN_COLLECTIONS } from '@pocket-app/wiki'
-import { listLichenNoteHeads, readLichenNote } from '@pocket-app/wiki/discovery'
+import { listLichenNoteHeads, readLichenNote, type LichenNoteHead } from '@pocket-app/wiki/discovery'
 import { listNotes, listRecentRevisions, readNoteRecord, readRevisionRecord } from '@/lib/atproto/lichen'
 import { getRepoReadAgent } from '@/lib/atproto/pds'
 import { runSettledWithConcurrency } from '@/lib/concurrency'
 import type { LichenMembershipRecord, LichenNoteRecord, LichenRevisionRecord, LichenWikiRecord } from '@/types/lichen'
 import { buildNoteContents } from '@/lib/lichen/revisions'
+
+export function publicNoteHeads(wikiUri: string, isCurrent: () => boolean) {
+  return listLichenNoteHeads(wikiUri, AbortSignal.timeout(4000), isCurrent).catch(() => [])
+}
+
+/** More owner pages only pay off when they can replace many individual lookups. */
+export function ownerPageBudget(did: string, missing: ReadonlySet<string>, heads: LichenNoteHead[]): number {
+  const matches = new Set<string>()
+  for (const head of heads) {
+    if (!head || !missing.has(head.uri) || typeof head.latestRevisionUri !== 'string') continue
+    const ref = parseAtRecordUri(head.latestRevisionUri)
+    if (ref?.did === did && ref.collection === LICHEN_COLLECTIONS.noteRevision) matches.add(head.uri)
+  }
+  return matches.size < 10 ? 0 : Math.min(48, Math.ceil(matches.size / 100))
+}
 
 /**
  * The Lichen AppView can see contributor-owned records that an owner PDS
@@ -16,23 +31,30 @@ export async function mergeLichenAppViewNotes(
   wiki: LichenWikiRecord,
   noteRecords: LichenNoteRecord[],
   revisionRecords: LichenRevisionRecord[],
+  knownHeads?: LichenNoteHead[],
+  isCurrent: () => boolean = () => true,
 ) {
   if (wiki.visibility !== 'public') return { noteRecords, revisionRecords }
   const signal = AbortSignal.timeout(4000)
-  const heads = await listLichenNoteHeads(wiki.uri, signal).catch(() => [])
-  if (!heads.length) return { noteRecords, revisionRecords }
+  const heads = knownHeads ?? await listLichenNoteHeads(wiki.uri, signal, isCurrent).catch(() => [])
+  if (!isCurrent() || !heads.length) return { noteRecords, revisionRecords }
   const notes = new Map(noteRecords.map((note) => [note.uri, note]))
   const revisions = new Map(revisionRecords.map((revision) => [revision.uri, revision]))
   const content = buildNoteContents(revisionRecords)
-  const results = await runSettledWithConcurrency(heads, 6, async (head) => {
+  const pending = heads.filter((head) => {
+    if (!head || typeof head.latestRevisionUri !== 'string') return false
+    const direct = content.get(head.uri)
+    const directTitle = direct?.title ?? notes.get(head.uri)?.title
+    const statusMatches = (direct?.status ?? 'live') === (head.status ?? 'live')
+    return direct?.latestRevisionUri !== head.latestRevisionUri || direct.damaged.length > 0 ||
+      directTitle !== head.title || !statusMatches
+  })
+  const results = await runSettledWithConcurrency(pending, 6, async (head) => {
+    if (!isCurrent()) return null
     const ref = parseAtRecordUri(head.uri)
     const target = parseAtRecordUri(head.latestRevisionUri)
     if (!ref || !target) return null
     const direct = content.get(head.uri)
-    const directTitle = direct?.title ?? notes.get(head.uri)?.title
-    const statusMatches = (direct?.status ?? 'live') === (head.status ?? 'live')
-    if (direct?.latestRevisionUri === head.latestRevisionUri && !direct.damaged.length &&
-      directTitle === head.title && statusMatches) return null
     const directHead = direct?.latestRevisionUri && revisions.get(direct.latestRevisionUri)
     if (directHead && Date.parse(directHead.createdAt) > Date.parse(head.updatedAt)) return null
     const [note, revision, indexed] = await Promise.all([
@@ -57,6 +79,15 @@ export async function mergeLichenAppViewNotes(
   return { noteRecords: [...notes.values()], revisionRecords: [...revisions.values()] }
 }
 
+export function canReadPrivateWikiNotes(
+  wiki: LichenWikiRecord,
+  memberships: LichenMembershipRecord[],
+  viewerDid: string | null,
+): boolean {
+  return !!viewerDid && (viewerDid === wiki.ownerDid ||
+    memberships.some((member) => member.wikiRef === wiki.uri && member.memberDid === viewerDid))
+}
+
 export async function mergePrivateWikiNotes(
   wiki: LichenWikiRecord,
   noteRecords: LichenNoteRecord[],
@@ -64,9 +95,8 @@ export async function mergePrivateWikiNotes(
   memberships: LichenMembershipRecord[],
   viewerDid: string | null,
 ) {
+  if (!canReadPrivateWikiNotes(wiki, memberships, viewerDid)) return { noteRecords, revisionRecords }
   const members = memberships.filter((membership) => membership.wikiRef === wiki.uri)
-  const canRead = viewerDid && (viewerDid === wiki.ownerDid || members.some((member) => member.memberDid === viewerDid))
-  if (!canRead) return { noteRecords, revisionRecords }
   const writers = [...new Set(members.filter((member) =>
     member.memberDid !== wiki.ownerDid && (member.role === 'admin' || member.role === 'contributor'),
   ).map((member) => member.memberDid))]
@@ -91,8 +121,10 @@ export async function mergePrivateWikiNotes(
 export async function loadLichenRevisionAncestors(
   revisions: Map<string, LichenRevisionRecord>,
   heads: Array<{ uri: string; latestRevisionUri: string | null }>,
+  isCurrent: () => boolean = () => true,
 ): Promise<boolean> {
   const results = await runSettledWithConcurrency(heads, 4, async (note) => {
+    if (!isCurrent()) return false
     let uri = note.latestRevisionUri
     const seen = new Set<string>()
     while (uri) {
@@ -102,7 +134,10 @@ export async function loadLichenRevisionAncestors(
       if (!revision) {
         const ref = parseAtRecordUri(uri)
         if (ref?.collection !== LICHEN_COLLECTIONS.noteRevision) return false
-        const fetched = await readRevisionRecord(await getRepoReadAgent(ref.did), uri)
+        if (!isCurrent()) return false
+        const agent = await getRepoReadAgent(ref.did)
+        if (!isCurrent()) return false
+        const fetched = await readRevisionRecord(agent, uri)
         if (!fetched || fetched.uri !== uri || fetched.noteRef !== note.uri) return false
         revision = fetched
         revisions.set(uri, revision)

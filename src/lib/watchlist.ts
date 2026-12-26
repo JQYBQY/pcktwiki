@@ -1,3 +1,5 @@
+import { readStoredStringSet } from '@/lib/stored-string-set'
+
 const WATCHLIST_KEY = 'pckt.wiki.watchlist'
 const DISCUSSION_WATCHLIST_KEY = 'pckt.wiki.discussion-watchlist'
 const UNSEEN_WIKIS_KEY = 'pckt.wiki.watchlist.unseen.wikis'
@@ -54,14 +56,7 @@ function emitWatchlistChange(): void {
 }
 
 function readUnseenWikis(): Set<string> {
-  try {
-    const raw = localStorage.getItem(UNSEEN_WIKIS_KEY)
-    if (!raw) return new Set()
-    const parsed = JSON.parse(raw)
-    return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [])
-  } catch {
-    return new Set()
-  }
+  return readStoredStringSet(UNSEEN_WIKIS_KEY)
 }
 
 function writeUnseenWikis(ids: Set<string>): void {
@@ -70,14 +65,7 @@ function writeUnseenWikis(ids: Set<string>): void {
 }
 
 function readUnseenDiscussions(): Set<string> {
-  try {
-    const raw = localStorage.getItem(UNSEEN_DISCUSSIONS_KEY)
-    if (!raw) return new Set()
-    const parsed = JSON.parse(raw)
-    return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [])
-  } catch {
-    return new Set()
-  }
+  return readStoredStringSet(UNSEEN_DISCUSSIONS_KEY)
 }
 
 function writeUnseenDiscussions(ids: Set<string>): void {
@@ -394,14 +382,7 @@ function writeNoteWatchlist(items: NoteWatchEntry[]): void {
 }
 
 function readUnseenNotes(): Set<string> {
-  try {
-    const raw = localStorage.getItem(UNSEEN_NOTES_KEY)
-    if (!raw) return new Set()
-    const parsed = JSON.parse(raw)
-    return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [])
-  } catch {
-    return new Set()
-  }
+  return readStoredStringSet(UNSEEN_NOTES_KEY)
 }
 
 function writeUnseenNotes(ids: Set<string>): void {

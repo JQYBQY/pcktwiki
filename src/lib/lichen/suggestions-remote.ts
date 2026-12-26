@@ -1,3 +1,4 @@
+import { readStoredStringSet } from '@/lib/stored-string-set'
 import { getRecord } from '@/lib/atproto/lichen'
 import { fetchBacklinks } from '@/lib/constellation/client'
 import { COLLECTIONS } from '@/lib/lichen/collections'
@@ -12,22 +13,11 @@ import type { LichenSuggestionRecord, SuggestionKind, SuggestionStatus } from '@
 const REJECTED_KEY = 'pckt.wiki.suggestions.rejected'
 
 function readRejected(): Set<string> {
-  try {
-    const raw = localStorage.getItem(REJECTED_KEY)
-    if (!raw) return new Set()
-    const parsed = JSON.parse(raw)
-    return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [])
-  } catch {
-    return new Set()
-  }
+  return readStoredStringSet(REJECTED_KEY)
 }
 
 function writeRejected(ids: Set<string>): void {
   localStorage.setItem(REJECTED_KEY, JSON.stringify([...ids]))
-}
-
-export function isSuggestionRejected(uri: string): boolean {
-  return readRejected().has(uri)
 }
 
 export function rejectSuggestionLocally(uri: string): void {

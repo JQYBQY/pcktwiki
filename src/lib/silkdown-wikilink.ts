@@ -1,4 +1,4 @@
-import { RangeSetBuilder, type Extension, type Text } from '@codemirror/state'
+import { RangeSetBuilder, type EditorState, type Extension } from '@codemirror/state'
 import {
   Decoration,
   EditorView,
@@ -7,14 +7,8 @@ import {
   type PluginValue,
   type ViewUpdate,
 } from '@codemirror/view'
-import type { EditorSelection } from '@codemirror/state'
 import { CATEGORY_PREFIX } from '@/lib/lichen/content-meta'
-import {
-  HIDE,
-  MUTED_MARK,
-  finishDecorationSet,
-  selectionTouchesRange,
-} from '@/lib/silkdown-decorate'
+import { HIDE, MUTED_MARK } from '@/lib/silkdown-decorate'
 
 const WIKILINK_RE = /\[\[([^\]]+)\]\]/g
 
@@ -22,7 +16,9 @@ const WIKILINK_MARK = Decoration.mark({ class: 'sd-wikilink' })
 const CATEGORY_MARK = Decoration.mark({ class: 'sd-category' })
 const FORK_MARK = Decoration.mark({ class: 'sd-fork' })
 
-function decorateWikilinks(doc: Text, sel: EditorSelection): DecorationSet {
+function decorateWikilinks(state: EditorState): DecorationSet {
+  const { doc, selection } = state
+  const cursorLine = doc.lineAt(selection.main.head).number
   const builder = new RangeSetBuilder<Decoration>()
 
   for (let lineNumber = 1; lineNumber <= doc.lines; lineNumber += 1) {
@@ -37,7 +33,7 @@ function decorateWikilinks(doc: Text, sel: EditorSelection): DecorationSet {
       const innerStart = fullStart + 2
       const innerEnd = fullEnd - 2
       const inner = match[1]
-      const revealed = selectionTouchesRange(doc, sel, fullStart, fullEnd)
+      const bracket = lineNumber === cursorLine ? MUTED_MARK : HIDE
 
       const mark = inner.startsWith(CATEGORY_PREFIX)
         ? CATEGORY_MARK
@@ -45,22 +41,15 @@ function decorateWikilinks(doc: Text, sel: EditorSelection): DecorationSet {
           ? FORK_MARK
           : WIKILINK_MARK
 
-      // RangeSetBuilder requires ascending `from` (then startSide).
-      if (revealed) {
-        builder.add(fullStart, innerStart, MUTED_MARK)
-        builder.add(innerStart, innerEnd, mark)
-        builder.add(innerEnd, fullEnd, MUTED_MARK)
-      } else {
-        builder.add(fullStart, innerStart, HIDE)
-        builder.add(innerStart, innerEnd, mark)
-        builder.add(innerEnd, fullEnd, HIDE)
-      }
+      builder.add(fullStart, innerStart, bracket)
+      builder.add(innerStart, innerEnd, mark)
+      builder.add(innerEnd, fullEnd, bracket)
 
       match = WIKILINK_RE.exec(text)
     }
   }
 
-  return finishDecorationSet(builder)
+  return builder.finish()
 }
 
 export function wikiLinkExtension(): Extension {
@@ -69,13 +58,19 @@ export function wikiLinkExtension(): Extension {
       decorations: DecorationSet
 
       constructor(view: EditorView) {
-        this.decorations = decorateWikilinks(view.state.doc, view.state.selection)
+        this.decorations = decorateWikilinks(view.state)
       }
 
       update(update: ViewUpdate) {
-        if (update.docChanged || update.selectionSet) {
-          this.decorations = decorateWikilinks(update.state.doc, update.state.selection)
+        const { state, startState } = update
+        if (!update.docChanged) {
+          if (!update.selectionSet) return
+          // Only the main cursor's line determines which brackets are visible.
+          const line = state.doc.lineAt(startState.selection.main.head)
+          const head = state.selection.main.head
+          if (head >= line.from && head <= line.to) return
         }
+        this.decorations = decorateWikilinks(state)
       }
     },
     { decorations: (value) => value.decorations },

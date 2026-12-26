@@ -3,6 +3,7 @@ import type {
   LichenRevisionRecord,
   LichenWikiRecord,
 } from '@/types/lichen'
+import { downloadBlob } from '@/lib/export/download'
 import { buildStaticWikiSite } from '@/lib/export/wiki-static-site'
 import { noteToMarkdown, parseNoteMarkdown } from '@/lib/export/bundle-frontmatter'
 import { groupRevisionsByNote } from '@/lib/lichen/revisions'
@@ -20,9 +21,10 @@ import {
 import {
   buildBundleChrome,
   packWikiMedia,
-  rewriteContentUrls,
+  createContentUrlRewriter,
   serializeHeaderLinks,
   type BundleHeaderLink,
+  type ExportMediaCache,
   type WikiBundleChrome,
 } from '@/lib/export/wiki-bundle-media'
 
@@ -132,23 +134,24 @@ export async function exportWikiZip(
   const includeChrome = options.includeChrome !== false
   const includeMedia = options.includeMedia !== false
 
+  const includeSite = options.includeStaticSite !== false
+  const mediaCache: ExportMediaCache | undefined = includeMedia && includeSite ? new Map() : undefined
   let notes = data.notes
   let chrome = data.chrome
   let mediaFiles = data.mediaFiles ?? {}
 
   if (options.wiki && options.notesWithContent && (includeChrome || includeMedia)) {
     const packed = includeMedia
-      ? await packWikiMedia(options.wiki, options.notesWithContent)
+      ? await packWikiMedia(options.wiki, options.notesWithContent, mediaCache)
       : { files: {}, urlMap: new Map<string, string>(), cidMap: new Map<string, string>() }
 
     mediaFiles = packed.files
+    const rewriteUrls = createContentUrlRewriter(packed.urlMap)
     notes = options.notesWithContent.map((note) => ({
       slug: note.slug,
       title: note.title,
       createdAt: note.createdAt,
-      content: includeMedia
-        ? rewriteContentUrls(note.content, packed.urlMap)
-        : note.content,
+      content: rewriteUrls(note.content),
       navTitle: note.navTitle,
       subheaderLinks: includeChrome
         ? serializeHeaderLinks(note.subheaderLinks, packed.cidMap, packed.urlMap)
@@ -202,12 +205,11 @@ export async function exportWikiZip(
     files[path] = bytes
   }
 
-  const includeSite = options.includeStaticSite !== false
   if (includeSite && options.wiki && options.notesWithContent) {
     const { files: siteFiles } = await buildStaticWikiSite(
       options.wiki,
       options.notesWithContent,
-      { ownerHandle: options.ownerHandle },
+      { ownerHandle: options.ownerHandle, mediaCache },
     )
     for (const [path, bytes] of Object.entries(siteFiles)) {
       files[`site/${path}`] = bytes
@@ -216,15 +218,6 @@ export async function exportWikiZip(
 
   const zipped = zipSync(files)
   return new Blob([zipped], { type: 'application/zip' })
-}
-
-export function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
 }
 
 /** Download a portable zip including notes, chrome, images, and optional static site. */

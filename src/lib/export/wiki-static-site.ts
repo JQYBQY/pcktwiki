@@ -6,11 +6,11 @@ import { slugifyHeading } from '@/lib/lichen/wikilinks'
 import { orderNotesForSidebar, noteNavLabel } from '@/lib/lichen/sidebar-order'
 import {
   computeWikiCategories,
-  getNotesInCategory,
+  groupNotesByCategory,
 } from '@/lib/lichen/categories'
 import { scanWikiMedia } from '@/lib/lichen/media-index'
 import { isBlobUrl, resolveBlobDisplayUrl } from '@/lib/atproto/blobs'
-import { getMediaBlob } from '@/lib/offline/wiki-store'
+import { extFromMime, mediaNameAllocator, readExportMedia, type ExportMediaCache } from '@/lib/export/wiki-bundle-media'
 import {
   accentHover,
   adjustColor,
@@ -48,6 +48,7 @@ export interface StaticSiteOptions {
   ownerHandle?: string
   /** Origin for links that leave this wiki (default https://pckt.wiki). */
   liveOrigin?: string
+  mediaCache?: ExportMediaCache
 }
 
 export interface StaticSiteBuild {
@@ -72,17 +73,6 @@ function pageHref(slug: string, section?: string): string {
   return `${pageFilename(slug)}${anchor}`
 }
 
-function extFromMime(mime: string | null, url: string): string {
-  if (mime?.includes('png')) return 'png'
-  if (mime?.includes('webp')) return 'webp'
-  if (mime?.includes('gif')) return 'gif'
-  if (mime?.includes('svg')) return 'svg'
-  if (mime?.includes('jpeg') || mime?.includes('jpg')) return 'jpg'
-  const fromUrl = url.match(/\.(png|jpe?g|gif|webp|svg)(?:\?|$)/i)?.[1]
-  if (fromUrl) return fromUrl.toLowerCase() === 'jpeg' ? 'jpg' : fromUrl.toLowerCase()
-  return 'bin'
-}
-
 function safeMediaName(sourceUrl: string, ext: string): string {
   let base = 'media'
   try {
@@ -103,39 +93,15 @@ function safeMediaName(sourceUrl: string, ext: string): string {
   return `${base}.${ext}`
 }
 
-async function fetchBytes(url: string): Promise<{ bytes: Uint8Array; mime: string | null } | null> {
-  try {
-    const cached = await getMediaBlob(url)
-    if (cached) {
-      return {
-        bytes: new Uint8Array(await cached.arrayBuffer()),
-        mime: cached.type || null,
-      }
-    }
-  } catch {
-    // ignore cache miss
-  }
-
-  try {
-    const res = await fetch(url)
-    if (!res.ok) return null
-    return {
-      bytes: new Uint8Array(await res.arrayBuffer()),
-      mime: res.headers.get('content-type'),
-    }
-  } catch {
-    return null
-  }
-}
-
 async function bundleMedia(
   wiki: LichenWikiRecord,
   notes: LichenNoteWithContent[],
+  cache?: ExportMediaCache,
 ): Promise<{ files: Record<string, Uint8Array>; urlMap: Map<string, string> }> {
   const files: Record<string, Uint8Array> = {}
   const urlMap = new Map<string, string>()
   const assets = scanWikiMedia(notes)
-  const usedNames = new Set<string>()
+  const allocate = mediaNameAllocator()
 
   for (const asset of assets) {
     for (const original of asset.url === asset.fullUrl ? [asset.fullUrl] : [asset.fullUrl, asset.url]) {
@@ -147,18 +113,10 @@ async function bundleMedia(
         fetchUrl = resolved
       }
 
-      const fetched = await fetchBytes(fetchUrl)
+      const fetched = await readExportMedia(fetchUrl, cache)
       if (!fetched) continue
 
-      let name = safeMediaName(original, extFromMime(fetched.mime, fetchUrl))
-      if (usedNames.has(name)) {
-        const stem = name.replace(/\.[^.]+$/, '')
-        const ext = name.slice(stem.length)
-        let i = 2
-        while (usedNames.has(`${stem}-${i}${ext}`)) i += 1
-        name = `${stem}-${i}${ext}`
-      }
-      usedNames.add(name)
+      const name = allocate(safeMediaName(original, extFromMime(fetched.mime, fetchUrl)))
       files[`media/${name}`] = fetched.bytes
       urlMap.set(original, `media/${name}`)
       if (fetchUrl !== original) urlMap.set(fetchUrl, `media/${name}`)
@@ -752,37 +710,36 @@ function makeResolveHref(
   }
 }
 
-function renderNav(
-  notes: LichenNoteWithContent[],
-  activeSlug: string,
+function createNavRenderer(
+  pages: LichenNoteWithContent[],
   categories: ReturnType<typeof computeWikiCategories>,
-  sidebarOrder?: string[],
-): string {
-  const pages = orderNotesForSidebar(notes, sidebarOrder)
+) {
+  function link(slug: string, href: string, labelHtml: string) {
+    const path = escapeHtml(href)
+    const anchor = (css: string) => `<a href="${path}" class="${css}">${labelHtml}</a>`
+    return { slug, normal: anchor(''), active: anchor('active') }
+  }
 
-  const pageLinks = pages
-    .map(
-      (n) =>
-        `<a href="${escapeHtml(pageHref(n.slug))}" class="${n.slug === activeSlug ? 'active' : ''}">${escapeHtml(noteNavLabel(n))}</a>`,
-    )
-    .join('\n')
-
-  const categoryLinks =
-    categories.length > 0
-      ? `<p class="site-nav-label">Categories</p>
-${categories
-  .map(
-    (c) =>
-      `<a href="${escapeHtml(`category-${c.slug}.html`)}" class="${activeSlug === `category:${c.slug}` ? 'active' : ''}">${escapeHtml(c.name)} <span>(${c.count})</span></a>`,
+  const pageLinks = pages.map((note) =>
+    link(note.slug, pageHref(note.slug), escapeHtml(noteNavLabel(note))),
   )
-  .join('\n')}`
+  const categoryLinks = categories.map((category) =>
+    link(`category:${category.slug}`, `category-${category.slug}.html`,
+      `${escapeHtml(category.name)} <span>(${category.count})</span>`),
+  )
+
+  return (activeSlug: string): string => {
+    const render = (item: ReturnType<typeof link>) => item.slug === activeSlug ? item.active : item.normal
+    const categoryNav = categoryLinks.length
+      ? `<p class="site-nav-label">Categories</p>\n${categoryLinks.map(render).join('\n')}`
       : ''
 
-  return `<nav class="site-nav" aria-label="Pages">
+    return `<nav class="site-nav" aria-label="Pages">
 <p class="site-nav-label">Pages</p>
-${pageLinks}
-${categoryLinks}
+${pageLinks.map(render).join('\n')}
+${categoryNav}
 </nav>`
+  }
 }
 
 function wrapPage(opts: {
@@ -877,7 +834,7 @@ export async function buildStaticWikiSite(
   const categories = computeWikiCategories(notes)
 
   const [{ files: mediaFiles, urlMap }, fontFiles] = await Promise.all([
-    bundleMedia(wiki, notes),
+    bundleMedia(wiki, notes, options.mediaCache),
     bundleFonts(wiki.fontFamily),
   ])
 
@@ -894,8 +851,8 @@ export async function buildStaticWikiSite(
     'README.txt': new TextEncoder().encode(buildReadme(wiki)),
   }
 
-  const navFor = (activeSlug: string) =>
-    renderNav(rewrittenNotes, activeSlug, categories, wiki.sidebarOrder)
+  const pages = orderNotesForSidebar(rewrittenNotes, wiki.sidebarOrder)
+  const navFor = createNavRenderer(pages, categories)
 
   for (const note of rewrittenNotes) {
     const html = renderMarkdown(note.content, {
@@ -919,7 +876,7 @@ export async function buildStaticWikiSite(
 
   // Ensure index.html exists even if there is no home note.
   if (!files['index.html']) {
-    const listing = orderNotesForSidebar(rewrittenNotes, wiki.sidebarOrder)
+    const listing = pages
       .map((n) => `<li><a href="${escapeHtml(pageHref(n.slug))}">${escapeHtml(n.title)}</a></li>`)
       .join('\n')
     files['index.html'] = new TextEncoder().encode(
@@ -936,8 +893,9 @@ export async function buildStaticWikiSite(
     )
   }
 
+  const groups = categories.length ? groupNotesByCategory(rewrittenNotes) : null
   for (const category of categories) {
-    const inCat = getNotesInCategory(rewrittenNotes, category.slug)
+    const inCat = groups?.get(category.slug) ?? []
     const list = inCat
       .map((n) => `<li><a href="${escapeHtml(pageHref(n.slug))}">${escapeHtml(n.title)}</a></li>`)
       .join('\n')

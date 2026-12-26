@@ -10,11 +10,11 @@ export interface FirehoseCommit {
   record?: Record<string, unknown>
 }
 
-export type FirehoseHandler = (commit: FirehoseCommit) => void
+export type FirehoseHandler = (commit: FirehoseCommit) => void | Promise<void>
 
 const JETSTREAM_URL = 'wss://jetstream2.us-east.bsky.network/subscribe'
 
-export function subscribeFirehose(ownerDid: string, onCommit: FirehoseHandler): () => void {
+export function subscribeFirehose(ownerDid: string, onCommit: FirehoseHandler) {
   const params = new URLSearchParams({
     wantedCollections: COLLECTIONS.noteRevision,
     wantedDids: ownerDid,
@@ -25,6 +25,10 @@ export function subscribeFirehose(ownerDid: string, onCommit: FirehoseHandler): 
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
   let closed = false
   let retryMs = 1000
+  // A patch must wait for its parent snapshot's PDS check. Bound the backlog
+  // during a bulk import or an outage; a normal refresh reloads the history.
+  const pending = new Set<FirehoseCommit>()
+  let tail = Promise.resolve()
 
   function connect() {
     if (closed) return
@@ -46,13 +50,18 @@ export function subscribeFirehose(ownerDid: string, onCommit: FirehoseHandler): 
         if (payload.kind !== 'commit' || payload.did !== ownerDid
           || payload.commit?.collection !== COLLECTIONS.noteRevision) return
 
-        onCommit({
+        if (closed || pending.size >= 64) return
+        const commit: FirehoseCommit = {
           did: payload.did,
           collection: payload.commit.collection,
           rkey: payload.commit.rkey ?? '',
           operation: payload.commit.operation ?? 'update',
           record: payload.commit.operation !== 'delete' ? payload.commit.record : undefined,
-        })
+        }
+        pending.add(commit)
+        tail = tail.then(() => closed ? undefined : onCommit(commit))
+          .catch(() => {}) // A failed verification must not stop later events.
+          .finally(() => { pending.delete(commit) })
       } catch {
         // Ignore malformed events
       }
@@ -75,16 +84,27 @@ export function subscribeFirehose(ownerDid: string, onCommit: FirehoseHandler): 
 
   connect()
 
-  return () => {
+  function stop() {
     closed = true
     clearTimeout(reconnectTimer)
     ws?.close()
   }
+
+  stop.hasPending = (uri: string) => {
+    for (const commit of pending) if (commit.record?.noteRef === uri) return true
+    return false
+  }
+  return stop
+}
+
+export function carriesSnapshot(record: Record<string, unknown>) {
+  return record.diffFormat === 'full-text' || typeof record.snapshot === 'string'
 }
 
 export function applyFirehoseRevision(
   revisions: LichenRevisionRecord[],
   commit: FirehoseCommit,
+  verified?: LichenRevisionRecord,
 ): {
   revisions: LichenRevisionRecord[]
   content: string
@@ -105,10 +125,17 @@ export function applyFirehoseRevision(
   }
 
   const diffFormat = String(record.diffFormat ?? 'diff-match-patch')
-  if (diffFormat !== 'diff-match-patch') return null
-
   const noteRef = String(record.noteRef ?? '')
-  const revision: LichenRevisionRecord = {
+  if (diffFormat !== 'full-text' && diffFormat !== 'diff-match-patch') return null
+  if (carriesSnapshot(record)) {
+    const parent = revisions.find((item) => item.uri === record.parentRevision)
+    if (!verified || verified.uri !== uri || verified.noteRef !== noteRef || verified.status === 'deleted' ||
+      verified.diffFormat !== diffFormat || verified.diff !== (record.diff ?? '') || verified.snapshot !== record.snapshot ||
+      !parent || parent.noteRef !== noteRef ||
+      verified.parentRevision !== parent.uri || !(Date.parse(verified.createdAt) >= Date.parse(parent.createdAt))) return null
+  } else if (verified) return null
+
+  const revision: LichenRevisionRecord = verified ?? {
     uri,
     cid: '',
     noteRef,
@@ -116,12 +143,12 @@ export function applyFirehoseRevision(
     diff: String(record.diff ?? ''),
     diffFormat,
     message: record.message as string | undefined,
-    snapshot: typeof record.snapshot === 'string' ? record.snapshot : undefined,
     createdAt: String(record.createdAt ?? new Date().toISOString()),
   }
 
   const nextRevisions = [...revisions, revision]
   const rebuilt = replayNoteHead(noteRef, nextRevisions)
+  if (verified && rebuilt.latestRevisionUri !== verified.uri) return null
 
   return {
     revisions: nextRevisions,

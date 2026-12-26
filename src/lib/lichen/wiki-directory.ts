@@ -1,5 +1,6 @@
 import { isDiscoverableWiki } from '@pocket-app/wiki'
 import { searchLichenWikis } from '@pocket-app/wiki/discovery'
+import { fetchWikiDirectorySnapshot } from './wiki-directory-snapshot'
 import { listWikis } from '@/lib/atproto/lichen'
 import { getRepoReadAgent, resolveDidDoc } from '@/lib/atproto/pds'
 import { listReposByCollection } from '@/lib/atproto/relay'
@@ -188,6 +189,19 @@ export async function crawlWikiDirectory(additionalDids: string[] = []) {
   return { wikis, failedRepos, repoCount: dids.length }
 }
 
+/** Search may use a fresh published directory, without resetting the live cache's age. */
+export async function loadSearchDirectory(): Promise<DirectoryWiki[]> {
+  if (!inflight && !getCachedWikiDirectory()) {
+    const snapshot = await fetchWikiDirectorySnapshot()
+    // A manual refresh may have started or finished while the snapshot loaded.
+    if (snapshot && !inflight && !getCachedWikiDirectory()) {
+      const age = Date.now() - Date.parse(snapshot.generatedAt)
+      if (age >= 0 && age < WIKI_DIRECTORY_TTL_MS) return mergeFeaturedPlaceholders(snapshot.wikis)
+    }
+  }
+  return inflight ?? loadWikiDirectory()
+}
+
 export async function loadWikiDirectory(options?: { force?: boolean }): Promise<DirectoryWiki[]> {
   if (!options?.force) {
     const cached = getCachedWikiDirectory()
@@ -195,26 +209,21 @@ export async function loadWikiDirectory(options?: { force?: boolean }): Promise<
     if (inflight) return inflight
   }
 
-  const run = (async () => {
-    const { wikis, failedRepos, repoCount } = await crawlWikiDirectory()
+  const run: Promise<DirectoryWiki[]> = crawlWikiDirectory().then(({ wikis, failedRepos, repoCount }) => {
     if (repoCount && failedRepos.length === repoCount) throw new Error('Could not reach the wiki repositories.')
     const merged = mergeFeaturedPlaceholders(wikis)
-    writeStored(merged)
+    if (inflight === run) writeStored(merged)
     return merged
-  })()
-
-  inflight = run
-  try {
-    return await run
-  } catch (err) {
-    // A failed crawl falls back to whatever is on disk, however stale, rather
-    // than collapsing search back to nothing.
+  }).catch((err) => {
+    // All callers sharing the crawl should also share its offline fallback.
     const stale = readStored()
     if (stale?.wikis.length) return stale.wikis
     throw err
-  } finally {
+  }).finally(() => {
     if (inflight === run) inflight = null
-  }
+  })
+  inflight = run
+  return run
 }
 
 // ---------------------------------------------------------------------------
@@ -267,13 +276,11 @@ async function loadRepoStats(did: string): Promise<DirectoryStats> {
   const notes = await listNotes(agent, did)
   let lastActivity: string | null = null
   try {
-    // reverse=true returns the newest revision first — one record is enough
-    // to date the wiki's last activity without listing its whole history.
+    // The default descending TID order puts the latest revision first.
     const response = await agent.com.atproto.repo.listRecords({
       repo: did,
       collection: COLLECTIONS.noteRevision,
       limit: 1,
-      reverse: true,
     })
     const newest = response.data.records[0]
     if (newest) lastActivity = String((newest.value as Record<string, unknown>).createdAt ?? '')

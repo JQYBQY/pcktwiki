@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { customWikiHandle, resolveHostRedirect } from '@/lib/host-routing'
+import { describe, expect, it, vi } from 'vitest'
+import { applyHostRouting, customWikiHandle, resolveHostRedirect } from '@/lib/host-routing'
 
 describe('resolveHostRedirect', () => {
   it('sends a bare username subdomain to that handle profile', () => {
@@ -74,4 +74,18 @@ describe('resolveHostRedirect', () => {
     expect(resolveHostRedirect('pcktwiki.pages.dev', '/')).toBeNull()
     expect(resolveHostRedirect('a.b.allour.wiki', '/')).toBeNull()
   })
+})
+
+it('preserves encoded query values and section links when rewriting a custom host', () => {
+  const replaceState = vi.fn()
+  vi.stubGlobal('window', {
+    location: new URL('https://joyboy.wiki/atlas/home?filter=maps%2Froads#first-stop'),
+    history: { replaceState },
+  })
+  try {
+    applyHostRouting()
+    expect(replaceState).toHaveBeenCalledExactlyOnceWith(null, '', '/by/joyboy.wiki/atlas/home?filter=maps%2Froads#first-stop')
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

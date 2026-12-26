@@ -187,12 +187,14 @@ async function deleteRecord(note: LichenNoteWithContent, kind: string) {
 }
 
 async function load() {
-  await loadWikiByHandle(lichen, {
+  const did = await loadWikiByHandle(lichen, {
     handle: handle.value,
     wikiSlug: wikiSlug.value,
     viewerDid: auth.did,
     authAgent: auth.agent,
+    includeHistory: true,
   })
+  if (!did) return
   // This page reads deep history, which page views load newest-first.
   await lichen.ensureFullHistory(auth.agent)
 }

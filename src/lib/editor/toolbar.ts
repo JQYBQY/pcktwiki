@@ -120,11 +120,6 @@ export const MORE_TOOLS = [
   { label: 'Sections', items: SECTION_TOOLS },
 ]
 
-export const ALL_TOOLS: ToolbarItem[] = [
-  ...PRIMARY_TOOLS.flat(),
-  ...MORE_TOOLS.flatMap((group) => group.items),
-]
-
 const SHORTCUTS: Record<string, EditorActionId> = {
   b: 'bold',
   i: 'italic',

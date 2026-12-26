@@ -122,16 +122,10 @@ export interface DockLink {
   artUrl?: string
 }
 
-export function isExternalDockUrl(url: string): boolean {
-  return /^(https?:|mailto:|tel:)/i.test(url)
-}
-
-/** Router target for an internal dock link (`/@handle/wiki/slug`), or '' when inert. */
-export function dockInternalTarget(url: string, basePath: string): string {
-  const trimmed = url.trim().replace(/^\/+/, '')
-  if (!trimmed || trimmed === '.') return basePath
-  return `${basePath}/${trimmed}`
-}
+export {
+  headerLinkHref as dockInternalTarget,
+  isExternalHeaderLink as isExternalDockUrl,
+} from '@/lib/lichen/header-links'
 
 /**
  * Is this dock link the page currently on? The wiki root counts as "home" so

@@ -198,37 +198,35 @@ export interface DonationSummary {
 }
 
 export async function getSummary(env: Env, currency: string, liveMode: boolean): Promise<DonationSummary> {
-  const totals = await env.DB.prepare(
-    `SELECT COALESCE(SUM(amount), 0) AS total, COUNT(DISTINCT customer_id) AS supporters
-     FROM donations WHERE currency = ?1 AND livemode = ?2`,
-  )
-    .bind(currency, Number(liveMode))
-    .first<{ total: number; supporters: number }>()
-
-  const monthly = await env.DB.prepare(
-    `SELECT COALESCE(SUM(monthly_amount), 0) AS monthly, COUNT(*) AS active
-     FROM supporters WHERE subscription_status = 'active' AND monthly_amount IS NOT NULL
-       AND currency = ?1 AND livemode = ?2`,
-  )
-    .bind(currency, Number(liveMode))
-    .first<{ monthly: number; active: number }>()
-
-  const recent = await env.DB.prepare(
-    `SELECT d.amount, d.created_at AS createdAt,
-            CASE WHEN s.listed = 1 THEN COALESCE(NULLIF(s.name, ''), s.handle) END AS name
-     FROM donations d LEFT JOIN supporters s ON s.customer_id = d.customer_id AND s.livemode = d.livemode
-     WHERE d.currency = ?1 AND d.livemode = ?2
-     ORDER BY d.created_at DESC LIMIT 8`,
-  )
-    .bind(currency, Number(liveMode))
-    .all<{ amount: number; createdAt: string; name: string | null }>()
+  const [totals, monthly, recent] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT COALESCE(SUM(amount), 0) AS total, COUNT(DISTINCT customer_id) AS supporters
+       FROM donations WHERE currency = ?1 AND livemode = ?2`,
+    ).bind(currency, Number(liveMode)),
+    env.DB.prepare(
+      `SELECT COALESCE(SUM(monthly_amount), 0) AS monthly, COUNT(*) AS active
+       FROM supporters WHERE subscription_status = 'active' AND monthly_amount IS NOT NULL
+         AND currency = ?1 AND livemode = ?2`,
+    ).bind(currency, Number(liveMode)),
+    env.DB.prepare(
+      `SELECT d.amount, d.created_at AS createdAt,
+              CASE WHEN s.listed = 1 THEN COALESCE(NULLIF(s.name, ''), s.handle) END AS name
+       FROM donations d LEFT JOIN supporters s ON s.customer_id = d.customer_id AND s.livemode = d.livemode
+       WHERE d.currency = ?1 AND d.livemode = ?2
+       ORDER BY d.created_at DESC LIMIT 8`,
+    ).bind(currency, Number(liveMode)),
+  ]) as [
+    D1Result<{ total: number; supporters: number }>,
+    D1Result<{ monthly: number; active: number }>,
+    D1Result<DonationSummary['recent'][number]>,
+  ]
 
   return {
-    totalRaised: totals?.total ?? 0,
+    totalRaised: totals.results[0]?.total ?? 0,
     currency,
-    supporterCount: totals?.supporters ?? 0,
-    monthlyTotal: monthly?.monthly ?? 0,
-    activeMonthlyCount: monthly?.active ?? 0,
+    supporterCount: totals.results[0]?.supporters ?? 0,
+    monthlyTotal: monthly.results[0]?.monthly ?? 0,
+    activeMonthlyCount: monthly.results[0]?.active ?? 0,
     recent: recent.results ?? [],
   }
 }
@@ -242,44 +240,39 @@ export interface CreditsResult {
 
 export async function getCredits(env: Env, currency: string, liveMode: boolean): Promise<CreditsResult> {
   const selectBase = `url, tier, first_paid_at AS since`
-
-  const corporate = await env.DB.prepare(
-    `SELECT company AS name, ${selectBase}, monthly_amount AS monthlyAmount
-     FROM supporters
-     WHERE listed = 1 AND subscription_status = 'active' AND COALESCE(company, '') != '' AND currency = ?1 AND livemode = ?2
-     ORDER BY monthly_amount DESC LIMIT 100`,
-  )
-    .bind(currency, Number(liveMode))
-    .all<CreditsResult['corporate'][number]>()
-
   const individualName = `COALESCE(NULLIF(name, ''), handle) AS name`
-  const individual = await env.DB.prepare(
-    `SELECT ${individualName}, url, handle, tier, monthly_amount AS monthlyAmount, first_paid_at AS since
-     FROM supporters
-     WHERE listed = 1 AND subscription_status = 'active' AND COALESCE(company, '') = '' AND currency = ?1 AND livemode = ?2
-     ORDER BY monthly_amount DESC LIMIT 200`,
-  )
-    .bind(currency, Number(liveMode))
-    .all<CreditsResult['individual'][number]>()
-
-  const past = await env.DB.prepare(
-    `SELECT COALESCE(NULLIF(company, ''), NULLIF(name, ''), handle) AS name,
-            url, handle, tier, monthly_amount AS monthlyAmount, first_paid_at AS since
-     FROM supporters
-     WHERE listed = 1 AND subscription_status = 'canceled' AND currency = ?1 AND livemode = ?2
-     ORDER BY last_paid_at DESC LIMIT 100`,
-  )
-    .bind(currency, Number(liveMode))
-    .all<CreditsResult['past'][number]>()
-
-  const oneTime = await env.DB.prepare(
-    `SELECT ${individualName}, url, handle, first_paid_at AS since
-     FROM supporters
-     WHERE listed = 1 AND subscription_id IS NULL AND currency = ?1 AND livemode = ?2 AND total_paid > 0
-     ORDER BY last_paid_at DESC LIMIT 100`,
-  )
-    .bind(currency, Number(liveMode))
-    .all<CreditsResult['oneTime'][number]>()
+  const [corporate, individual, past, oneTime] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT company AS name, ${selectBase}, monthly_amount AS monthlyAmount
+       FROM supporters
+       WHERE listed = 1 AND subscription_status = 'active' AND COALESCE(company, '') != '' AND currency = ?1 AND livemode = ?2
+       ORDER BY monthly_amount DESC LIMIT 100`,
+    ).bind(currency, Number(liveMode)),
+    env.DB.prepare(
+      `SELECT ${individualName}, url, handle, tier, monthly_amount AS monthlyAmount, first_paid_at AS since
+       FROM supporters
+       WHERE listed = 1 AND subscription_status = 'active' AND COALESCE(company, '') = '' AND currency = ?1 AND livemode = ?2
+       ORDER BY monthly_amount DESC LIMIT 200`,
+    ).bind(currency, Number(liveMode)),
+    env.DB.prepare(
+      `SELECT COALESCE(NULLIF(company, ''), NULLIF(name, ''), handle) AS name,
+              url, handle, tier, monthly_amount AS monthlyAmount, first_paid_at AS since
+       FROM supporters
+       WHERE listed = 1 AND subscription_status = 'canceled' AND currency = ?1 AND livemode = ?2
+       ORDER BY last_paid_at DESC LIMIT 100`,
+    ).bind(currency, Number(liveMode)),
+    env.DB.prepare(
+      `SELECT ${individualName}, url, handle, first_paid_at AS since
+       FROM supporters
+       WHERE listed = 1 AND subscription_id IS NULL AND currency = ?1 AND livemode = ?2 AND total_paid > 0
+       ORDER BY last_paid_at DESC LIMIT 100`,
+    ).bind(currency, Number(liveMode)),
+  ]) as [
+    D1Result<CreditsResult['corporate'][number]>,
+    D1Result<CreditsResult['individual'][number]>,
+    D1Result<CreditsResult['past'][number]>,
+    D1Result<CreditsResult['oneTime'][number]>,
+  ]
 
   return {
     corporate: corporate.results ?? [],

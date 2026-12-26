@@ -163,7 +163,7 @@ const contentRef = computed({
   set: (value: string) => emit('update:modelValue', value),
 })
 const draftKeyRef = computed(() => props.draftKey ?? null)
-const { recovered, sync, restore, dismiss, clear } = useEditorDraft(
+const { recovered, sync, restore, dismiss, markSaved } = useEditorDraft(
   draftKeyRef,
   titleRef,
   contentRef,
@@ -496,6 +496,7 @@ function getSubheaderLinks(): LichenHeaderLink[] {
 }
 
 defineExpose({
+  markDraftSaved: markSaved,
   shouldPostToBluesky,
   getSessionBlobs,
   getContentBlobs,
@@ -696,7 +697,6 @@ async function onPublish() {
     }
   }
 
-  clear()
   baseline.value = props.modelValue
   titleBaseline.value = props.title
   summaryOpen.value = false
@@ -899,7 +899,7 @@ watch(
 )
 
 watch(
-  () => props.noteSlug,
+  [() => props.noteSlug, draftKeyRef],
   () => {
     baseline.value = props.modelValue
     titleBaseline.value = props.title
@@ -913,7 +913,6 @@ watch(
     if (before && !now) {
       baseline.value = props.modelValue
       titleBaseline.value = props.title
-      clear()
     }
   },
 )

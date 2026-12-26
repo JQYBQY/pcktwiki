@@ -4,7 +4,7 @@ import { readDocument } from '@pocket-app/publishing'
 
 export { listStandardDocuments, listStandardPublications, STANDARD_DOCUMENT, STANDARD_PUBLICATION } from '@pocket-app/publishing'
 
-export async function getActorProfile(agent: Agent, did: string): Promise<ActorProfile> {
+export async function getActorProfile(agent: Pick<Agent, 'getProfile'>, did: string): Promise<ActorProfile> {
   try {
     const response = await agent.getProfile({ actor: did })
     if (response.data.did !== did) return {}

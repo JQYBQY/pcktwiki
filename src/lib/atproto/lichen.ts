@@ -1,6 +1,6 @@
 import type { Agent } from '@atproto/api'
 import * as TID from '@atcute/tid'
-import { parseAtRecordUri, repoRecords } from '@pocket-app/atproto'
+import { parseAtRecordUri, repoRecords, type RepoReader } from '@pocket-app/atproto'
 import { blobRefToJson } from '@/lib/atproto/blobs'
 import { COLLECTIONS } from '@/lib/lichen/collections'
 import { createDiff } from '@/lib/lichen/diff'
@@ -155,27 +155,28 @@ function mapWikiRecordFields(
 }
 
 export async function listRecords<T>(
-  agent: Agent,
+  agent: RepoReader,
   did: string,
   collection: string,
   map: (uri: string, cid: string, rkey: string, value: RecordValue) => T,
+  options?: Parameters<typeof repoRecords>[4],
 ): Promise<T[]> {
   const items: T[] = []
-  for await (const record of repoRecords(agent, did, collection)) {
+  for await (const record of repoRecords(agent, did, collection, 100, { ...options, requireComplete: true })) {
     items.push(map(record.uri, record.cid ?? '', record.uri.split('/').pop() ?? '', record.value as RecordValue))
   }
 
   return items
 }
 
-export async function listWikis(agent: Agent, did: string): Promise<LichenWikiRecord[]> {
+export async function listWikis(agent: RepoReader, did: string): Promise<LichenWikiRecord[]> {
   return listRecords(agent, did, COLLECTIONS.wiki, (uri, cid, slug, value) =>
     mapWikiRecordFields(uri, cid, slug, did, value),
   )
 }
 
 export async function getWikiBySlug(
-  agent: Agent,
+  agent: RepoReader,
   did: string,
   slug: string,
 ): Promise<LichenWikiRecord | null> {
@@ -192,8 +193,17 @@ export async function getWikiBySlug(
   }
 }
 
-export async function listNotes(agent: Agent, did: string): Promise<LichenNoteRecord[]> {
-  return listRecords(agent, did, COLLECTIONS.note, (uri, cid, _rkey, value) => mapNote(uri, cid, value))
+export async function listNotes(
+  agent: RepoReader,
+  did: string,
+  isCurrent?: () => boolean,
+  onNote?: (note: LichenNoteRecord) => void,
+): Promise<LichenNoteRecord[]> {
+  return listRecords(agent, did, COLLECTIONS.note, (uri, cid, _rkey, value) => {
+    const note = mapNote(uri, cid, value)
+    onNote?.(note)
+    return note
+  }, { isCurrent })
 }
 
 function mapNote(uri: string, cid: string, value: RecordValue): LichenNoteRecord {
@@ -212,18 +222,31 @@ function mapNote(uri: string, cid: string, value: RecordValue): LichenNoteRecord
   }
 }
 
-export async function readNoteRecord(agent: Agent, uri: string): Promise<LichenNoteRecord | null> {
+export async function readNoteRecord(agent: RepoReader, uri: string): Promise<LichenNoteRecord | null> {
   const ref = parseAtRecordUri(uri)
   if (ref?.collection !== COLLECTIONS.note) return null
   const { data } = await agent.com.atproto.repo.getRecord({ repo: ref.did, collection: ref.collection, rkey: ref.rkey })
   return mapNote(data.uri, data.cid ?? '', data.value as RecordValue)
 }
 
-export async function listRevisions(agent: Agent, did: string): Promise<LichenRevisionRecord[]> {
-  const [revisions, snapshots] = await Promise.all([
-    listRecords(agent, did, COLLECTIONS.noteRevision, (uri, cid, _rkey, value) => mapRevision(uri, cid, value)),
-    listRecords(agent, did, COLLECTIONS.noteSnapshot, (_uri, _cid, _rkey, value) => value).catch(() => []),
+/** Only a direct history visit keeps all owner rows across its two read phases. */
+export interface RevisionScan {
+  records: LichenRevisionRecord[]
+  seen: Set<string>
+  cursor?: string
+  complete?: boolean
+}
+
+export async function listRevisions(
+  agent: RepoReader, did: string, isCurrent?: () => boolean, scan?: RevisionScan,
+): Promise<LichenRevisionRecord[]> {
+  const resume = scan?.cursor ? { cursor: scan.cursor, seen: scan.seen } : undefined
+  const [older, snapshots] = await Promise.all([
+    scan?.complete ? [] : listRecords(agent, did, COLLECTIONS.noteRevision,
+      (uri, cid, _rkey, value) => mapRevision(uri, cid, value), { isCurrent, resume }),
+    listRecords(agent, did, COLLECTIONS.noteSnapshot, (_uri, _cid, _rkey, value) => value, { isCurrent }).catch(() => []),
   ])
+  const revisions = scan && (resume || scan.complete) ? [...scan.records.map((record) => ({ ...record })), ...older] : older
   const byRevision = new Map(revisions.map((revision) => [revision.uri, revision]))
   for (const entry of snapshots) {
     if (typeof entry.atRevision !== 'string' || typeof entry.content !== 'string') continue
@@ -252,68 +275,124 @@ function mapRevision(uri: string, cid: string, value: RecordValue): LichenRevisi
   }
 }
 
-export async function readRevisionRecord(agent: Agent, uri: string): Promise<LichenRevisionRecord | null> {
+export async function readRevisionRecord(agent: RepoReader, uri: string): Promise<LichenRevisionRecord | null> {
   const ref = parseAtRecordUri(uri)
   if (ref?.collection !== COLLECTIONS.noteRevision) return null
   const { data } = await agent.com.atproto.repo.getRecord({ repo: ref.did, collection: ref.collection, rkey: ref.rkey })
   return mapRevision(data.uri, data.cid ?? '', data.value as RecordValue)
 }
 
-/**
- * Newest-first revision loading for page views.
- *
- * Snapshots re-anchor replay every few revisions, so a page only needs the
- * newest records: this walks newest→older and stops as soon as every note
- * seen so far has a snapshot (or its chain root) inside the window. Big wikis
- * load tens of records instead of their entire history; `complete` reports
- * whether the window happens to cover everything, so callers that need full
- * history (page history, merges, rewind) can fetch the rest on demand.
- */
+async function readRevisionPage(agent: RepoReader, did: string, cursor?: string, scan?: RevisionScan) {
+  // The PDS returns newest TIDs first unless reverse is requested.
+  const { data } = await agent.com.atproto.repo.listRecords({
+    repo: did, collection: COLLECTIONS.noteRevision, limit: 100, cursor,
+  })
+  const records = data.records.map(({ uri, cid, value }) => mapRevision(uri, cid ?? '', value as RecordValue))
+  if (scan) {
+    scan.records.push(...records)
+    scan.complete = !data.cursor
+    scan.cursor = data.cursor && records.length && !scan.seen.has(data.cursor) ? data.cursor : undefined
+    if (scan.cursor) scan.seen.add(scan.cursor)
+  }
+  return { cursor: data.cursor, records }
+}
+
+function isReplayAnchor(revision: LichenRevisionRecord) {
+  return revision.snapshot !== undefined || revision.diffFormat === 'full-text' || !revision.parentRevision
+}
+
+/** Load the latest revision window while the wiki's note list is still in flight. */
 export async function listRecentRevisions(
-  agent: Agent,
+  agent: RepoReader,
   did: string,
-  options: { max?: number } = {},
-): Promise<{ records: LichenRevisionRecord[]; complete: boolean }> {
+  options: { max?: number; isCurrent?: () => boolean; scan?: RevisionScan } = {},
+): Promise<{ records: LichenRevisionRecord[]; complete: boolean; cursor?: string }> {
   const max = options.max ?? 400
   const records: LichenRevisionRecord[] = []
   const notesSeen = new Set<string>()
   const snapshotSeen = new Set<string>()
+  const cursors = new Set<string>()
   let cursor: string | undefined
-  let exhausted = false
 
   while (records.length < max) {
-    const response = await agent.com.atproto.repo.listRecords({
-      repo: did,
-      collection: COLLECTIONS.noteRevision,
-      limit: 100,
-      reverse: true,
-      cursor,
-    })
-    for (const record of response.data.records) {
-      const value = record.value as RecordValue
-      const mapped = mapRevision(record.uri, record.cid ?? '', value)
-      const noteRef = mapped.noteRef
-      records.push(mapped)
-      notesSeen.add(noteRef)
-      if (mapped.snapshot !== undefined || mapped.diffFormat === 'full-text' || !mapped.parentRevision) snapshotSeen.add(noteRef)
+    if (cursor && options.isCurrent && !options.isCurrent()) return { records, complete: false }
+    const page = await readRevisionPage(agent, did, cursor, options.scan)
+    for (const revision of page.records) {
+      records.push(revision)
+      notesSeen.add(revision.noteRef)
+      if (isReplayAnchor(revision)) snapshotSeen.add(revision.noteRef)
     }
-    cursor = response.data.cursor
-    if (!cursor) {
-      exhausted = true
-      break
-    }
-    // Every note touched in the window is anchored → older records cannot
-    // change how any page renders, so stop here.
+    cursor = page.cursor
+    if (!cursor) return { records, complete: true }
+    if (!page.records.length || cursors.has(cursor)) return { records, complete: false }
+    cursors.add(cursor)
     if (notesSeen.size > 0 && notesSeen.size === snapshotSeen.size) break
   }
-
-  // `complete` means every revision record was fetched. Anchored early-stops
-  // are correct for rendering but leave older history on the PDS, so callers
-  // wanting deep history still run ensureFullHistory().
-  return { records, complete: exhausted }
+  return { records, complete: false, cursor }
 }
 
-export async function listMemberships(agent: Agent, did: string): Promise<LichenMembershipRecord[]> {
+/** Continue the PDS read for older notes before attempting individual AppView reads. */
+export async function listMissingNoteRevisions(
+  agent: RepoReader,
+  did: string,
+  cursor: string | undefined,
+  noteUris: ReadonlySet<string>,
+  existing: LichenRevisionRecord[],
+  isCurrent: () => boolean,
+  scan?: RevisionScan,
+  options: {
+    notesDone?: Promise<unknown>
+    onContinue?: () => void
+    extraBudget?: (missing: ReadonlySet<string>) => Promise<number>
+  } = {},
+): Promise<LichenRevisionRecord[]> {
+  const anchored = new Set<string>()
+  for (const revision of existing) {
+    if (isReplayAnchor(revision)) anchored.add(revision.noteRef)
+  }
+  const records: LichenRevisionRecord[] = []
+  const cursors = new Set<string>()
+  // Missing records can belong to a contributor or have no revision at all.
+  let { extraBudget } = options
+  let budget = 12
+  let missing: Set<string> | undefined
+  while (cursor && !cursors.has(cursor) && isCurrent()) {
+    // Note and revision pages can arrive in opposite orders. While metadata
+    // streams in, only advance when even ALL anchors cannot cover known notes.
+    if (!missing && (!options.notesDone || noteUris.size <= anchored.size || cursors.size >= budget)) {
+      if (options.notesDone) await options.notesDone
+      if (!isCurrent()) break
+      missing = new Set(noteUris)
+      for (const uri of anchored) missing.delete(uri)
+    }
+    if (missing?.size === 0) break
+    if (cursors.size === 1) options.onContinue?.()
+    if (cursors.size >= budget) {
+      if (!extraBudget || !missing) break
+      const extra = await extraBudget(missing)
+      if (!extra || !isCurrent()) break
+      budget += extra
+      extraBudget = undefined
+    }
+    cursors.add(cursor)
+    const page = await readRevisionPage(agent, did, cursor, scan).catch(() => null)
+    if (!page?.records.length) break
+    for (const revision of page.records) {
+      if (missing ? !missing.has(revision.noteRef) : anchored.has(revision.noteRef)) continue
+      records.push(revision)
+      if (isReplayAnchor(revision)) {
+        anchored.add(revision.noteRef)
+        missing?.delete(revision.noteRef)
+      }
+    }
+    cursor = scan ? scan.cursor : page.cursor
+  }
+  // Keep complete chains if a later page fails. An unanchored patch cannot stand alone.
+  if (!missing && options.notesDone) await options.notesDone
+  return records.filter((revision) => noteUris.has(revision.noteRef) && anchored.has(revision.noteRef))
+}
+
+export async function listMemberships(agent: RepoReader, did: string): Promise<LichenMembershipRecord[]> {
   return listRecords(agent, did, COLLECTIONS.membership, (uri, cid, _rkey, value) => ({
     uri,
     cid,
@@ -325,7 +404,7 @@ export async function listMemberships(agent: Agent, did: string): Promise<Lichen
 }
 
 export async function listMemberRequests(
-  agent: Agent,
+  agent: RepoReader,
   did: string,
 ): Promise<LichenMemberRequestRecord[]> {
   return listRecords(agent, did, COLLECTIONS.memberRequest, (uri, cid, _rkey, value) => ({
@@ -338,7 +417,7 @@ export async function listMemberRequests(
 }
 
 export async function getRecord(
-  agent: Agent,
+  agent: RepoReader,
   did: string,
   collection: string,
   rkey: string,
@@ -520,8 +599,9 @@ export async function writeRevisionRecord(
   /** Blobs referenced by this revision's markdown (keeps getBlob working). */
   blobs?: Array<Record<string, unknown>>,
   title?: string,
+  queued = false,
 ): Promise<LichenRevisionRecord> {
-  const createdAt = new Date().toISOString()
+  const createdAt = queued ? new Date(TID.parse(rkey).timestamp / 1000).toISOString() : new Date().toISOString()
   const diff = withSnapshot ? newContent : createDiff(oldContent, newContent)
   const diffFormat = withSnapshot ? 'full-text' : 'diff-match-patch'
   const snapshot = withSnapshot ? newContent : undefined
@@ -543,8 +623,12 @@ export async function writeRevisionRecord(
     repo: resolveRepoDid(agent, repoDid),
     collection: COLLECTIONS.noteRevision,
     rkey,
+    ...(queued ? { swapRecord: null } : {}),
     record: record as RecordValue,
   })
+  if (queued && response.data.uri !== 'at://' + resolveRepoDid(agent, repoDid) + '/' + COLLECTIONS.noteRevision + '/' + rkey) {
+    throw new Error('Unexpected revision URI after offline upload')
+  }
 
   return {
     uri: response.data.uri,
@@ -1000,7 +1084,7 @@ export async function updateMembershipRole(
   )
 }
 
-export function uniqueSlug(base: string, existing: string[]): string {
+export function uniqueSlug(base: string, existing: string[] | { has(slug: string): boolean }): string {
   const normalized = base
     .toLowerCase()
     .trim()
@@ -1011,7 +1095,7 @@ export function uniqueSlug(base: string, existing: string[]): string {
 
   let candidate = normalized || 'wiki'
   let counter = 2
-  while (existing.includes(candidate)) {
+  while (Array.isArray(existing) ? existing.includes(candidate) : existing.has(candidate)) {
     candidate = `${normalized || 'wiki'}-${counter}`
     counter += 1
   }

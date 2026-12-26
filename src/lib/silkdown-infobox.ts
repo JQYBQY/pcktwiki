@@ -19,7 +19,6 @@ import {
   type InfoboxField,
 } from '@/lib/infobox-preview'
 import { getSessionBlobPreview, resolveBlobSrcSync } from '@/lib/atproto/blobs'
-import { finishDecorationSet } from '@/lib/silkdown-decorate'
 
 function findInfoboxRanges(doc: Text): Array<{ from: number; to: number; raw: string }> {
   const source = doc.toString()
@@ -339,7 +338,7 @@ function decorateInfoboxes(doc: Text, ownerDid?: string): DecorationSet {
     )
   }
 
-  return finishDecorationSet(builder)
+  return builder.finish()
 }
 
 export function infoboxExtension(ownerDid?: string): Extension {

@@ -141,7 +141,8 @@ export function buildNoteContents(revisions: LichenRevisionRecord[]): Map<string
   const result = new Map<string, NoteContentState>()
 
   for (const [noteRef, noteRevisions] of groupRevisionsByNote(revisions)) {
-    const replay = replayChain(orderRevisions(noteRevisions), { enforceParentChain: true, headOnly: true })
+    const ordered = noteRevisions.length === 1 ? noteRevisions : orderRevisions(noteRevisions)
+    const replay = replayChain(ordered, { enforceParentChain: true, headOnly: true })
     result.set(noteRef, {
       content: replay.content,
       latestRevisionUri: replay.latestRevisionUri,

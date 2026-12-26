@@ -39,10 +39,13 @@ export function useWatchNotifications() {
     readIds.value = getReadNotificationIds()
   }
 
+  let loadVersion = 0
   async function loadNotifications() {
+    const version = ++loadVersion
     syncWatchlist()
     if (watchlist.value.length === 0 && noteWatchlist.value.length === 0) {
       notifications.value = []
+      loading.value = false
       return
     }
 
@@ -52,9 +55,9 @@ export function useWatchNotifications() {
         fetchWatchNotifications(watchlist.value),
         fetchNoteWatchNotifications(noteWatchlist.value),
       ])
-      notifications.value = mergeWatchNotifications(wikiItems, noteItems)
+      if (version === loadVersion) notifications.value = mergeWatchNotifications(wikiItems, noteItems)
     } finally {
-      loading.value = false
+      if (version === loadVersion) loading.value = false
     }
   }
 

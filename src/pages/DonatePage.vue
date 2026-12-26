@@ -36,6 +36,8 @@ useShareMeta({
   description: computed(() => description),
 })
 
+let refreshVersion = 0
+
 async function loadLive() {
   try {
     config.value = await fetchDonationsConfig()
@@ -43,21 +45,27 @@ async function loadLive() {
       fetchDonationSummary(),
       fetchDonationCredits(),
     ])
-    summary.value = summaryResult
-    credits.value = creditsResult
+    // Checkout can finish while the initial public reads are still pending.
+    summary.value ??= summaryResult
+    credits.value ??= creditsResult
   } catch (cause) {
+    if (summary.value && credits.value) return
     loadError.value = cause instanceof Error ? cause.message : 'Could not load donations.'
   }
 }
 
-function refreshTotals() {
+async function refreshTotals() {
   if (!configured) return
-  fetchDonationSummary()
-    .then((result) => (summary.value = result))
-    .catch(() => {})
-  fetchDonationCredits()
-    .then((result) => (credits.value = result))
-    .catch(() => {})
+  const version = ++refreshVersion
+  await Promise.allSettled([
+    fetchDonationSummary().then((result) => {
+      if (version === refreshVersion) summary.value = result
+    }),
+    fetchDonationCredits().then((result) => {
+      if (version === refreshVersion) credits.value = result
+    }),
+  ])
+  if (version === refreshVersion && summary.value && credits.value) loadError.value = null
 }
 
 onMounted(() => {
@@ -107,6 +115,7 @@ onMounted(() => {
           </div>
 
           <DonateActivity
+            v-if="demoMode || summary"
             :recent="(summary ?? DEMO_SUMMARY).recent"
             :currency="(summary ?? DEMO_SUMMARY).currency"
           />
@@ -114,9 +123,11 @@ onMounted(() => {
       </div>
 
       <SupportersCredits
+        v-if="demoMode || (credits && config)"
         :credits="credits ?? DEMO_CREDITS"
-        :tiers="config?.tiers ?? DEMO_TIERS"
+        :tiers="demoMode ? DEMO_TIERS : (config?.tiers ?? [])"
       />
+      <div v-else id="supporters" />
 
       <p v-if="configured" class="donate-footnote muted">
         Payments are handled by Stripe; the wiki never sees your card details. Monthly supporters

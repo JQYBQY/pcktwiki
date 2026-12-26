@@ -1,4 +1,4 @@
-import { getPublicAgent } from '@/lib/atproto/auth'
+import { resolveAuthorHandle } from './author-handle'
 import { COLLECTIONS } from '@/lib/lichen/collections'
 import {
   buildAtUri,
@@ -60,23 +60,6 @@ const SKIPPED_SOURCES = new Set([
   `${COLLECTIONS.note}:.wikiRef`,
 ])
 
-const handleCache = new Map<string, string | null>()
-
-async function resolveDidToHandle(did: string): Promise<string | null> {
-  if (handleCache.has(did)) return handleCache.get(did) ?? null
-
-  try {
-    const agent = await getPublicAgent()
-    const profile = await agent.getProfile({ actor: did })
-    const handle = profile.data.handle ?? null
-    handleCache.set(did, handle)
-    return handle
-  } catch {
-    handleCache.set(did, null)
-    return null
-  }
-}
-
 function blueskyPostHref(rkey: string, handle: string | null): string | null {
   if (!handle) return null
   return `https://bsky.app/profile/${handle}/post/${rkey}`
@@ -86,7 +69,7 @@ async function formatReference(
   record: ConstellationLinkingRecord,
   source: ReferenceSource,
 ): Promise<NetworkReference> {
-  const authorHandle = await resolveDidToHandle(record.did)
+  const authorHandle = await resolveAuthorHandle(record.did)
   const sourceUri = buildAtUri(record.did, record.collection, record.rkey)
   const authorLabel = authorHandle ? `@${authorHandle}` : record.did.slice(0, 20)
 
@@ -141,7 +124,7 @@ export async function resolveApprovedReferences(uris: string[]): Promise<Network
   return Promise.all(
     parsed.map(async ({ uri, record }) => {
       const { kind, label } = kindForCollection(record.collection)
-      const authorHandle = await resolveDidToHandle(record.did)
+      const authorHandle = await resolveAuthorHandle(record.did)
       const authorLabel = authorHandle ? `@${authorHandle}` : record.did.slice(0, 20)
 
       return {

@@ -73,8 +73,18 @@ function reconstructAtTime(revisions: LichenRevisionRecord[], timeISO: string): 
   let content: string | null = null
   let latestRevision: string | undefined
 
-  for (const revision of orderRevisions(revisions)) {
+  const ordered = orderRevisions(revisions)
+  // Snapshots replace all earlier content, even across a broken parent chain.
+  // A full-text revision still needs the preceding parent check.
+  let start = 0
+  let end = 0
+  for (const revision of ordered) {
     if (revision.createdAt > timeISO) break
+    if (typeof revision.snapshot === 'string') start = end
+    end++
+  }
+  for (let i = start; i < end; i++) {
+    const revision = ordered[i]
     let next: string | null
     if (typeof revision.snapshot === 'string') {
       next = revision.snapshot

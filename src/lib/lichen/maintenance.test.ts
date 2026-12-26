@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { findBranchNotes, findDuplicateSlugs } from '@/lib/lichen/maintenance'
+import { computeMaintenanceReport, countWantedPages, findBranchNotes, findDuplicateSlugs } from '@/lib/lichen/maintenance'
+import { computeWikiCategories, getNotesInCategory, groupNotesByCategory } from './categories'
+import { computeBacklinks } from '@/lib/lichen/backlinks'
 import type { LichenNoteWithContent } from '@/types/lichen'
 
 function note(rkey: string, slug: string, content = ''): LichenNoteWithContent {
@@ -16,6 +18,40 @@ function note(rkey: string, slug: string, content = ''): LichenNoteWithContent {
 }
 
 const rkeyOf = (n: LichenNoteWithContent) => n.uri.split('/').pop()
+
+it('combines inline and frontmatter categories once per non-draft note', () => {
+  const pages = [
+    note('a', 'one', '---\ncategories: [Maps, Routes]\n---\n[[category: Maps |map]] [[Category:Routes]]'),
+    note('b', 'two', '---\nstatus: draft\n---\n[[Category:Maps]]'),
+    note('c', 'three', '[[Category:Maps]]'),
+  ]
+  expect(computeWikiCategories(pages)).toEqual([
+    { name: 'Maps', slug: 'maps', count: 2 }, { name: 'Routes', slug: 'routes', count: 1 },
+  ])
+  expect(getNotesInCategory(pages, 'maps')).toEqual([pages[0], pages[2]])
+  expect(groupNotesByCategory(pages).get('routes')).toEqual([pages[0]])
+})
+
+it('counts distinct missing targets in the sidebar just like the full report', () => {
+  const pages = [
+    note('a', 'alpha', '[[beta]] [[lost]] [[lost|Alias]] [[rel:see:missing]]'),
+    note('b', 'beta', '[[alpha]] [[lost]] [[rel:see:alpha]]'),
+  ]
+  expect(countWantedPages(pages, computeBacklinks(pages, 'atlas'))).toBe(2)
+  expect(countWantedPages(pages, computeBacklinks(pages, 'atlas'))).toBe(computeMaintenanceReport(pages, 'atlas').wanted.length)
+  pages.push(note('c', 'missing'), note('d', 'lost'))
+  expect(countWantedPages(pages, computeBacklinks(pages, 'atlas'))).toBe(0)
+})
+
+it('counts unknown wiki targets while excluding hidden sources sharing a visible slug', () => {
+  const visible = [
+    note('a', 'start', '[[@other.example/maps/river]] [[  rel:see:lost ]] [[lost|Alias]] [[secret]]'),
+  ]
+  const all = [...visible, note('b', 'start', '[[hidden]]'), note('c', 'secret')]
+  const links = computeBacklinks(all, 'atlas')
+  expect(countWantedPages(visible, links)).toBe(3)
+  expect(countWantedPages(visible, links)).toBe(computeMaintenanceReport(visible, 'atlas').wanted.length)
+})
 
 describe('findDuplicateSlugs', () => {
   it('groups records that share a slug', () => {

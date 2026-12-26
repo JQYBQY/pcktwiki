@@ -35,6 +35,10 @@ export function parseAtRecordUri(uri: string): AtRecordRef | null {
 
 export type RepoReadAgent = Pick<Agent, 'com'>
 
+export interface RepoReader {
+  com: { atproto: { repo: Pick<Agent['com']['atproto']['repo'], 'listRecords' | 'getRecord'> } }
+}
+
 export interface RepoRecord {
   uri: string
   cid: string
@@ -42,20 +46,31 @@ export interface RepoRecord {
 }
 
 export async function* repoRecords(
-  agent: RepoReadAgent,
+  agent: RepoReader,
   did: string,
   collection: string,
   limit = 100,
+  options: {
+    maxPages?: number
+    requireComplete?: boolean
+    isCurrent?: () => boolean
+    resume?: { cursor: string; seen: ReadonlySet<string> }
+  } = {},
 ): AsyncGenerator<RepoRecord> {
-  let cursor: string | undefined
-  const seen = new Set<string>()
-  do {
+  let cursor = options.resume?.cursor
+  const seen = new Set(options.resume?.seen)
+  for (let page = 0; page < (options.maxPages ?? Infinity); page++) {
+    if (options.isCurrent && !options.isCurrent()) throw new DOMException('Read cancelled', 'AbortError')
     const { data } = await agent.com.atproto.repo.listRecords({ repo: did, collection, limit, cursor })
     yield* data.records
     cursor = data.cursor
-    if (!cursor || seen.has(cursor)) return
+    if (!cursor) return
+    if (seen.has(cursor)) {
+      if (options.requireComplete) throw new Error('Repeated cursor for ' + collection)
+      return
+    }
     seen.add(cursor)
-  } while (cursor)
+  }
 }
 
 export function httpsUrl(value: unknown): string | null {

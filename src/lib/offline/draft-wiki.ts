@@ -34,9 +34,13 @@ let dbPromise: Promise<IDBPDatabase<DraftWikiSchema>> | null = null
 function getDb(): Promise<IDBPDatabase<DraftWikiSchema>> {
   if (!dbPromise) {
     dbPromise = openDB<DraftWikiSchema>(DB_NAME, DB_VERSION, {
+      terminated() { dbPromise = null },
       upgrade(db) {
         db.createObjectStore('drafts', { keyPath: 'id' })
       },
+    }).catch((error) => {
+      dbPromise = null
+      throw error
     })
   }
   return dbPromise

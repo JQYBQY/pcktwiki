@@ -146,9 +146,5 @@ export function useWikiLibrary() {
     void refresh()
   })
 
-  function subscribe(onChange: () => void) {
-    return subscribeDraftWikis(onChange)
-  }
-
-  return { items, loading, refresh, cached, drafts, subscribe }
+  return { items, loading, refresh, cached, drafts, subscribe: subscribeDraftWikis }
 }

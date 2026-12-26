@@ -49,8 +49,7 @@ describe('note subheader links', () => {
     const image = { $type: 'blob', ref: { $link: 'bafy' }, mimeType: 'image/png', size: 1 }
     const notes = await listNotes(stubAgent(noteRecord([{ label: 'Kid', image }])), DID)
 
-    expect(notes[0].subheaderLinks).toHaveLength(1)
-    expect(notes[0].subheaderLinks?.[0].image).toBeTruthy()
+    expect(notes[0].subheaderLinks).toEqual([{ label: 'Kid', url: '', image }])
   })
 
   it('still drops a link with no label, which has nothing to show', async () => {

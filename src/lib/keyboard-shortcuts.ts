@@ -28,10 +28,6 @@ export function isBackKey(e: KeyboardEvent): boolean {
   return key === 'q' || key === 'u' || e.key === 'Backspace'
 }
 
-export function isMovementKey(e: KeyboardEvent): boolean {
-  return parseMovementDirection(e) !== null
-}
-
 export function isWikiActionKey(e: KeyboardEvent): boolean {
   if (e.ctrlKey || e.metaKey || e.altKey) return false
   const key = e.key.toLowerCase()
@@ -42,15 +38,5 @@ export function isWikiActionKey(e: KeyboardEvent): boolean {
     key === 'm' ||
     key === '`' ||
     e.code === 'Space'
-  )
-}
-
-export function shouldPreventArtskyShortcut(e: KeyboardEvent): boolean {
-  return (
-    isMovementKey(e) ||
-    isActivateKey(e) ||
-    isBackKey(e) ||
-    isWikiActionKey(e) ||
-    e.key === 'Escape'
   )
 }

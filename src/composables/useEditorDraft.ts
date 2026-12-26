@@ -1,4 +1,4 @@
-import { onUnmounted, ref, watch, type Ref } from 'vue'
+import { onScopeDispose, ref, watch, type Ref } from 'vue'
 
 const PREFIX = 'pckt.wiki.draft:'
 const SAVE_DELAY = 700
@@ -11,12 +11,13 @@ export interface StoredDraft {
   savedAt: number
 }
 
-function read(key: string): StoredDraft | null {
+function read(key: string, fallbackTitle: string): StoredDraft | null {
   try {
     const raw = localStorage.getItem(PREFIX + key)
     if (!raw) return null
     const parsed = JSON.parse(raw) as StoredDraft
     if (typeof parsed?.content !== 'string') return null
+    if (typeof parsed.title !== 'string') parsed.title = fallbackTitle
     if (Date.now() - parsed.savedAt > MAX_AGE) {
       localStorage.removeItem(PREFIX + key)
       return null
@@ -40,6 +41,7 @@ export function useEditorDraft(
   const recovered = ref<StoredDraft | null>(null)
 
   let baseline = ''
+  let baselineTitle = ''
   /** Ignore autosave until {@link sync} runs with the loaded server content. */
   let ready = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -53,20 +55,25 @@ export function useEditorDraft(
     }
   }
 
-  function clear() {
+  function dismiss() {
     recovered.value = null
     removeStored()
   }
 
-  function dismiss() {
-    clear()
+  /** Acknowledge only the submitted version. Newer edits remain a draft. */
+  function markSaved(savedTitle: string, savedContent: string) {
+    if (!ready) return
+    baselineTitle = savedTitle
+    baseline = savedContent
+    clearTimeout(timer)
+    flush()
   }
 
   function flush() {
     if (!ready || !key.value) return
     try {
-      if (content.value === baseline) {
-        localStorage.removeItem(PREFIX + key.value)
+      if (content.value === baseline && title.value === baselineTitle) {
+        if (!recovered.value) removeStored()
         return
       }
       const payload: StoredDraft = {
@@ -75,6 +82,8 @@ export function useEditorDraft(
         savedAt: Date.now(),
       }
       localStorage.setItem(PREFIX + key.value, JSON.stringify(payload))
+      // The replacement draft now owns this slot. A later save must clear it.
+      recovered.value = null
     } catch {
       // Ignore: losing the safety net is better than breaking the editor.
     }
@@ -83,13 +92,15 @@ export function useEditorDraft(
   /** Call once the loaded server content is known so we can detect a stale draft. */
   function sync(loadedContent: string) {
     baseline = loadedContent
+    baselineTitle = title.value
     ready = true
     if (!key.value) {
       recovered.value = null
       return
     }
-    const stored = read(key.value)
-    recovered.value = stored && stored.content !== loadedContent ? stored : null
+    const stored = read(key.value, baselineTitle)
+    recovered.value = stored && (stored.content !== baseline || stored.title !== baselineTitle)
+      ? stored : null
   }
 
   /**
@@ -103,8 +114,6 @@ export function useEditorDraft(
     title.value = stored.title
     content.value = stored.content
     recovered.value = null
-    // Drop the snapshot we just applied; autosave will rewrite if still dirty.
-    removeStored()
     return stored
   }
 
@@ -118,12 +127,13 @@ export function useEditorDraft(
     clearTimeout(timer)
     ready = false
     recovered.value = null
-  })
+  }, { flush: 'sync' })
 
-  onUnmounted(() => {
+  onScopeDispose(() => {
     clearTimeout(timer)
-    if (ready) flush()
+    flush()
+    ready = false
   })
 
-  return { recovered, sync, restore, dismiss, clear }
+  return { recovered, sync, restore, dismiss, markSaved }
 }

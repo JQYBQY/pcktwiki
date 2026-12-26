@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { appUrl } from '@/lib/base-url'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, shallowReactive, toRaw, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
 import { useAuthStore } from '@/stores/auth'
@@ -15,7 +15,8 @@ import { useShareMeta } from '@/composables/useShareMeta'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
 import { useWikiThemeMode } from '@/composables/useWikiThemeMode'
 import { useMapProgress } from '@/composables/useMapProgress'
-import { parseNoteContent } from '@/lib/lichen/content-meta'
+import { parseFrontmatter } from '@/lib/lichen/frontmatter'
+import { collectWikiRelations } from '@/lib/lichen/relations'
 import { isCanonUnlocked } from '@/lib/lichen/map-fog'
 import WikiHero from '@/components/WikiHero.vue'
 import WikiHeaderLinks from '@/components/WikiHeaderLinks.vue'
@@ -23,14 +24,10 @@ import WikiNav from '@/components/WikiNav.vue'
 import NoteContent from '@/components/NoteContent.vue'
 import WikiPortal from '@/components/WikiPortal.vue'
 import WikiToolbar from '@/components/WikiToolbar.vue'
-import WikiThemeRegionOverlay from '@/components/WikiThemeRegionOverlay.vue'
 import WikiSearch from '@/components/WikiSearch.vue'
-import BlogSyncPanel from '@/components/BlogSyncPanel.vue'
 import ForkSyncPanel from '@/components/ForkSyncPanel.vue'
 import ForksOfWikiPanel from '@/components/ForksOfWikiPanel.vue'
 import JoinRequestBanner from '@/components/JoinRequestBanner.vue'
-import PhotoSubmitCard from '@/components/PhotoSubmitCard.vue'
-import WikiDock from '@/components/WikiDock.vue'
 import RateLimitSignInHint from '@/components/RateLimitSignInHint.vue'
 import { resolveBlobDisplayUrl } from '@/lib/atproto/blobs'
 import { getPublicAgent } from '@/lib/atproto/auth'
@@ -44,6 +41,11 @@ import WikiEditable from '@/components/WikiEditable.vue'
 import WikiInlineNoteEditor from '@/components/WikiInlineNoteEditor.vue'
 import { isRateLimitUserMessage } from '@/lib/http-retry'
 import { useKeyboardNav } from '@/composables/useKeyboardNavProvider'
+
+const WikiThemeRegionOverlay = defineAsyncComponent(() => import('@/components/WikiThemeRegionOverlay.vue'))
+const PhotoSubmitCard = defineAsyncComponent(() => import('@/components/PhotoSubmitCard.vue'))
+const BlogSyncPanel = defineAsyncComponent(() => import('@/components/BlogSyncPanel.vue'))
+const WikiDock = defineAsyncComponent(() => import('@/components/WikiDock.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -177,7 +179,7 @@ watch(
   currentNote,
   (note) => {
     if (!note) return
-    const meta = parseNoteContent(note.content)
+    const meta = parseFrontmatter(note.content).frontmatter
     // Unpublished drafts never reveal places, not even for their author.
     if (meta.status === 'draft') return
     if (meta.mapX == null || meta.mapY == null) return
@@ -211,14 +213,14 @@ const canViewDrafts = computed(() => canManageWiki.value || canPublishWiki.value
 const visibleNotes = computed(() => {
   if (!isSameWikiLoaded()) return []
   if (canViewDrafts.value) return lichen.notes
-  return lichen.notes.filter((note) => parseNoteContent(note.content).status !== 'draft')
+  return lichen.readerNotes.filter((note) => parseFrontmatter(note.content).frontmatter.status !== 'draft')
 })
 
 /** A draft opened by someone who may not see it reads as a missing page. */
 const draftPageHidden = computed(() => {
   const note = currentNote.value
   if (!note || canViewDrafts.value) return false
-  return parseNoteContent(note.content).status === 'draft'
+  return parseFrontmatter(note.content).frontmatter.status === 'draft'
 })
 
 const draftPageBlocked = computed(
@@ -238,7 +240,7 @@ watch(
   () => [lichen.currentWiki?.uri, lichen.currentWiki?.ownerDid, lichen.currentWiki?.navbarLinks] as const,
   async ([wikiUri, wikiOwnerDid, navbarLinks]) => {
     const seq = ++dockLoadSeq
-    if (!wikiUri || !wikiOwnerDid) {
+    if (!DOCK_ENABLED || !wikiUri || !wikiOwnerDid) {
       dockLinks.value = []
       return
     }
@@ -289,9 +291,15 @@ const showRateLimitSignInHint = computed(
   () => !auth.isAuthenticated && isRateLimitUserMessage(lichen.error),
 )
 
+const relationEdges = computed(() => collectWikiRelations(visibleNotes.value))
+const wantedCount = computed(() => lichen.getWantedCount(visibleNotes.value))
 const categories = computed(() => computeWikiCategories(visibleNotes.value))
 /** Sidebar teaser — the “All recent changes” page shows the fuller list. */
-const recentChanges = computed(() => listRecentChanges(lichen.revisions, visibleNotes.value, 4))
+const recentChanges = computed(() => {
+  // Revisions are immutable. Track appends and replacements on the array.
+  const history = shallowReactive(toRaw(lichen.revisions))
+  return listRecentChanges(history, visibleNotes.value, 4)
+})
 const blogSuggestions = computed(() => lichen.getBlogStubSuggestions())
 
 const shareTitle = computed(() => {
@@ -572,6 +580,7 @@ onUnmounted(() => {
             :wiki-slug="wikiSlug"
             :backlinks="lichen.getBacklinksFor(currentNote.slug)"
             :reference-subjects="referenceSubjects"
+            :relation-edges="relationEdges"
             :blog-posts="lichen.blogPosts"
             :publications="lichen.publications"
             :wiki-notes="visibleNotes"
@@ -626,6 +635,7 @@ onUnmounted(() => {
           :wiki-slug="wikiSlug"
           :notes="visibleNotes"
           :recent-changes="recentChanges"
+          :wanted-count="wantedCount"
           :categories="categories"
           :can-edit="canEditWiki"
         />

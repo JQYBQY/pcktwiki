@@ -1,3 +1,5 @@
+import { wikilinkBodies } from '@/lib/lichen/wikilink-scan'
+
 /**
  * Typed relationship wikilinks.
  * Format: [[rel:<type>:<target-slug>|Optional label]]
@@ -40,31 +42,21 @@ export function extractRelations(
   sourceSlug: string,
   wikiSlug?: string,
 ): RelationEdge[] {
-  // Lazy import avoided — callers pass extractWikilinks results or we scan here
   const edges: RelationEdge[] = []
-  let pos = 0
-  while (pos < content.length) {
-    if (content[pos] === '[' && content[pos + 1] === '[') {
-      const closeIdx = content.indexOf(']]', pos + 2)
-      if (closeIdx === -1) break
-      const inner = content.slice(pos + 2, closeIdx)
-      const pipeIdx = inner.indexOf('|')
-      const beforePipe = (pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner).trim()
-      const label = (pipeIdx >= 0 ? inner.slice(pipeIdx + 1) : '').trim()
-      const hashIdx = beforePipe.indexOf('#')
-      const rawTarget = (hashIdx >= 0 ? beforePipe.slice(0, hashIdx) : beforePipe).trim()
-      const parsed = parseRelationFromWikilink(rawTarget)
-      if (parsed) {
-        edges.push({
-          type: parsed.type,
-          sourceSlug,
-          targetSlug: parsed.targetSlug,
-          label: label || parsed.targetSlug,
-        })
-      }
-      pos = closeIdx + 2
-    } else {
-      pos += 1
+  for (const inner of wikilinkBodies(content)) {
+    const pipeIdx = inner.indexOf('|')
+    const beforePipe = (pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner).trim()
+    const label = (pipeIdx >= 0 ? inner.slice(pipeIdx + 1) : '').trim()
+    const hashIdx = beforePipe.indexOf('#')
+    const rawTarget = (hashIdx >= 0 ? beforePipe.slice(0, hashIdx) : beforePipe).trim()
+    const parsed = parseRelationFromWikilink(rawTarget)
+    if (parsed) {
+      edges.push({
+        type: parsed.type,
+        sourceSlug,
+        targetSlug: parsed.targetSlug,
+        label: label || parsed.targetSlug,
+      })
     }
   }
   void wikiSlug
@@ -76,7 +68,7 @@ export function collectWikiRelations(
 ): RelationEdge[] {
   const edges: RelationEdge[] = []
   for (const note of notes) {
-    edges.push(...extractRelations(note.content, note.slug))
+    if (note.content.includes(REL_PREFIX)) edges.push(...extractRelations(note.content, note.slug))
   }
   return edges
 }

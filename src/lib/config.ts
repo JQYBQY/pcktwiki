@@ -68,13 +68,3 @@ export async function getDevLoopbackClientMetadata() {
     scope: OAUTH_SCOPE,
   })
 }
-
-export function parsePcktBlogUrl(url: string): string | null {
-  try {
-    const parsed = new URL(url)
-    if (!parsed.hostname.endsWith('pckt.blog')) return null
-    return parsed.toString()
-  } catch {
-    return null
-  }
-}

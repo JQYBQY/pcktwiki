@@ -24,9 +24,9 @@ import {
   parseNoteContent,
   subjectSlugFromTalk,
 } from '@/lib/lichen/content-meta'
-import { findWikiNoteForBlogPost } from '@/lib/blog-sync'
+import { findBlogWikiLinks } from '@/lib/blog-sync'
 import { templateLabel } from '@/lib/lichen/templates'
-import { collectWikiRelations, relationsForNote } from '@/lib/lichen/relations'
+import { relationsForNote, type RelationEdge } from '@/lib/lichen/relations'
 import { useReaderPrefs } from '@/composables/useReaderPrefs'
 import {
   extractTocFromMarkdown,
@@ -44,6 +44,7 @@ const props = defineProps<{
   blogPosts?: StandardSiteDocument[]
   publications?: StandardSitePublication[]
   wikiNotes?: LichenNoteWithContent[]
+  relationEdges: RelationEdge[]
   subheaderLinks?: LichenHeaderLink[]
   ownerDid?: string
   canEdit?: boolean
@@ -123,22 +124,13 @@ const hiddenByCanon = computed(() => {
   return canon !== 'main' && !spoilerRevealed.value
 })
 
-const relationEdges = computed(() =>
-  collectWikiRelations(props.wikiNotes ?? [props.note]),
-)
 const noteRelations = computed(() =>
-  relationsForNote(relationEdges.value, props.note.slug),
+  relationsForNote(props.relationEdges, props.note.slug),
 )
 
-const blogWikiLinks = computed(() => {
-  if (!props.blogPosts?.length || !props.wikiNotes?.length) return new Map<string, LichenNoteWithContent>()
-  const map = new Map<string, LichenNoteWithContent>()
-  for (const post of props.blogPosts) {
-    const wikiNote = findWikiNoteForBlogPost(post, props.wikiNotes)
-    if (wikiNote) map.set(post.uri, wikiNote)
-  }
-  return map
-})
+const blogWikiLinks = computed(() =>
+  findBlogWikiLinks(props.blogPosts ?? [], props.wikiNotes ?? []),
+)
 
 function startWriting() {
   enter()
@@ -344,6 +336,7 @@ function dismissDamageBanner() {
         />
 
         <ArticleKnowledgeGraph
+          :relations="noteRelations"
           v-if="!isTalk && !bodyIsEmpty"
           :note="note"
           :owner-handle="ownerHandle"

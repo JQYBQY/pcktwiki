@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { motion, useReducedMotion } from 'motion-v'
+import { m as motion, useReducedMotion } from 'motion-v'
 
 /** Entrance animation copied from pckt.blog landing color strip. */
 const stripEnter = { opacity: 0, y: 18 }

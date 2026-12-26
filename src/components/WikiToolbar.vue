@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { appUrl } from '@/lib/base-url'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import type { LichenNoteWithContent } from '@/types/lichen'
 import { useAuthStore } from '@/stores/auth'
@@ -31,9 +31,10 @@ import { useOverlayDismiss } from '@/composables/useOverlayDismiss'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
 import { useWikiThemeMode } from '@/composables/useWikiThemeMode'
 import { useLichenStore } from '@/stores/lichen'
-import { downloadBlob, downloadWikiExport } from '@/lib/export/wiki-bundle'
+import { downloadBlob } from '@/lib/export/download'
 import { noteToMarkdown } from '@/lib/export/bundle-frontmatter'
-import WikiImportButton from '@/components/WikiImportButton.vue'
+
+const WikiImportButton = defineAsyncComponent(() => import('@/components/WikiImportButton.vue'))
 
 const props = defineProps<{
   note: LichenNoteWithContent
@@ -68,9 +69,13 @@ function exportPageMarkdown() {
 /** Below 1100px the page sidebar is hidden, so this panel is the only nav. */
 const quickNavOpen = ref(false)
 
-onMounted(async () => {
-  pinned.value = await isPinned(props.ownerHandle, props.wikiSlug)
-})
+let pinRequest = 0
+watch(() => [props.ownerHandle, props.wikiSlug, props.wikiUri], async ([handle, slug, uri]) => {
+  const request = ++pinRequest
+  pinned.value = false
+  const saved = await isPinned(handle, slug, uri)
+  if (request === pinRequest) pinned.value = saved
+}, { immediate: true })
 
 // Anything you can currently read, you can fork — including private wikis you
 // have access to and your own. The fork inherits the source's visibility.
@@ -169,17 +174,22 @@ async function copyAtLink() {
 }
 
 async function togglePin() {
-  pinned.value = !pinned.value
-  await setPinned(props.ownerHandle, props.wikiSlug, pinned.value)
+  const request = ++pinRequest
+  const next = !pinned.value
+  const saved = await setPinned(props.ownerHandle, props.wikiSlug, next, props.wikiUri)
+  if (saved && request === pinRequest) pinned.value = next
 }
 
 async function exportWiki() {
   if (!lichen.currentWiki || exporting.value) return
   exporting.value = true
   try {
-    await downloadWikiExport(lichen.currentWiki, lichen.notes, lichen.revisions, {
-      ownerHandle: props.ownerHandle,
-    })
+    const { currentWiki, notes, revisions } = lichen
+    const ownerHandle = props.ownerHandle
+    const { downloadWikiExport } = await import('@/lib/export/wiki-bundle')
+    await downloadWikiExport(currentWiki, notes, revisions, { ownerHandle })
+  } catch (error) {
+    window.alert(error instanceof Error ? error.message : 'Could not export this wiki.')
   } finally {
     exporting.value = false
   }

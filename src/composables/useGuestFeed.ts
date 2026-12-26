@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef } from 'vue'
+import { GUEST_FEED_TOPICS } from '@/data/guest-feed'
 import { preloadActorAvatars } from '@/lib/atproto/actor-avatars'
 import { BROWSE_CACHE_TTL_MS } from '@/lib/cache-constants'
 import { loadStaticGuestFeedSnapshot } from '@/lib/lichen/guest-feed-static'
@@ -51,6 +52,18 @@ export function useGuestFeed() {
   const rateLimited = computed(
     () => snapshot.value?.rateLimited === true || isRateLimitUserMessage(error.value),
   )
+
+  const wikiCounts = computed(() => {
+    const counts: Record<string, number> = {}
+    for (const topic of GUEST_FEED_TOPICS) {
+      counts[topic.id] = (snapshot.value?.wikis ?? []).filter((wiki) =>
+        wiki.topics.includes(topic.id),
+      ).length
+    }
+    return counts
+  })
+
+  const totalWikiCount = computed(() => snapshot.value?.wikis.length ?? 0)
 
   async function load(force = false): Promise<void> {
     if (!force && cachedSnapshot && Date.now() - cachedAt < BROWSE_CACHE_TTL_MS) {
@@ -171,6 +184,8 @@ export function useGuestFeed() {
     networkEdgesLoading,
     snapshot,
     activeTopic,
+    wikiCounts,
+    totalWikiCount,
     load,
     loadNetworkEdges,
     setTopic,

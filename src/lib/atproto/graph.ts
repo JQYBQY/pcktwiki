@@ -31,7 +31,7 @@ export async function doesFollow(ownerDid: string, did: string): Promise<boolean
     const agent = await getPublicAgent()
     let cursor: string | undefined
     for (let page = 0; page < MAX_PAGES; page += 1) {
-      const response = await agent.app.bsky.graph.getFollows({
+      const response = await agent.getFollows({
         actor: ownerDid,
         limit: PAGE_LIMIT,
         cursor,

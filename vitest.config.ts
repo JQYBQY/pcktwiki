@@ -1,3 +1,4 @@
+import { publicReadSchemas } from './scripts/public-read-schemas.ts'
 import { fileURLToPath, URL } from 'node:url'
 import { configDefaults, defineConfig } from 'vitest/config'
 
@@ -5,6 +6,7 @@ export default defineConfig({
   // Mirrors the constant vite.config.ts injects, so modules that read the
   // deployment URL import cleanly under the test runner.
   define: {
+    __PUBLIC_READ__: JSON.stringify(publicReadSchemas),
     __SITE_URL__: JSON.stringify('https://pckt.wiki/'),
     __OAUTH_REDIRECT_URIS__: JSON.stringify(['https://pckt.wiki/']),
   },

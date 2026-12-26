@@ -1,3 +1,5 @@
+import * as TID from '@atcute/tid'
+
 const QUEUE_KEY = 'pckt.wiki.offline-queue'
 const QUEUE_CHANGE_EVENT = 'pckt:offline-queue-change'
 
@@ -11,6 +13,7 @@ export interface PendingEdit {
   id: string
   handle: string
   wikiSlug: string
+  wikiUri?: string
   noteSlug: string
   noteUri: string
   title: string
@@ -18,17 +21,21 @@ export interface PendingEdit {
   message?: string
   latestRevisionUri: string | null
   createdAt: string
+  uploadKey?: string
 }
 
-function readQueue(): PendingEdit[] {
-  try {
-    const raw = localStorage.getItem(QUEUE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
+// A failed read must never be mistaken for an empty queue by a writer.
+export function readQueue(): PendingEdit[] {
+  const raw = localStorage.getItem(QUEUE_KEY)
+  if (raw === null) return []
+  const parsed: unknown = JSON.parse(raw)
+  if (!Array.isArray(parsed) || parsed.some((item) => !item || typeof item.id !== 'string' ||
+    typeof item.handle !== 'string' || typeof item.wikiSlug !== 'string' ||
+    typeof item.content !== 'string' || typeof item.title !== 'string' || typeof item.noteUri !== 'string' ||
+    (item.uploadKey !== undefined && (typeof item.uploadKey !== 'string' || !TID.validate(item.uploadKey))))) {
+    throw new Error('Invalid offline queue')
   }
+  return parsed
 }
 
 function writeQueue(items: PendingEdit[]): void {
@@ -36,11 +43,15 @@ function writeQueue(items: PendingEdit[]): void {
 }
 
 export function getPendingEdits(): PendingEdit[] {
-  return readQueue()
+  try {
+    return readQueue()
+  } catch {
+    return []
+  }
 }
 
 export function getPendingEditsForNote(noteUri: string): PendingEdit[] {
-  return readQueue().filter((item) => item.noteUri === noteUri)
+  return getPendingEdits().filter((item) => item.noteUri === noteUri)
 }
 
 export function queueEdit(edit: Omit<PendingEdit, 'id' | 'createdAt'>): PendingEdit {
@@ -56,8 +67,33 @@ export function queueEdit(edit: Omit<PendingEdit, 'id' | 'createdAt'>): PendingE
   return pending
 }
 
-export function removePendingEdit(id: string): void {
-  writeQueue(readQueue().filter((item) => item.id !== id))
+/** Assign the revision key at the first upload, before a response can be lost. */
+export function reserveUpload(edit: PendingEdit): string {
+  const queue = readQueue()
+  const current = queue.find((entry) => entry.id === edit.id)
+  if (!current || current.uploadKey || current.latestRevisionUri !== edit.latestRevisionUri) {
+    throw new Error('The offline edit changed in another tab.')
+  }
+  current.uploadKey = TID.now()
+  writeQueue(queue)
+  return current.uploadKey
+}
+
+export function sameQueuedWiki(edit: PendingEdit, wikiUri: string | undefined, slug: string, handle: string): boolean {
+  if (edit.wikiUri && wikiUri) return edit.wikiUri === wikiUri
+  return edit.wikiSlug === slug && edit.handle.replace(/^@/, '').toLowerCase() === handle.replace(/^@/, '').toLowerCase()
+}
+
+export function completePendingEdit(edit: PendingEdit, revision: string): void {
+  const remaining = readQueue().filter((item) => item.id !== edit.id)
+  // Later offline saves from this tab can share the same last confirmed head.
+  for (const item of remaining) {
+    const sameWiki = sameQueuedWiki(item, edit.wikiUri, edit.wikiSlug, edit.handle)
+    if (sameWiki && item.noteUri === edit.noteUri && item.latestRevisionUri === edit.latestRevisionUri) {
+      item.latestRevisionUri = revision
+    }
+  }
+  writeQueue(remaining)
   notifyQueueChange()
 }
 

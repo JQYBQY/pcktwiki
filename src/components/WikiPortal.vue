@@ -8,10 +8,9 @@ import WikiPortalBox from '@/components/WikiPortalBox.vue'
 import RecentChangesList from '@/components/RecentChangesList.vue'
 import CategoryTagList from '@/components/CategoryTagList.vue'
 import NewNoteTemplatePicker from '@/components/NewNoteTemplatePicker.vue'
-import { parseNoteContent } from '@/lib/lichen/content-meta'
+import { parseFrontmatter } from '@/lib/lichen/frontmatter'
 import { NOTE_TEMPLATES } from '@/lib/lichen/templates'
 import { filterNotes } from '@/lib/lichen/timeline'
-import { computeMaintenanceReport } from '@/lib/lichen/maintenance'
 import { useReaderPrefs } from '@/composables/useReaderPrefs'
 import { isBranchSlug } from '@/lib/lichen/branches'
 import { isTalkSlug } from '@/lib/lichen/content-meta'
@@ -22,6 +21,7 @@ const props = defineProps<{
   notes: LichenNoteWithContent[]
   recentChanges: RecentChange[]
   categories: WikiCategory[]
+  wantedCount: number
   canEdit?: boolean
 }>()
 
@@ -50,12 +50,10 @@ const featuredNotes = computed(() =>
     .slice(0, 5),
 )
 
-const maintenance = computed(() => computeMaintenanceReport(props.notes, props.wikiSlug))
-
 const templateCounts = computed(() => {
   const counts = new Map<string, number>()
   for (const note of props.notes) {
-    const template = parseNoteContent(note.content).template
+    const template = parseFrontmatter(note.content).frontmatter.template
     if (!template) continue
     counts.set(template, (counts.get(template) ?? 0) + 1)
   }
@@ -110,8 +108,8 @@ function setTemplate(id: string | null) {
         <li>
           <RouterLink :to="`/@${ownerHandle}/${wikiSlug}/special/maintenance`">
             Maintenance
-            <span v-if="maintenance.wanted.length" class="muted">
-              · {{ maintenance.wanted.length }} wanted
+            <span v-if="wantedCount" class="muted">
+              · {{ wantedCount }} wanted
             </span>
           </RouterLink>
         </li>

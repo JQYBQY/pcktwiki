@@ -1,12 +1,16 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
+import { appendFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, posix, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { reviewAreas } from './review-areas.mjs'
 
 const { values } = parseArgs({ options: {
-  base: { type: 'string', default: 'HEAD' },
+  base: { type: 'string' },
+  host: { type: 'string' },
+  root: { type: 'string' },
+  origin: { type: 'string' },
   capture: { type: 'string' },
   snapshot: { type: 'string' },
   expect: { type: 'string' },
@@ -17,17 +21,39 @@ const { values } = parseArgs({ options: {
 } })
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
 const paths = (output) => output.split('\0').filter(Boolean)
+function fail(message) {
+  console.error(message)
+  process.exit(1)
+}
+
+for (const [key, value] of Object.entries(values)) {
+  if (value === '') fail('Empty --' + key + ' argument.')
+}
+if ([values.base, values.capture, values.snapshot].filter((v) => v !== undefined).length > 1) {
+  fail('Choose just one of --base, --capture and --snapshot.')
+}
+if (values.host !== undefined && values.host !== hostname()) fail('Unexpected host.')
+if (values.root !== undefined && (resolve(values.root) !== realpathSync(process.cwd()) ||
+  resolve(values.root) !== realpathSync(git('rev-parse', '--show-toplevel').trim()))) {
+  fail('Unexpected root.')
+}
+if (values.origin !== undefined && values.origin !== git('remote', 'get-url', 'origin').trim()) {
+  fail('Unexpected origin.')
+}
+
 const files = [...new Set(paths(git('ls-files', '--cached', '--others', '--exclude-standard', '-z')))]
   .filter((file) => !file.split('/').some((part) => /^(?:\._|\.wrangler$|node_modules$)/.test(part)))
 const isTextSource = (file) => /\.(?:[cm]?[jt]sx?|vue|css|html|sql|jsonc?|toml|ya?ml|md)$/.test(file)
+const isReviewFile = (file) => isTextSource(file) || file.startsWith('src/assets/')
 const sha = (body) => createHash('sha256').update(body).digest('hex')
 const head = git('rev-parse', 'HEAD').trim()
 
 function takeSnapshot() {
-  return Object.fromEntries(files.filter(isTextSource).flatMap((file) => {
+  return Object.fromEntries(files.filter(isReviewFile).flatMap((file) => {
     try {
       if (!lstatSync(file).isFile()) return []
       const body = readFileSync(file)
+      if (!isTextSource(file)) return [[file, { sha: sha(body) }]]
       return [[file, { sha: sha(body), lines: body.toString('utf8').split(/\r?\n/).filter((line) => line.trim()).length }]]
     } catch (error) {
       if (error.code !== 'ENOENT') throw error
@@ -39,13 +65,33 @@ function takeSnapshot() {
 function save(file, body) {
   const path = resolve(file)
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, body)
+  try {
+    writeFileSync(path, body, { flag: values.capture ? 'wx' : 'w' })
+  } catch (error) {
+    if (values.capture && error.code === 'EEXIST') fail('Snapshot exists. Choose a fresh --capture path.')
+    throw error
+  }
   console.log(path)
 }
 
 if (values.capture) {
-  save(values.capture, JSON.stringify({ commit: head, files: takeSnapshot() }, null, 2))
+  console.log(hostname(), process.cwd(), head, process.version)
+  save(values.capture, JSON.stringify({ version: 2, commit: head, files: takeSnapshot() }, null, 2))
   process.exit(0)
+}
+
+// Protect inputs even when a path is spelled differently or hard-linked.
+function sameFile(a, b) {
+  if (resolve(a) === resolve(b)) return true
+  const left = statSync(a, { throwIfNoEntry: false })
+  const right = statSync(b, { throwIfNoEntry: false })
+  return left && right && left.dev === right.dev && left.ino === right.ino
+}
+
+const inputs = [values.snapshot, values.metrics].filter(Boolean)
+for (const file of [values.output, values.summary].filter(Boolean)) {
+  if (inputs.some((input) => sameFile(file, input))) fail('Choose separate input and output files.')
+  inputs.push(file)
 }
 
 let baseLabel
@@ -55,11 +101,12 @@ if (values.snapshot) {
   const current = takeSnapshot()
   baseLabel = `Workspace snapshot at ${baseline.commit.slice(0, 8)}`
   changes = [...new Set([...Object.keys(baseline.files), ...Object.keys(current)])]
-    .filter(isTextSource)
+    // Original snapshots omitted binary assets, so their changes cannot be inferred.
+    .filter(baseline.version >= 2 ? isReviewFile : isTextSource)
     .filter((file) => baseline.files[file]?.sha !== current[file]?.sha)
     .map((file) => ({ path: file, status: !baseline.files[file] ? 'Added' : current[file] ? 'Modified' : 'Deleted' }))
 } else {
-  const base = git('rev-parse', '--verify', '--end-of-options', `${values.base}^{commit}`).trim()
+  const base = git('rev-parse', '--verify', '--end-of-options', `${values.base ?? 'HEAD'}^{commit}`).trim()
   baseLabel = `Git base ${base.slice(0, 8)}`
   const fields = paths(git('diff', '--name-status', '-z', '--no-renames', base, '--'))
   changes = []

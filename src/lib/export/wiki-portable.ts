@@ -1,7 +1,7 @@
 import { createZim, type ZimFile } from '@pocket-app/wiki/zim-writer'
 import { assetUrl } from '@/lib/base-url'
-import { downloadBlob } from '@/lib/export/wiki-bundle'
-import { packWikiMedia, rewriteContentUrls } from '@/lib/export/wiki-bundle-media'
+import { downloadBlob } from '@/lib/export/download'
+import { createContentUrlRewriter, packWikiMedia } from '@/lib/export/wiki-bundle-media'
 import { buildStaticWikiSite } from '@/lib/export/wiki-static-site'
 import { parseNoteContent } from '@/lib/lichen/content-meta'
 import { joinFrontmatter, splitFrontmatter } from '@/lib/lichen/frontmatter'
@@ -36,13 +36,13 @@ export function buildObsidianVault(
   const files: Record<string, Uint8Array> = Object.create(null)
   const paths = new Map<string, string>()
   const occupied = new Set<string>()
-  const categories = new Map<string, { title: string; notes: LichenNoteWithContent[] }>()
+  const categories = new Map<string, { title: string; notes: Map<string, LichenNoteWithContent> }>()
   for (const note of notes) {
     if (!paths.has(note.slug)) paths.set(note.slug, `Pages/${claimPath(note.slug, occupied)}`)
     for (const category of parseNoteContent(note.content).categories) {
       const key = category.toLocaleLowerCase()
-      const group = categories.get(key) ?? { title: category, notes: [] }
-      if (!group.notes.some((item) => item.slug === note.slug)) group.notes.push(note)
+      const group = categories.get(key) ?? { title: category, notes: new Map<string, LichenNoteWithContent>() }
+      if (!group.notes.has(note.slug)) group.notes.set(note.slug, note)
       categories.set(key, group)
     }
   }
@@ -54,6 +54,7 @@ export function buildObsidianVault(
   const mediaPaths = new Map([...media.urlMap].map(([url, path]) =>
     [url, `../Attachments/${encodeURIComponent(path.slice('media/'.length))}`],
   ))
+  const rewriteUrls = createContentUrlRewriter(mediaPaths)
   const exported = new Set<string>()
   for (const note of notes) {
     if (exported.has(note.slug)) continue
@@ -63,7 +64,7 @@ export function buildObsidianVault(
     const metadata = [raw, `wiki_slug: ${JSON.stringify(note.slug)}`].filter(Boolean)
     if (!/^aliases\s*:/m.test(raw ?? '')) metadata.push(`aliases: [${JSON.stringify(note.title)}]`)
     if (note.createdAt && !/^createdAt\s*:/m.test(raw ?? '')) metadata.push(`createdAt: ${JSON.stringify(note.createdAt)}`)
-    let markdown = rewriteContentUrls(body, mediaPaths).replace(
+    let markdown = rewriteUrls(body).replace(
       /(```[^\n]*\n[\s\S]*?\n```|~~~[^\n]*\n[\s\S]*?\n~~~|`[^`\n]*`)|\[\[([^\]\n]+)\]\]|\{\{embed:([^}\n]+)\}\}/g,
       (match, code: string | undefined, link: string | undefined, embed: string | undefined) => {
         if (code) return code
@@ -100,7 +101,9 @@ export function buildObsidianVault(
   for (const [key, category] of [...categories].sort((a, b) => a[1].title.localeCompare(b[1].title))) {
     const path = categoryIndex.get(key)!
     categoryLinks.push(`- [[${path}|${label(category.title)}]]`)
-    const links = category.notes.sort((a, b) => a.title.localeCompare(b.title)).map((note) => `- ${noteLink(note)}`)
+    const links = [...category.notes.values()]
+      .sort((a, b) => a.title.localeCompare(b.title))
+      .map((note) => `- ${noteLink(note)}`)
     files[`${path}.md`] = encode.encode(`# ${category.title}\n\n[[Start Here]]\n\n${links.join('\n')}\n`)
   }
   const ordered = orderNotesForSidebar(notes, wiki.sidebarOrder)

@@ -6,7 +6,7 @@ import { useLichenStore } from '@/stores/lichen'
 import { blobRefToJson, resolveBlobDisplayUrl, uploadBlob } from '@/lib/atproto/blobs'
 import { prepareImageUpload } from '@/lib/media/prepare-image-upload'
 import { isBranchSlug } from '@/lib/lichen/branches'
-import { isTalkSlug } from '@/lib/lichen/content-meta'
+import { isTalkSlug, titleFromSlug } from '@/lib/lichen/content-meta'
 import { rankSuggestions, type SuggestCandidate } from '@/lib/editor/suggest'
 import { normalizeArticleSlug } from '@/lib/atproto/lichen'
 import { useComboboxKeyboard } from '@/composables/useComboboxKeyboard'
@@ -157,15 +157,6 @@ function destinationSuggestions(query: string): SuggestCandidate[] {
       }
     })
     .filter((item): item is SuggestCandidate => item !== null)
-}
-
-/** Title for a page created from a link, when the link has no label yet. */
-function titleFromSlug(slug: string): string {
-  return slug
-    .split('-')
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ')
 }
 
 /**
@@ -393,14 +384,6 @@ async function writeLinks(links: LichenHeaderLink[]): Promise<void> {
 }
 
 /**
- * Current draft rows (labels required). Used by parents that create the note
- * first, then apply staged subheader links in the same publish gesture.
- */
-function getLinks(): LichenHeaderLink[] {
-  return collectLinks()
-}
-
-/**
  * Save without emitting `saved`, for a parent that folds this into its own
  * commit. Returns false (leaving the error visible) so the parent can abort.
  */
@@ -454,7 +437,7 @@ watch(
 
 onUnmounted(() => editMode.unregisterCommit(commitId))
 
-defineExpose({ commit, getLinks })
+defineExpose({ commit, getLinks: collectLinks })
 </script>
 
 <template>

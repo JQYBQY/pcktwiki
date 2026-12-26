@@ -15,6 +15,7 @@ import {
   parseNoteContent,
   subjectSlugFromTalk,
   talkSlugFor,
+  titleFromSlug,
 } from '@/lib/lichen/content-meta'
 import { postWikiPageToBluesky } from '@/lib/atproto/bluesky-post'
 import {
@@ -32,14 +33,6 @@ import {
 } from '@/lib/lichen/presence'
 import WikiEditor from '@/components/WikiEditor.vue'
 import OfflineBanner from '@/components/OfflineBanner.vue'
-
-function titleFromSlug(slug: string): string {
-  return slug
-    .split('-')
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ')
-}
 
 const auth = useAuthStore()
 const lichen = useLichenStore()
@@ -67,7 +60,7 @@ const { canDelete, deleteArticle, deleting, deleteError } = useDeleteWikiArticle
 const suggestionBusy = ref(false)
 const purgeOnSave = ref(false)
 let stopPresence: (() => void) | null = null
-let presencePoll: number | undefined
+let loadSequence = 0
 
 /**
  * Publishing means writing to the wiki's repo, which only the owner's session
@@ -108,9 +101,11 @@ function applyTemplate(id: NoteTemplateId) {
 }
 
 async function loadEditor() {
+  const sequence = ++loadSequence
   editorReady.value = false
   stopPresence?.()
   stopPresence = null
+  presenceOther.value = null
 
   if (!auth.agent) {
     router.replace('/')
@@ -133,7 +128,7 @@ async function loadEditor() {
     viewerDid: auth.did,
     authAgent: auth.agent,
   })
-  if (!did) return
+  if (!did || sequence !== loadSequence) return
 
   if (!canContributeHere.value) {
     router.replace(`/@${handle.value}/${wikiSlug.value}`)
@@ -181,27 +176,34 @@ async function loadEditor() {
 
 function beginPresence() {
   if (!auth.did || !lichen.currentWiki) return
-  stopPresence?.()
-  stopPresence = startPresenceHeartbeat(() => ({
-    noteSlug: noteSlug.value,
-    wikiUri: lichen.currentWiki!.uri,
-    did: auth.did!,
+  // Cleanup runs after routing, so keep the identity of the page we opened.
+  const slug = noteSlug.value
+  const wikiUri = lichen.currentWiki.uri
+  const did = auth.did
+  const presence = {
+    noteSlug: slug,
+    wikiUri,
+    did,
     handle: auth.handle ?? undefined,
     updatedAt: Date.now(),
-  }))
+  }
+  const stopHeartbeat = startPresenceHeartbeat(() => presence)
   const poll = () => {
-    if (!lichen.currentWiki) return
-    presenceOther.value = readEditPresence(lichen.currentWiki.uri, noteSlug.value, auth.did)
+    presenceOther.value = readEditPresence(wikiUri, slug, did)
   }
   poll()
-  presencePoll = window.setInterval(poll, 5000)
+  const interval = window.setInterval(poll, 5000)
+  stopPresence = () => {
+    window.clearInterval(interval)
+    stopHeartbeat()
+  }
 }
 
 onMounted(loadEditor)
 watch(() => route.fullPath, loadEditor)
 onUnmounted(() => {
+  ++loadSequence
   stopPresence?.()
-  if (presencePoll) window.clearInterval(presencePoll)
 })
 
 async function maybePostToBluesky(opts: {
@@ -253,6 +255,7 @@ async function maybePostToBluesky(opts: {
 async function save() {
   if (!auth.agent || deleting.value) return
 
+  const sequence = loadSequence
   const previousContent = baselineBody.value
   const nextContent = body.value
   const nextTitle = title.value
@@ -277,8 +280,11 @@ async function save() {
       message.value || (isNewTalk.value ? 'Start discussion' : 'Initial revision'),
       editorRef.value?.getContentBlobs(),
     )
+    if (sequence !== loadSequence) return
+    editorRef.value?.markDraftSaved(nextTitle, nextContent)
     if (stagedLinks.length) {
       await lichen.setNoteSubheaderLinks(auth.agent, note, stagedLinks)
+      if (sequence !== loadSequence) return
     }
     await maybePostToBluesky({
       queued: false,
@@ -287,7 +293,7 @@ async function save() {
       noteSlug: note.slug,
       title: nextTitle,
     })
-    router.push(`/@${handle.value}/${wikiSlug.value}/${note.slug}`)
+    if (sequence === loadSequence) router.push(`/@${handle.value}/${wikiSlug.value}/${note.slug}`)
     return
   }
 
@@ -310,8 +316,13 @@ async function save() {
     wikiSlug.value,
     editorRef.value?.getContentBlobs(),
     purgeOnSave.value,
-  )
+  ).catch((err) => {
+    if (sequence === loadSequence && !lichen.error) lichen.error = err instanceof Error ? err.message : 'Could not save the edit'
+    return null
+  })
 
+  if (!result || sequence !== loadSequence) return
+  editorRef.value?.markDraftSaved(nextTitle, nextContent)
   await maybePostToBluesky({
     queued: result === 'queued',
     previousContent,
@@ -320,7 +331,7 @@ async function save() {
     title: nextTitle,
   })
 
-  router.push(`/@${handle.value}/${wikiSlug.value}/${note.slug}`)
+  if (sequence === loadSequence) router.push(`/@${handle.value}/${wikiSlug.value}/${note.slug}`)
 }
 
 /**
@@ -350,6 +361,7 @@ async function submitAsSuggestion(previousContent: string, nextContent: string, 
 
   const note = lichen.getNoteBySlug(noteSlug.value)
   const titleChanged = !note || nextTitle.trim() !== note.title
+  const sequence = loadSequence
   suggestionBusy.value = true
   try {
     await lichen.submitSuggestion(auth.agent, {
@@ -360,6 +372,8 @@ async function submitAsSuggestion(previousContent: string, nextContent: string, 
       baseRevision: note?.latestRevisionUri ?? undefined,
       message: message.value.trim() || undefined,
     })
+    if (sequence !== loadSequence) return
+    editorRef.value?.markDraftSaved(nextTitle, nextContent)
     window.alert(
       'Suggestion submitted. The wiki owner can review and publish it from the wiki’s suggestions page.',
     )

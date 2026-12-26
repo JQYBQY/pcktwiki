@@ -83,24 +83,42 @@ describe('restoreNoteWithHistory', () => {
 
     // Parents point at the newly minted URIs, never the stale ones.
     expect(written[0].parentRevision).toBeUndefined()
-    expect(written[1].parentRevision).toBe(written[0].uri ?? 'at://did:plc:me/wiki.lichen.noteRevision/new-0')
+    expect(written[1].parentRevision).toBe('at://did:plc:me/wiki.lichen.noteRevision/new-0')
     for (const r of written) {
       expect(r.parentRevision?.startsWith('at://old/')).toBeFalsy()
       expect(r.noteRef).toBe('at://did:plc:me/wiki.lichen.note/a-page')
     }
   })
 
-  it('carries snapshots and messages through unchanged', async () => {
+  it('preserves title, status and the intended parent across branches and missing ancestors', async () => {
+    const rows = [
+      revision({ uri: 'root', diff: 'text', diffFormat: 'full-text', title: 'Original' }),
+      revision({ uri: 'gone', parentRevision: 'root', status: 'deleted' }),
+      revision({ uri: 'copy', parentRevision: 'root', title: 'Restored', status: 'live',
+        snapshot: 'full text', message: 'Fixed a typo' }),
+      revision({ uri: 'next', parentRevision: 'not-in-backup', diff: 'patch' }),
+    ]
     await restoreNoteWithHistory(
-      {} as never,
-      'at://wiki',
-      'p',
-      { slug: 'p', title: 'P', content: 'x' },
-      [revision({ snapshot: 'full text', message: 'Fixed a typo' })],
+      {} as never, 'at://wiki', 'p', { slug: 'p', title: 'P', content: 'x' }, rows,
     )
-    const written = putRecord.mock.calls[0][0]
-    expect(written.snapshot).toBe('full text')
-    expect(written.message).toBe('Fixed a typo')
+    const prefix = 'at://did:plc:me/wiki.lichen.noteRevision/new-'
+    expect(putRecord.mock.calls.map(([row]) => row)).toMatchObject([
+      { title: 'Original', diff: 'text', diffFormat: 'full-text' },
+      { parentRevision: prefix + '0', status: 'deleted' },
+      { parentRevision: prefix + '0', title: 'Restored', status: 'live',
+        snapshot: 'full text', message: 'Fixed a typo' },
+      { parentRevision: prefix + '2', diff: 'patch' },
+    ])
+  })
+
+  it('ignores malformed optional metadata from a hand-edited backup', async () => {
+    const bad = JSON.parse('{"title":42,"status":"invalid"}')
+    await restoreNoteWithHistory(
+      {} as never, 'at://wiki', 'p', { slug: 'p', title: 'P', content: 'x' }, [revision(bad)],
+    )
+    const [written] = putRecord.mock.calls[0]
+    expect(written.title).toBeUndefined()
+    expect(written.status).toBeUndefined()
   })
 })
 

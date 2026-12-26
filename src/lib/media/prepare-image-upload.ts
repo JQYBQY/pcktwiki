@@ -55,10 +55,6 @@ function renameFile(name: string, ext: string): string {
   return `${base}.${ext}`
 }
 
-function loadImageBitmap(file: File): Promise<ImageBitmap> {
-  return createImageBitmap(file)
-}
-
 /**
  * Resize and recompress an image for upload. SVGs and GIFs pass through
  * unchanged (vector / animation). Non-image files are returned as-is.
@@ -75,7 +71,7 @@ export async function prepareImageUpload(
 
   let bitmap: ImageBitmap
   try {
-    bitmap = await loadImageBitmap(file)
+    bitmap = await createImageBitmap(file)
   } catch {
     return file
   }

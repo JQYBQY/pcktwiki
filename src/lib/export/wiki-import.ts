@@ -9,7 +9,7 @@ import {
 import { trackImportAsFork } from '@/lib/export/bundle-fork'
 import {
   remapChromeHeaderImage,
-  remapContentMedia,
+  createContentMediaRemapper,
   remapHeaderLinks,
   uploadBundleMedia,
   type MediaUploadMap,
@@ -61,16 +61,17 @@ async function prepareMediaMap(
   return uploadBundleMedia(agent, bundle.mediaFiles)
 }
 
-function remapNote(
-  note: WikiBundleNote,
+function remapNotes(
+  notes: WikiBundleNote[],
   mediaMap: MediaUploadMap,
   includeSubheaderLinks: boolean,
-): WikiBundleNote {
-  return {
+): WikiBundleNote[] {
+  const remap = createContentMediaRemapper(mediaMap)
+  return notes.map((note) => ({
     ...note,
-    content: remapContentMedia(note.content, mediaMap),
+    content: remap(note.content),
     subheaderLinks: includeSubheaderLinks ? note.subheaderLinks : undefined,
-  }
+  }))
 }
 
 async function applyChrome(
@@ -174,9 +175,7 @@ export async function importWikiBundle(
   const includeSubheaderLinks = options.includeSubheaderLinks !== false
 
   const mediaMap = await prepareMediaMap(agent, bundle, includeMedia)
-  const remappedNotes = bundle.notes.map((note) =>
-    remapNote(note, mediaMap, includeSubheaderLinks),
-  )
+  const remappedNotes = remapNotes(bundle.notes, mediaMap, includeSubheaderLinks)
 
   const home = remappedNotes.find((n) => n.slug === 'home')
   const preferredSlug = uniqueSlug(
@@ -294,9 +293,7 @@ export async function importNotesIntoCurrentWiki(
   }
 
   const mediaMap = await prepareMediaMap(agent, bundle, includeMedia)
-  const remappedNotes = notes.map((note) =>
-    remapNote(note, mediaMap, includeSubheaderLinks),
-  )
+  const remappedNotes = remapNotes(notes, mediaMap, includeSubheaderLinks)
 
   const restoreHistory =
     options.restoreHistory !== false && hasRestorableHistory(bundle.revisions)

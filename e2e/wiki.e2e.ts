@@ -62,6 +62,22 @@ test.describe('Wikis', () => {
     await expect(screen.getByRole('heading', 'All public wikis')).toHaveCount(0)
   })
 
+  test('keeps a public article pinned after reopening without the session cache', async ({ app, browser, screen }) => {
+    await app.open(`/@${handle}/atlas/home`)
+    await screen.getByRole('heading', 'Map Room').waitFor()
+    await screen.getByRole('button', 'Tools').tap()
+    await screen.getByRole('menuitem', 'Pin offline').tap()
+    await screen.getByRole('menuitem', 'Pinned offline').waitFor()
+    await browser.evaluate(() => {
+      sessionStorage.clear()
+      return true
+    })
+    await browser.reload()
+    await screen.getByRole('heading', 'Map Room').waitFor()
+    await screen.getByRole('button', 'Tools').tap()
+    await screen.getByRole('menuitem', 'Pinned offline').waitFor()
+  })
+
   test('reads a public Lichen article by handle', async ({ app, screen }) => {
     await app.open(`/@${handle}/atlas/home`)
 

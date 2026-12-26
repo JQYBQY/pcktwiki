@@ -1,5 +1,6 @@
 import type { LichenNoteWithContent } from '@/types/lichen'
-import { parseNoteContent } from '@/lib/lichen/content-meta'
+import type { Backlink } from '@/lib/lichen/backlinks'
+import { parseFrontmatter } from '@/lib/lichen/frontmatter'
 import { extractWikilinks } from '@/lib/lichen/wikilinks'
 import {
   isBranchSlug,
@@ -109,6 +110,24 @@ function isNavHidden(slug: string): boolean {
   return HIDDEN_PREFIXES.some((prefix) => slug.startsWith(prefix)) || isTalkSlug(slug) || isBranchSlug(slug)
 }
 
+function articleTarget(slug: string) {
+  const target = parseRelationFromWikilink(slug)?.targetSlug ?? slug
+  return target.startsWith('Category:') ? '' : target
+}
+
+/** The reader sidebar needs only the number of distinct missing pages. */
+export function countWantedPages(notes: LichenNoteWithContent[], links: Backlink[]): number {
+  const existing = new Set(notes.map((note) => note.slug))
+  const visible = new Set(notes.map((note) => note.uri))
+  const wanted = new Set<string>()
+  for (const link of links) {
+    if (!visible.has(link.sourceNoteUri)) continue
+    const slug = articleTarget(link.targetNoteSlug)
+    if (slug && !existing.has(slug)) wanted.add(slug)
+  }
+  return wanted.size
+}
+
 export function computeMaintenanceReport(
   notes: LichenNoteWithContent[],
   wikiSlug: string,
@@ -120,9 +139,8 @@ export function computeMaintenanceReport(
   for (const note of notes) {
     const links = extractWikilinks(note.content, wikiSlug)
     for (const link of links) {
-      const relation = parseRelationFromWikilink(link.noteSlug)
-      const targetSlug = relation?.targetSlug ?? link.noteSlug
-      if (!targetSlug || targetSlug.startsWith('Category:')) continue
+      const targetSlug = articleTarget(link.noteSlug)
+      if (!targetSlug) continue
 
       if (!existing.has(targetSlug)) {
         const current = wantedMap.get(targetSlug) ?? {
@@ -148,7 +166,7 @@ export function computeMaintenanceReport(
 
   for (const note of notes) {
     if (isNavHidden(note.slug) || note.slug === 'home' || note.slug === 'inbox') continue
-    const meta = parseNoteContent(note.content)
+    const meta = parseFrontmatter(note.content).frontmatter
     if (meta.status === 'stub') stubs.push(note)
     if (meta.status === 'draft') drafts.push(note)
     const refs = inbound.get(note.slug)

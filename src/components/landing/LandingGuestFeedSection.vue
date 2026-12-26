@@ -49,17 +49,7 @@ const previewWikis = computed(() => feed.filteredWikis().slice(0, props.wikiPrev
 
 const previewEdges = computed(() => feed.filteredEdges().slice(0, props.connectionPreviewLimit))
 
-const wikiCounts = computed(() => {
-  const counts: Record<string, number> = {}
-  for (const topic of GUEST_FEED_TOPICS) {
-    counts[topic.id] = (feed.snapshot.value?.wikis ?? []).filter((wiki) =>
-      wiki.topics.includes(topic.id),
-    ).length
-  }
-  return counts
-})
-
-const totalWikiCount = computed(() => feed.snapshot.value?.wikis.length ?? 0)
+const { wikiCounts, totalWikiCount } = feed
 </script>
 
 <template>

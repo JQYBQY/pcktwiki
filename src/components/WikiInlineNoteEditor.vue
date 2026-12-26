@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
@@ -11,11 +11,12 @@ import {
   noteKind,
   parseNoteContent,
   subjectSlugFromTalk,
+  titleFromSlug,
 } from '@/lib/lichen/content-meta'
 import { appUrl } from '@/lib/base-url'
 import { postWikiPageToBluesky } from '@/lib/atproto/bluesky-post'
 import { readPostToBlueskyPref } from '@/lib/bluesky-prefs'
-import WikiEditor from '@/components/WikiEditor.vue'
+import type Editor from '@/components/WikiEditor.vue'
 import type { LichenNoteWithContent } from '@/types/lichen'
 
 const props = defineProps<{
@@ -52,15 +53,20 @@ const body = ref('')
 const message = ref('')
 const publishing = ref(false)
 const error = ref('')
-const editorRef = ref<InstanceType<typeof WikiEditor> | null>(null)
+const editorRef = ref<InstanceType<typeof Editor> | null>(null)
+const WikiEditor = shallowRef<typeof Editor>()
+const loadFailed = ref(false)
 
-function titleFromSlug(slug: string): string {
-  return slug
-    .split('-')
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ')
+// Keep registration synchronous while readers skip the editor and CodeMirror.
+async function loadEditor() {
+  loadFailed.value = false
+  try {
+    WikiEditor.value = (await import('@/components/WikiEditor.vue')).default
+  } catch {
+    loadFailed.value = true
+  }
 }
+void loadEditor()
 
 function defaultsForCreate(slug: string): { title: string; body: string } {
   if (isTalkSlug(slug)) {
@@ -126,7 +132,7 @@ async function maybePostToBluesky(
 }
 
 async function publish(): Promise<boolean> {
-  if (deleting.value || publishing.value) return false
+  if (!editorRef.value || deleting.value || publishing.value) return false
   if (!auth.agent) {
     error.value = 'Sign in to save this page'
     return false
@@ -218,11 +224,7 @@ watch(
   ([mode, active]) => {
     if (mode === 'edit' && active) {
       setSessionSaveHandler(() => {
-        if (editorRef.value) {
-          editorRef.value.requestPublish()
-          return
-        }
-        void commitAndExit()
+        editorRef.value?.requestPublish()
       })
     } else {
       setSessionSaveHandler(null)
@@ -252,8 +254,16 @@ async function onEditorPublish() {
 
 <template>
   <div class="inline-note-editor">
+    <p v-if="!WikiEditor" role="status" class="muted">
+      <template v-if="loadFailed">
+        Could not load the editor. Try again or reload the page.
+        <button type="button" class="btn btn-ghost btn-sm" @click="loadEditor">Retry</button>
+      </template>
+      <template v-else>Loading editor...</template>
+      <button type="button" class="btn btn-ghost btn-sm" @click="cancel">Cancel</button>
+    </p>
     <WikiEditor
-      v-if="noteSlug"
+      v-else-if="noteSlug"
       :key="`${mode}-${noteSlug}`"
       ref="editorRef"
       inline

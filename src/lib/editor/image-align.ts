@@ -11,7 +11,6 @@
  */
 
 import type { EditPatch } from '@/lib/editor/actions'
-import { parseEditorBlocks, reorderEditorBlocks } from '@/lib/editor-blocks'
 
 export type ImageAlign = 'left' | 'center' | 'right'
 /** Display width presets — distinct from intrinsic `1600x900` pixel dims. */
@@ -84,18 +83,6 @@ export interface ImageTitleMeta {
 
 export function parseImageAlign(title: string | null | undefined): ImageAlign | null {
   return parseImageTitle(title).align
-}
-
-export function parseImageSize(title: string | null | undefined): ImageSize | null {
-  return parseImageTitle(title).size
-}
-
-export function parseImageCrop(title: string | null | undefined): ImageCrop | null {
-  return parseImageTitle(title).crop
-}
-
-export function parseImageGap(title: string | null | undefined): ImageGap | null {
-  return parseImageTitle(title).gap
 }
 
 function emptyMeta(isCaption = false): ImageTitleMeta {
@@ -243,12 +230,12 @@ export interface MarkdownImage {
 }
 
 /** Find every markdown image in `doc` (or a slice). */
-export function findMarkdownImages(doc: string, start = 0, end = doc.length): MarkdownImage[] {
+export function findMarkdownImages(doc: string, start = 0, end = doc.length, limit = Infinity): MarkdownImage[] {
   const slice = doc.slice(start, end)
   const out: MarkdownImage[] = []
   const re = new RegExp(IMAGE_RE.source, 'g')
   let match: RegExpExecArray | null
-  while ((match = re.exec(slice)) !== null) {
+  while (out.length < limit && (match = re.exec(slice)) !== null) {
     const title = match[3] ?? null
     const meta = parseImageTitle(title)
     out.push({
@@ -459,6 +446,10 @@ export function setImageCropAt(
   return rewriteImageTitleAt(doc, from, to, nextTitle)
 }
 
+function adjacent(doc: string, a: MarkdownImage, b: MarkdownImage): boolean {
+  return /^\s*$/.test(doc.slice(a.to, b.from))
+}
+
 /**
  * Images that touch each other with only whitespace between them form a run.
  * Masonry galleries are built from these runs so one click can include neighbors.
@@ -468,29 +459,32 @@ export function findConsecutiveImageRun(doc: string, around: MarkdownImage): Mar
   const idx = images.findIndex((img) => img.from === around.from && img.to === around.to)
   if (idx < 0) return [around]
 
-  const isAdjacent = (a: MarkdownImage, b: MarkdownImage) => /^\s*$/.test(doc.slice(a.to, b.from))
-
   let start = idx
-  while (start > 0 && isAdjacent(images[start - 1]!, images[start]!)) start--
+  while (start > 0 && adjacent(doc, images[start - 1]!, images[start]!)) start--
   let end = idx
-  while (end < images.length - 1 && isAdjacent(images[end]!, images[end + 1]!)) end++
+  while (end < images.length - 1 && adjacent(doc, images[end]!, images[end + 1]!)) end++
 
   return images.slice(start, end + 1)
+}
+
+/** Traverse each masonry group once, including single images between groups. */
+export function* masonryRuns(doc: string): Generator<MarkdownImage[]> {
+  const images = findMarkdownImages(doc)
+  for (let i = 0; i < images.length; i++) {
+    if (!images[i].masonry) continue
+    const start = i
+    while (images[i + 1]?.masonry && adjacent(doc, images[i], images[i + 1])) i++
+    yield images.slice(start, i + 1)
+  }
 }
 
 /** Consecutive masonry-tagged neighbors containing `around` (empty when it isn't masonry). */
 export function findMasonryRun(doc: string, around: MarkdownImage): MarkdownImage[] {
   if (!around.masonry) return []
-  const run = findConsecutiveImageRun(doc, around)
-  const idx = run.findIndex((img) => img.from === around.from)
-  if (idx < 0) return [around]
-
-  let start = idx
-  while (start > 0 && run[start - 1]!.masonry) start--
-  let end = idx
-  while (end < run.length - 1 && run[end + 1]!.masonry) end++
-
-  return run.slice(start, end + 1)
+  for (const run of masonryRuns(doc)) {
+    if (run.some((image) => image.from === around.from && image.to === around.to)) return run
+  }
+  return [around]
 }
 
 /** Effective gallery gap for an image (default `md` when unset). */
@@ -688,48 +682,5 @@ export function moveImageToPosition(
     insert: next.slice(0, target) + insert + next.slice(target),
     selectionStart: finalFrom + target + (before.trim() ? (before.endsWith('\n') ? 1 : 2) : 0),
     selectionEnd: finalFrom + target + (before.trim() ? (before.endsWith('\n') ? 1 : 2) : 0),
-  }
-}
-
-/**
- * Move the top-level block that contains `pos` by one slot among movable blocks.
- * Returns null when there is nowhere to move.
- */
-export function moveBlockContaining(
-  doc: string,
-  pos: number,
-  direction: -1 | 1,
-): EditPatch | null {
-  const blocks = parseEditorBlocks(doc)
-  const index = blocks.findIndex((block) => pos >= block.start && pos < block.end)
-  if (index < 0) return null
-  if (blocks[index]?.fixed) return null
-
-  const movable = blocks
-    .map((block, i) => ({ block, i }))
-    .filter(({ block }) => !block.fixed)
-  const movableAt = movable.findIndex(({ i }) => i === index)
-  if (movableAt < 0) return null
-
-  const target = movable[movableAt + direction]
-  if (!target) return null
-
-  const next = reorderEditorBlocks(doc, index, target.i)
-  if (next === doc) return null
-
-  // Keep the caret on the moved block's new start.
-  const nextBlocks = parseEditorBlocks(next)
-  const moved = nextBlocks.find((block) => {
-    const text = doc.slice(blocks[index].start, blocks[index].end)
-    return next.slice(block.start, block.end) === text
-  })
-  const caret = moved?.start ?? 0
-
-  return {
-    from: 0,
-    to: doc.length,
-    insert: next,
-    selectionStart: caret,
-    selectionEnd: caret,
   }
 }

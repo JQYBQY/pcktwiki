@@ -60,6 +60,7 @@ async function downloadBlob(path) {
 export function createMediaSync(previous, git, adapter) {
   const existing = new Map((previous.pages ?? []).map((page) => [page.noteUri, page]))
   const reads = new Map()
+  const downloads = new Map()
   const uploads = new Map()
   const exports = new Map()
   const mediaByPage = new Map()
@@ -70,6 +71,17 @@ export function createMediaSync(previous, git, adapter) {
     return data
   }
 
+  async function exportImage(url) {
+    const { data, extension } = await downloadBlob(url)
+    const hash = digest(data)
+    const file = `attachments/${hash}${extension}`
+    if (git.reserved.has(file) || (git.assets.has(file) && digest(await read(file)) !== hash)) {
+      throw new Error(`An existing file conflicts with Lichen attachment ${file}.`)
+    }
+    if (!git.assets.has(file)) exports.set(file, data)
+    return { file, hash, url }
+  }
+
   async function normalizeNote(note, path) {
     if (note.deleted) return note
     const known = new Map((existing.get(note.uri)?.media ?? []).map((entry) => [entry.url, entry]))
@@ -77,17 +89,8 @@ export function createMediaSync(previous, git, adapter) {
     const content = await mapImages(note.content, async (url) => {
       const canonical = blobPath.exec(url)?.[1]
       if (!canonical) return
-      let item = known.get(canonical)
-      if (!item) {
-        const { data, extension } = await downloadBlob(canonical)
-        const hash = digest(data)
-        const file = `attachments/${hash}${extension}`
-        if (git.reserved.has(file) || (git.assets.has(file) && digest(await read(file)) !== hash)) {
-          throw new Error(`An existing file conflicts with Lichen attachment ${file}.`)
-        }
-        if (!git.assets.has(file)) exports.set(file, data)
-        item = { file, hash, url: canonical }
-      }
+      if (!known.has(canonical) && !downloads.has(canonical)) downloads.set(canonical, exportImage(canonical))
+      const item = known.get(canonical) ?? await downloads.get(canonical)
       media.push(item)
       return relativeUrl(path, item.file)
     })

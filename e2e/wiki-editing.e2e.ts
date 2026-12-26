@@ -1,7 +1,17 @@
 import { deepEqual, equal } from 'node:assert/strict'
-import { test } from '@e2e-dev/web'
+import { test, type Browser } from '@e2e-dev/web'
 import { expect } from 'e2e'
 import { did, guideKey, handle, mockServices, signInFixtureOwner } from './fixtures'
+
+// Font and toolbar loads can switch the visible navbar control to the collapsed menu.
+async function waitForEditLayout(browser: Browser) {
+  await browser.locator('.wiki-editor-surface').waitFor()
+  await browser.locator('select[aria-label="Wiki content font"]').waitFor()
+  await browser.evaluate(async () => {
+    await document.fonts.ready
+    return true
+  })
+}
 
 test.describe('Wiki editing', () => {
   const wikiPath = `/@${handle}/atlas`
@@ -12,6 +22,7 @@ test.describe('Wiki editing', () => {
     await screen.getByRole('heading', 'Map Room').waitFor()
     await signInFixtureOwner(browser)
     await browser.locator('.app-header .header-edit-mode-btn').tap()
+    await waitForEditLayout(browser)
     await screen.getByRole('button', 'Edit top navbar links').tap()
     const navbarName = (index: number) => browser.locator(`.header-wiki-nav input[aria-label="Link ${index} name"]`)
 
@@ -46,12 +57,14 @@ test.describe('Wiki editing', () => {
     await screen.getByRole('heading', 'Map Room').waitFor()
     await signInFixtureOwner(browser)
     await browser.locator('.app-header .header-edit-mode-btn').tap()
+    await waitForEditLayout(browser)
     await screen.getByRole('button', 'Edit top navbar links').tap()
 
     for (const index of [2, 2, 1]) {
       await browser.locator(`.header-wiki-nav input[aria-label="Link ${index} name"]`).tap()
       await screen.getByRole('button', 'Remove link').tap()
     }
+    await expect(browser.locator('.header-wiki-nav input[aria-label*="name"]')).toHaveCount(0)
     await browser.locator('.wiki-editor-bar .wiki-publish').tap()
     await browser.locator('.app-header .header-edit-mode-btn[aria-pressed="false"]').waitFor()
     await browser.reload()
@@ -70,6 +83,7 @@ test.describe('Wiki editing', () => {
     await browser.locator('.app-header .header-edit-mode-btn').tap()
     await screen.getByRole('button', 'More formatting tools').tap()
 
+    await expect(screen.getByRole('button', 'Edit top navbar links')).toBeVisible()
     await expect(screen.getByRole('menuitem', /^Upload image/)).toBeVisible()
     await expect(screen.getByRole('menuitem', /^Card grid/)).toBeVisible()
     await expect(browser.locator('.wiki-editor-tools-shell + .wiki-editor-surface')).toBeVisible()

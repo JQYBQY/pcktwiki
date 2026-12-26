@@ -35,6 +35,7 @@ export function parseMarkdownVault(
   const candidates = paths.filter((path) => /\.(?:md|markdown)$/i.test(path) &&
     (!portable || /(?:^|\/)Pages\/[^/]+\.md$/i.test(path)))
   const used = new Set<string>()
+  const nextSuffix = new Map<string, number>()
   const notes: Array<WikiBundleNote & { path: string }> = []
   const keys = new Map<string, string | null>()
 
@@ -46,7 +47,11 @@ export function parseMarkdownVault(
   for (const path of candidates) {
     const note = readMarkdownNote(utf8.decode(entries[path]), path)
     let slug = note.slug
-    for (let count = 2; used.has(slug); count++) slug = `${note.slug}-${count}`
+    if (used.has(slug)) {
+      let suffix = nextSuffix.get(note.slug) ?? 2
+      while (used.has(slug)) slug = `${note.slug}-${suffix++}`
+      nextSuffix.set(note.slug, suffix)
+    }
     used.add(slug)
     notes.push({ ...note, path, slug })
     const withoutExtension = path.replace(/\.(?:md|markdown)$/i, '')

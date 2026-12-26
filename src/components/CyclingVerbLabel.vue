@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { motion, useAnimationControls } from 'motion-v'
+import { m as motion, useAnimationControls } from 'motion-v'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { skipMotionEnter } from '@/composables/useMotionEnter'
 import { useWikiVerbCycle } from '@/composables/useWikiVerbCycle'

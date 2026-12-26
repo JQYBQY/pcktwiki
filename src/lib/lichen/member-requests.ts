@@ -1,3 +1,4 @@
+import { readStoredStringSet } from '@/lib/stored-string-set'
 import type { Agent } from '@atproto/api'
 import {
   deleteMemberRequestRecord,
@@ -14,22 +15,11 @@ import type { LichenMemberRequestRecord, MemberRole } from '@/types/lichen'
 const DISMISSED_KEY = 'pckt.wiki.member-requests.dismissed'
 
 function readDismissed(): Set<string> {
-  try {
-    const raw = localStorage.getItem(DISMISSED_KEY)
-    if (!raw) return new Set()
-    const parsed = JSON.parse(raw)
-    return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [])
-  } catch {
-    return new Set()
-  }
+  return readStoredStringSet(DISMISSED_KEY)
 }
 
 function writeDismissed(ids: Set<string>): void {
   localStorage.setItem(DISMISSED_KEY, JSON.stringify([...ids]))
-}
-
-export function isMemberRequestDismissed(uri: string): boolean {
-  return readDismissed().has(uri)
 }
 
 export function dismissMemberRequest(uri: string): void {

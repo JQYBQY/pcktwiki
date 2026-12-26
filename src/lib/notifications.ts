@@ -1,3 +1,4 @@
+import { readStoredStringSet } from '@/lib/stored-string-set'
 import { wikiPath } from '@/data/featured-wikis'
 import {
   changeActionLabel,
@@ -38,23 +39,12 @@ export function formatNotificationTime(iso: string): string {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-export function notificationContext(notification: WatchNotification): string {
-  return `${notification.wikiName} · ${formatNotificationTime(notification.createdAt)}`
-}
-
 export function notificationHeadline(notification: WatchNotification): string {
   return `${changeActionLabel(notification.action)} · ${notification.noteTitle}`
 }
 
-function readReadIds(): Set<string> {
-  try {
-    const raw = localStorage.getItem(READ_KEY)
-    if (!raw) return new Set()
-    const parsed = JSON.parse(raw)
-    return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [])
-  } catch {
-    return new Set()
-  }
+export function getReadNotificationIds(): Set<string> {
+  return readStoredStringSet(READ_KEY)
 }
 
 function writeReadIds(ids: Set<string>): void {
@@ -64,23 +54,15 @@ function writeReadIds(ids: Set<string>): void {
   }
 }
 
-export function getReadNotificationIds(): Set<string> {
-  return readReadIds()
-}
-
-export function isNotificationRead(id: string): boolean {
-  return readReadIds().has(id)
-}
-
 export function markNotificationRead(id: string): void {
-  const ids = readReadIds()
+  const ids = getReadNotificationIds()
   if (ids.has(id)) return
   ids.add(id)
   writeReadIds(ids)
 }
 
 export function markAllNotificationsRead(ids: string[]): void {
-  const readIds = readReadIds()
+  const readIds = getReadNotificationIds()
   let changed = false
   for (const id of ids) {
     if (!readIds.has(id)) {

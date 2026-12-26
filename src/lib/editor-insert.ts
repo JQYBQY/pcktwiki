@@ -224,22 +224,3 @@ export function applyEditorInsert(
       return { text, selectionStart: start, selectionEnd: end }
   }
 }
-
-export function applyEditorInsertToTextarea(
-  textarea: HTMLTextAreaElement,
-  action: EditorInsertAction,
-): EditorInsertResult {
-  const result = applyEditorInsert(
-    textarea.value,
-    textarea.selectionStart,
-    textarea.selectionEnd,
-    action,
-  )
-
-  textarea.value = result.text
-  textarea.setSelectionRange(result.selectionStart, result.selectionEnd)
-  textarea.focus()
-  textarea.dispatchEvent(new Event('input', { bubbles: true }))
-
-  return result
-}

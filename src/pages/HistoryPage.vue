@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { useWikiRoute } from '@/composables/useWikiRoute'
+import { reconstructAtRevision, listRevisionHistory } from '@/lib/lichen/revisions'
 import { canEdit } from '@/lib/lichen/collections'
 import { formatDocumentDate } from '@/lib/standardsite/blog'
 import RevisionDiff from '@/components/RevisionDiff.vue'
@@ -20,7 +21,12 @@ const restoreError = ref('')
 const revisionListEl = ref<HTMLElement | null>(null)
 
 const note = computed(() => lichen.getNoteBySlug(noteSlug.value))
-const history = computed(() => (note.value ? lichen.getHistory(note.value.uri) : []))
+// Keep source order for tied revisions and forks. Only the display list is sorted.
+const noteRevisions = computed(() => {
+  const uri = note.value?.uri
+  return uri ? lichen.revisions.filter((revision) => revision.noteRef === uri) : []
+})
+const history = computed(() => note.value ? listRevisionHistory(note.value.uri, noteRevisions.value) : [])
 
 const isOwner = computed(
   () => !!auth.did && !!lichen.currentWiki && lichen.currentWiki.ownerDid === auth.did,
@@ -87,14 +93,14 @@ const selectedIsCurrent = computed(
 
 const previewContent = computed(() => {
   if (!note.value || !selectedRevision.value) return null
-  return lichen.getContentAtRevision(note.value.uri, selectedRevision.value)
+  return reconstructAtRevision(note.value.uri, selectedRevision.value, noteRevisions.value)
 })
 
 const previousContent = computed(() => {
   if (!note.value || selectedIndex.value < 0) return ''
   const prevRevision = history.value[selectedIndex.value + 1]
   if (!prevRevision) return ''
-  return lichen.getContentAtRevision(note.value.uri, prevRevision.uri)
+  return reconstructAtRevision(note.value.uri, prevRevision.uri, noteRevisions.value)
 })
 
 const damagedFocusIndex = computed(() => {
@@ -588,23 +594,6 @@ header h1 {
   margin: 0 0 0.5rem;
   font-size: 0.8125rem;
   line-height: 1.5;
-}
-
-.purge-count {
-  margin: 0 0 0.5rem;
-  font-size: 0.8125rem;
-}
-
-.purge-confirm {
-  display: grid;
-  gap: 0.5rem;
-  max-width: 26rem;
-}
-
-.purge-actions {
-  display: flex;
-  gap: 0.5rem;
-  justify-content: flex-end;
 }
 
 .btn-danger {

@@ -972,24 +972,6 @@ img {
   box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.12);
 }
 
-.btn-landing-red-tint {
-  border-color: transparent;
-  background: color-mix(in srgb, var(--pckt-red) 8%, transparent);
-  color: color-mix(in srgb, var(--pckt-red-active) 80%, #111827);
-  font-weight: 600;
-  box-shadow: none;
-}
-
-.btn-landing-red-tint:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--pckt-red) 15%, transparent);
-  color: var(--pckt-red-active);
-}
-
-.btn-landing-red-tint:active:not(:disabled) {
-  background: color-mix(in srgb, var(--pckt-red) 22%, transparent);
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.12);
-}
-
 .btn-make-wiki {
   --make-wiki-accent: var(--pckt-red);
   border: none;

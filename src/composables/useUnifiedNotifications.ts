@@ -13,6 +13,7 @@ import {
   matchesFilter,
   sortUnified,
   stackWikiChangeRows,
+  unifyWikiRows,
   type NotificationFilter,
   type UnifiedNotification,
   type WikiNotificationRow,
@@ -85,7 +86,7 @@ export function useUnifiedNotifications(router: Router) {
     return counts
   })
 
-  async function loadFollows(): Promise<void> {
+  async function loadFollows(current: () => boolean): Promise<void> {
     if (!auth.agent || followedDids.value) return
     try {
       const dids = new Set<string>()
@@ -96,6 +97,7 @@ export function useUnifiedNotifications(router: Router) {
           limit: 100,
           cursor,
         })
+        if (!current()) return
         for (const follow of response.data.follows) dids.add(follow.did)
         cursor = response.data.cursor
         if (!cursor || dids.size >= 300) break
@@ -107,136 +109,127 @@ export function useUnifiedNotifications(router: Router) {
     }
   }
 
+  let loadVersion = 0
+
   async function load() {
+    const version = ++loadVersion
+    const { agent, did } = auth
+    const current = () => loadVersion === version && auth.agent === agent && auth.did === did
     loading.value = true
-    try {
-      const wikiRows: UnifiedNotification[] = []
-      // Wiki watch updates (works signed out — public reads).
-      void watch.loadNotifications()
-      for (const notification of watch.notifications.value) {
-        const row: WikiNotificationRow = {
-          id: notification.id,
-          source: 'wiki',
-          kind: 'wiki-change',
-          createdAt: notification.createdAt,
-          headline: notificationHeadline(notification),
-          detail: notification.detail,
-          meta: notification.wikiName,
-          href: notificationPath(notification),
-          read: watch.isRead(notification.id),
-        }
-        wikiRows.push(...unifyWikiRowsLocal([row]))
-      }
+    let published = false
 
-      // Forum replies (Bluesky threads started from wiki forums).
-      if (auth.agent) void forum.load(auth.agent)
-      for (const row of forum.rows.value) {
-        wikiRows.push({
-          id: `forum:${row.rootPost}`,
-          source: 'forum',
-          kind: 'forum-reply',
-          createdAt: row.bskyUrl.includes('/post/') ? '' : '',
-          headline: `${row.replies} repl${row.replies === 1 ? 'y' : 'ies'}${
-            row.replies > row.seen ? ` (${row.replies - row.seen} new)` : ''
-          }`,
-          detail: `${row.excerpt}…`,
-          meta: `on Bluesky · @${row.author}`,
-          actors: [],
-          additionalCount: 0,
-          href: null,
-          externalHref: row.bskyUrl,
-          read: row.replies <= row.seen,
-        })
-      }
+    // Each source publishes once. Keep any read actions made while another source was loading.
+    function publish(items: UnifiedNotification[]) {
+      if (!current() || !items.length) return
+      rows.value = stackWikiChangeRows(published ? [...rows.value, ...items] : items)
+      published = true
+    }
 
-      // Review queue: join requests + suggested edits on owned wikis.
-      if (auth.agent) {
-        if (!lichen.activeWikis.length) {
-          await lichen.loadOwnerWikis(auth.agent).catch(() => {})
+    async function loadWatched() {
+      await watch.loadNotifications()
+      publish(unifyWikiRows(watch.notifications.value.map((notification): WikiNotificationRow => ({
+        id: notification.id,
+        source: 'wiki',
+        kind: 'wiki-change',
+        createdAt: notification.createdAt,
+        headline: notificationHeadline(notification),
+        detail: notification.detail,
+        meta: notification.wikiName,
+        href: notificationPath(notification),
+        read: watch.isRead(notification.id),
+      }))))
+    }
+
+    async function loadForum() {
+      if (!agent) return
+      await forum.load(agent)
+      publish(forum.rows.value.map((row) => ({
+        id: `forum:${row.rootPost}`,
+        source: 'forum',
+        kind: 'forum-reply',
+        createdAt: '',
+        headline: `${row.replies} repl${row.replies === 1 ? 'y' : 'ies'}${
+          row.replies > row.seen ? ` (${row.replies - row.seen} new)` : ''
+        }`,
+        detail: `${row.excerpt}…`,
+        meta: `on Bluesky · @${row.author}`,
+        actors: [],
+        additionalCount: 0,
+        href: null,
+        externalHref: row.bskyUrl,
+        read: row.replies <= row.seen,
+      })))
+    }
+
+    async function loadReviews() {
+      if (!agent) return
+      if (!lichen.activeWikis.length) await lichen.loadOwnerWikis(agent)
+      if (!current()) return
+      const owned = lichen.activeWikis.filter((wiki) => wiki.ownerDid === did)
+      if (!owned.length) return
+      await reviews.loadForWikis(agent, owned)
+      if (!current()) return
+      const items: UnifiedNotification[] = []
+      for (const wiki of owned) {
+        if (!current()) return
+        const pending = reviews.pendingByWiki.value[wiki.uri]?.length ?? 0
+        if (pending) {
+          items.push({
+            id: `review:join:${wiki.slug}`,
+            source: 'review',
+            kind: 'review',
+            createdAt: new Date().toISOString(),
+            headline: `${pending} join request${pending === 1 ? '' : 's'}`,
+            meta: wiki.name,
+            actors: [],
+            additionalCount: 0,
+            href: auth.handle ? `/@${auth.handle}/${wiki.slug}/settings` : null,
+            read: false,
+          })
         }
-        const owned = lichen.activeWikis.filter((wiki) => wiki.ownerDid === auth.did)
-        if (owned.length) {
-          void reviews.loadForWikis(auth.agent, owned)
-        }
-        for (const wiki of owned) {
-          const pending = reviews.pendingByWiki.value[wiki.uri]?.length ?? 0
-          if (pending) {
-            wikiRows.push({
-              id: `review:join:${wiki.slug}`,
+        try {
+          const suggestions = await listIncomingSuggestions(agent, wiki.uri)
+          if (!current()) return
+          if (suggestions.length) {
+            items.push({
+              id: `review:sugg:${wiki.slug}`,
               source: 'review',
               kind: 'review',
               createdAt: new Date().toISOString(),
-              headline: `${pending} join request${pending === 1 ? '' : 's'}`,
+              headline: `${suggestions.length} suggested edit${suggestions.length === 1 ? '' : 's'}`,
               meta: wiki.name,
               actors: [],
               additionalCount: 0,
-              href: auth.handle ? `/@${auth.handle}/${wiki.slug}/settings` : null,
+              href: auth.handle ? `/@${auth.handle}/${wiki.slug}/suggestions` : null,
               read: false,
             })
           }
-          try {
-            const suggestions = await listIncomingSuggestions(auth.agent, wiki.uri)
-            if (suggestions.length) {
-              wikiRows.push({
-                id: `review:sugg:${wiki.slug}`,
-                source: 'review',
-                kind: 'review',
-                createdAt: new Date().toISOString(),
-                headline: `${suggestions.length} suggested edit${suggestions.length === 1 ? '' : 's'}`,
-                meta: wiki.name,
-                actors: [],
-                additionalCount: 0,
-                href: auth.handle ? `/@${auth.handle}/${wiki.slug}/suggestions` : null,
-                read: false,
-              })
-            }
-          } catch {
-            // skip unreachable wikis
-          }
-        }
-      }
-
-      // Bluesky social notifications for the signed-in account.
-      if (auth.agent) {
-        await loadFollows()
-        try {
-          const result = await fetchBlueskyNotifications(
-            auth.agent,
-            followedDids.value,
-          )
-          newestSeenAt = result.newestSeenAt
-          wikiRows.push(...result.rows)
         } catch {
-          // Bluesky appview unreachable — wiki sources still render.
+          // skip unreachable wikis
         }
       }
-
-      rows.value = stackWikiChangeRows(wikiRows)
-    } finally {
-      loading.value = false
+      publish(items)
     }
-  }
 
-  function unifyWikiRowsLocal(rowsIn: WikiNotificationRow[]): UnifiedNotification[] {
-    return rowsIn.map((row) => ({
-      id: row.id,
-      source: row.source,
-      kind: row.kind,
-      createdAt: row.createdAt,
-      headline: row.headline,
-      detail: row.detail,
-      meta: row.meta,
-      actors: [],
-      additionalCount: 0,
-      href: row.href,
-      externalHref: row.externalHref,
-      read: row.read,
-    }))
+    async function loadSocial() {
+      if (!agent) return
+      await loadFollows(current)
+      if (!current()) return
+      const result = await fetchBlueskyNotifications(agent, followedDids.value)
+      if (!current()) return
+      newestSeenAt = result.newestSeenAt
+      publish(result.rows)
+    }
+
+    await Promise.allSettled([loadWatched(), loadForum(), loadReviews(), loadSocial()])
+    if (current() && !published) rows.value = []
+    if (version === loadVersion) loading.value = false
   }
 
   async function markAllRead(): Promise<void> {
     watch.markAllRead()
     forum.markAllRead()
+    rows.value = rows.value.map((row) => ({ ...row, read: true }))
     if (auth.agent && newestSeenAt) {
       try {
         await auth.agent.app.bsky.notification.updateSeen({ seenAt: newestSeenAt })
@@ -244,7 +237,6 @@ export function useUnifiedNotifications(router: Router) {
         // seen-state is best-effort
       }
     }
-    rows.value = rows.value.map((row) => ({ ...row, read: true }))
   }
 
   async function followBack(did: string): Promise<void> {

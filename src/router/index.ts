@@ -1,6 +1,8 @@
 ﻿import { createRouter, createWebHistory } from 'vue-router'
 import { pinia } from '@/pinia'
 import { useAuthStore } from '@/stores/auth'
+import { getPublicAgent } from '@/lib/atproto/auth'
+import { isOnline } from '@/lib/offline-queue'
 import { applyHostRouting } from '@/lib/host-routing'
 import { resolveAtPermalink } from './permalink'
 import { routes } from './routes'
@@ -22,6 +24,10 @@ router.beforeEach(async (to) => {
   if (typeof to.query.at === 'string') {
     const target = await resolveAtPermalink(to.query.at)
     if (target) return { ...target, replace: true }
+  }
+  if ((to.name === 'wiki-home' || to.name === 'wiki-note') && isOnline()) {
+    // Start the SDK download alongside the route. Identity checks still run in the loader.
+    void getPublicAgent().catch(() => {})
   }
   if (to.meta.requiresAuth) {
     const auth = useAuthStore(pinia)

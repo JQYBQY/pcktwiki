@@ -358,12 +358,14 @@ async function cmdList(env, collection) {
 
 async function cmdContent(env, slug) {
   const wiki = await resolveWiki(env)
-  const notes = await listAll(wiki.pds, wiki.did, 'wiki.lichen.note')
-  const note = notes.find((n) => n.value.slug === slug)
-  if (!note) throw new Error(`No note with slug "${slug}"`)
-  const revisions = await listAll(wiki.pds, wiki.did, 'wiki.lichen.noteRevision')
-  const { content } = replayNote(revisions.filter((r) => r.value.noteRef === note.uri))
-  process.stdout.write(content)
+  const { loadWikiReader } = await import('./wiki-reader.mjs')
+  const reader = await loadWikiReader()
+  try {
+    const agent = await reader.module.getRepoReadAgent(wiki.did)
+    process.stdout.write(await reader.module.readArticle(agent, wiki.did, wiki.rkey, slug))
+  } finally {
+    await reader.close()
+  }
 }
 
 /** The optimization pass: right-size every image to its display role, re-encode WebP. */

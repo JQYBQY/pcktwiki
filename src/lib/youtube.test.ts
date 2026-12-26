@@ -2,40 +2,18 @@ import { describe, expect, it } from 'vitest'
 import { buildYouTubeEmbedHtml, parseYouTubeId } from '@/lib/youtube'
 
 describe('parseYouTubeId', () => {
-  it('accepts a bare 11-character id', () => {
-    expect(parseYouTubeId('dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ')
-  })
-
-  it('accepts a watch URL with extra query params', () => {
-    expect(parseYouTubeId('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=43s')).toBe('dQw4w9WgXcQ')
-  })
-
-  it('accepts a scheme-less watch URL', () => {
-    expect(parseYouTubeId('youtube.com/watch?v=dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ')
-  })
-
-  it('accepts a youtu.be short URL', () => {
-    expect(parseYouTubeId('https://youtu.be/dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ')
-  })
-
-  it('accepts a youtu.be URL with a query string', () => {
-    expect(parseYouTubeId('https://youtu.be/dQw4w9WgXcQ?si=abc')).toBe('dQw4w9WgXcQ')
-  })
-
-  it('accepts an embed URL', () => {
-    expect(parseYouTubeId('https://www.youtube.com/embed/dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ')
-  })
-
-  it('accepts a shorts URL', () => {
-    expect(parseYouTubeId('https://www.youtube.com/shorts/dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ')
-  })
-
-  it('accepts a live URL', () => {
-    expect(parseYouTubeId('https://www.youtube.com/live/dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ')
-  })
-
-  it('trims surrounding whitespace', () => {
-    expect(parseYouTubeId('  dQw4w9WgXcQ \n')).toBe('dQw4w9WgXcQ')
+  it.each([
+    ['accepts a bare 11-character id', 'dQw4w9WgXcQ'],
+    ['accepts a watch URL with extra query params', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=43s'],
+    ['accepts a scheme-less watch URL', 'youtube.com/watch?v=dQw4w9WgXcQ'],
+    ['accepts a youtu.be short URL', 'https://youtu.be/dQw4w9WgXcQ'],
+    ['accepts a youtu.be URL with a query string', 'https://youtu.be/dQw4w9WgXcQ?si=abc'],
+    ['accepts an embed URL', 'https://www.youtube.com/embed/dQw4w9WgXcQ'],
+    ['accepts a shorts URL', 'https://www.youtube.com/shorts/dQw4w9WgXcQ'],
+    ['accepts a live URL', 'https://www.youtube.com/live/dQw4w9WgXcQ'],
+    ['trims surrounding whitespace', '  dQw4w9WgXcQ \n'],
+  ])('%s', (_, input) => {
+    expect(parseYouTubeId(input)).toBe('dQw4w9WgXcQ')
   })
 
   it('returns null for empty input', () => {
@@ -43,16 +21,12 @@ describe('parseYouTubeId', () => {
     expect(parseYouTubeId('   ')).toBeNull()
   })
 
-  it('returns null for a too-short id', () => {
-    expect(parseYouTubeId('short')).toBeNull()
-  })
-
-  it('returns null for unrelated text', () => {
-    expect(parseYouTubeId('not a video link')).toBeNull()
-  })
-
-  it('returns null for a watch URL without a v param', () => {
-    expect(parseYouTubeId('https://youtube.com/watch?list=PLabc')).toBeNull()
+  it.each([
+    ['returns null for a too-short id', 'short'],
+    ['returns null for unrelated text', 'not a video link'],
+    ['returns null for a watch URL without a v param', 'https://youtube.com/watch?list=PLabc'],
+  ])('%s', (_, input) => {
+    expect(parseYouTubeId(input)).toBeNull()
   })
 })
 

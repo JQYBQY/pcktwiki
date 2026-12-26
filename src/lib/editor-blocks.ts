@@ -1,3 +1,4 @@
+import type { EditPatch } from '@/lib/editor/actions'
 import MarkdownIt from 'markdown-it'
 import type Token from 'markdown-it/lib/token.mjs'
 import { parseFrontmatter } from '@/lib/lichen/frontmatter'
@@ -210,57 +211,45 @@ export function reorderEditorBlocks(
   return reordered.map((block) => source.slice(block.start, block.end)).join('')
 }
 
-export function getMinDataSs(element: Element): number | null {
-  const spans = element.querySelectorAll('[data-ss]')
-  if (spans.length === 0) {
-    const own = element.getAttribute('data-ss')
-    return own !== null ? Number(own) : null
+/**
+ * Move the top-level block that contains `pos` by one slot among movable blocks.
+ * Returns null when there is nowhere to move.
+ */
+export function moveBlockContaining(
+  doc: string,
+  pos: number,
+  direction: -1 | 1,
+): EditPatch | null {
+  const blocks = parseEditorBlocks(doc)
+  const index = blocks.findIndex((block) => pos >= block.start && pos < block.end)
+  if (index < 0) return null
+  if (blocks[index]?.fixed) return null
+
+  const movable = blocks
+    .map((block, i) => ({ block, i }))
+    .filter(({ block }) => !block.fixed)
+  const movableAt = movable.findIndex(({ i }) => i === index)
+  if (movableAt < 0) return null
+
+  const target = movable[movableAt + direction]
+  if (!target) return null
+
+  const next = reorderEditorBlocks(doc, index, target.i)
+  if (next === doc) return null
+
+  // Keep the caret on the moved block's new start.
+  const nextBlocks = parseEditorBlocks(next)
+  const moved = nextBlocks.find((block) => {
+    const text = doc.slice(blocks[index].start, blocks[index].end)
+    return next.slice(block.start, block.end) === text
+  })
+  const caret = moved?.start ?? 0
+
+  return {
+    from: 0,
+    to: doc.length,
+    insert: next,
+    selectionStart: caret,
+    selectionEnd: caret,
   }
-
-  let min = Infinity
-  for (const span of spans) {
-    const value = Number(span.getAttribute('data-ss'))
-    if (!Number.isNaN(value)) min = Math.min(min, value)
-  }
-  return min === Infinity ? null : min
-}
-
-export function getMaxDataSe(element: Element): number | null {
-  const spans = element.querySelectorAll('[data-se]')
-  if (spans.length === 0) {
-    const own = element.getAttribute('data-se')
-    return own !== null ? Number(own) : null
-  }
-
-  let max = -Infinity
-  for (const span of spans) {
-    const value = Number(span.getAttribute('data-se'))
-    if (!Number.isNaN(value)) max = Math.max(max, value)
-  }
-  return max === -Infinity ? null : max
-}
-
-/** Match rendered DOM children to parsed source blocks. */
-export function matchDomBlocks(
-  root: HTMLElement,
-  blocks: EditorBlock[],
-): Map<HTMLElement, EditorBlock> {
-  const movable = getMovableBlocks(blocks)
-  const children = Array.from(root.children) as HTMLElement[]
-  const matches = new Map<HTMLElement, EditorBlock>()
-
-  for (const child of children) {
-    const ss = getMinDataSs(child)
-    const se = getMaxDataSe(child)
-    if (ss === null || se === null) continue
-
-    const block =
-      movable.find((candidate) => ss >= candidate.start && se <= candidate.end) ??
-      movable.find((candidate) => ss >= candidate.start && ss < candidate.end) ??
-      movable.find((candidate) => candidate.start <= ss && candidate.end >= se)
-
-    if (block) matches.set(child, block)
-  }
-
-  return matches
 }

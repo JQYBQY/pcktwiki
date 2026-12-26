@@ -24,6 +24,7 @@ import {
   findImageAt,
   findMarkdownImages,
   findMasonryRun,
+  masonryRuns,
   effectiveImageGap,
   moveImageToPosition,
   moveImageWithinRun,
@@ -811,14 +812,7 @@ function buildCollapsedMasonryDecorations(
 ): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>()
   const doc = state.doc
-  const docText = doc.toString()
-  const images = findMarkdownImages(docText)
-  const seen = new Set<number>()
-
-  for (const image of images) {
-    if (!image.masonry || seen.has(image.from)) continue
-    const run = findMasonryRun(docText, image)
-    for (const member of run) seen.add(member.from)
+  for (const run of masonryRuns(doc.toString())) {
     if (run.length < 2) continue
 
     const from = run[0]!.from

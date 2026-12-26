@@ -47,16 +47,20 @@ try {
     }
   }
 
-  function measureRewind(plan) {
-    const start = performance.now()
-    const result = plan(notes, revisions, target)
-    assert.equal(result.restore.length + result.remove.length, 0)
-    assert.equal(result.unchanged.length, articles)
-    return performance.now() - start
-  }
-
-  function medianRun(plan) {
-    return Array.from({ length: 3 }, () => measureRewind(plan)).sort((a, b) => a - b)[1]
+  function compareRewind(label, sample, plans, run, check) {
+    const times = new Map(plans.map((plan) => [plan, []]))
+    for (let pass = 0; pass <= 5; pass++) {
+      for (const plan of pass % 2 ? plans : [...plans].reverse()) {
+        const start = performance.now()
+        const result = run(plan)
+        const elapsed = performance.now() - start
+        check(result)
+        if (pass) times.get(plan).push(elapsed)
+      }
+    }
+    const median = (plan) => times.get(plan).sort((a, b) => a - b)[2]
+    record(label, 'ms', plans.length === 2 ? median(plans[1]) : null, median(plans[0]),
+      'Median of 5 runs after warmup, ' + sample)
   }
 
   async function countReads(client, sample) {
@@ -80,10 +84,37 @@ try {
   const baseline = values['baseline-modules']
   const previous = baseline && await server.ssrLoadModule(`/${baseline}/wiki-versions.ts`)
   const previousClient = baseline && await server.ssrLoadModule(`/${baseline}/client.ts`)
-  measureRewind(current.planWikiRewind)
-  const rewind = medianRun(current.planWikiRewind)
-  record('Plan rewind for 12,000 articles', 'ms', previous ? medianRun(previous.planWikiRewind) : null, rewind,
-    'Median of 3 runs, 72,000 valid revisions')
+  const plans = [current.planWikiRewind]
+  if (previous) plans.push(previous.planWikiRewind)
+  compareRewind('Plan rewind for 12,000 articles', '72,000 valid revisions', plans,
+    (plan) => plan(notes, revisions, target), (result) => {
+      assert.equal(result.restore.length + result.remove.length, 0)
+      assert.equal(result.unchanged.length, articles)
+    })
+
+  const versions = Array.from({ length: 40 }, (_, i) => ({
+    content: content + ' Version ' + i,
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
+  }))
+  const edits = versions.map((version, i) => ({
+    createdAt: version.createdAt,
+    diffFormat: 'diff-match-patch',
+    diff: createDiff(versions[i - 1]?.content ?? '', version.content),
+    snapshot: i % 5 === 4 ? version.content : undefined,
+  }))
+  const pages = notes.slice(0, 1500).map((note) => ({ ...note, content: versions.at(-1).content }))
+  const history = pages.flatMap(({ uri }) => edits.map((edit, i) => ({
+    ...edit, noteRef: uri, uri: uri + '/' + i, parentRevision: i ? uri + '/' + (i - 1) : undefined,
+  })))
+  const cutoff = versions[37]
+  compareRewind('Rewind 1,500 articles with snapshots', '40 revisions each, snapshot every fifth edit', plans,
+    (plan) => plan(pages, history, cutoff.createdAt), (result) => {
+      assert.equal(result.restore.length, pages.length)
+      result.restore.forEach(({ note, contentAtTime }, i) => {
+        assert.equal(note.uri, pages[i].uri)
+        assert.equal(contentAtTime, cutoff.content)
+      })
+    })
   record('Upstream requests for 120 identical backlink reads', 'requests', previousClient ? await countReads(previousClient, 'before') : null,
     await countReads(currentClient, 'after'), 'Concurrent reads against a controlled service fixture')
 } finally { await server.close() }
@@ -99,11 +130,16 @@ function entrySize(dir) {
   const html = readFileSync(join(dir, 'index.html'), 'utf8')
   const entry = html.match(/<script type="module"[^>]* src="\/([^\"]+)"/)?.[1]
   if (!entry) throw new Error(`A root-domain production build is required in ${dir}.`)
-  return gzipSync(readFileSync(join(dir, entry))).length
+  // A split entry may be a tiny bootstrap. Count its static module preloads too.
+  const initial = new Set([entry])
+  for (const [, file] of html.matchAll(/<link rel="modulepreload"[^>]* href="\/([^"]+)"/g)) {
+    initial.add(file)
+  }
+  return [...initial].reduce((size, file) => size + gzipSync(readFileSync(join(dir, file))).length, 0)
 }
 if (existsSync(join(values['current-build'], 'index.html'))) {
   record('Production entry JavaScript', 'gzip bytes', values['baseline-build'] ? entrySize(values['baseline-build']) : null,
-    entrySize(values['current-build']), 'Same build settings and compressor')
+    entrySize(values['current-build']), 'Module entry and its static preloads, gzipped separately')
 }
 
 mkdirSync(dirname(values.output), { recursive: true })

@@ -38,7 +38,7 @@ export interface ParsedNoteContent {
   infoboxes: InfoboxField[]
 }
 
-export function parseNoteContent(raw: string): ParsedNoteContent {
+export function parseNoteCategories(raw: string) {
   const { frontmatter, body: afterFm } = parseFrontmatter(raw)
   let body = afterFm.trimStart()
 
@@ -49,13 +49,17 @@ export function parseNoteContent(raw: string): ParsedNoteContent {
     body = body.replace(REDIRECT_LINE_RE, '').trimStart()
   }
 
-  const categories = new Set<string>(frontmatter.categories ?? [])
+  const categories = new Set(frontmatter.categories)
   let match: RegExpExecArray | null
-  const categoryRe = new RegExp(CATEGORY_WIKILINK_RE.source, 'gi')
-  while ((match = categoryRe.exec(body)) !== null) {
+  while ((match = CATEGORY_WIKILINK_RE.exec(body)) !== null) {
     categories.add(match[1].trim())
   }
+  return { frontmatter, body, redirect, categories }
+}
 
+export function parseNoteContent(raw: string): ParsedNoteContent {
+  const { frontmatter, body, redirect, categories } = parseNoteCategories(raw)
+  let match: RegExpExecArray | null
   const infoboxes: InfoboxField[] = []
   const infoboxRe = new RegExp(INFOBOX_RE.source, 'gi')
   while ((match = infoboxRe.exec(body)) !== null) {
@@ -99,6 +103,14 @@ function parseInfoboxFields(raw: string): InfoboxField[] {
     if (key && value) fields.push({ key, value })
   }
   return fields
+}
+
+export function titleFromSlug(slug: string): string {
+  return slug
+    .split('-')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ')
 }
 
 export function talkSlugFor(noteSlug: string): string {

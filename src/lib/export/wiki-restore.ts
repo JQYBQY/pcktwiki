@@ -68,6 +68,8 @@ export async function replayRevisionsOnto(
       parentRevision: parent,
       message: revision.message,
       snapshot: revision.snapshot,
+      title: typeof revision.title === 'string' ? revision.title : undefined,
+      status: revision.status === 'live' || revision.status === 'deleted' ? revision.status : undefined,
     })
 
     uriMap.set(revision.uri, written.uri)

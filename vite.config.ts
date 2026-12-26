@@ -1,3 +1,4 @@
+import { publicReadSchemas } from './scripts/public-read-schemas.ts'
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -8,6 +9,7 @@ import type { Plugin } from 'vite'
 // The OAuth scope has one home. client-metadata.json is generated from it below
 // so the served document and the app can never drift apart.
 import { OAUTH_SCOPE } from './src/lib/lichen/collections.ts'
+import { routePreloads } from './scripts/route-preloads.ts'
 import { staticPagesPlugin } from './scripts/static-pages.ts'
 
 // Dropbox-synced node_modules makes Vite's dep optimizer hang (white screen).
@@ -146,8 +148,11 @@ function siteConfigPlugin(): Plugin {
       // After Vite's own HTML asset handling, so it never sees (and warns about)
       // an already-based path.
       order: 'post',
-      handler(html) {
-        return html.replaceAll('%SITE_URL%', siteUrl.href).replaceAll('%BASE_URL%', base)
+      handler(html, { bundle }) {
+        return html
+          .replaceAll('%SITE_URL%', siteUrl.href)
+          .replaceAll('%BASE_URL%', base)
+          .replace('<!-- route-preloads -->', () => routePreloads(bundle, base))
       },
     },
   }
@@ -306,7 +311,24 @@ function guestFeedSnapshotPlugin(): Plugin {
 
 export default defineConfig({
   base,
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // Keep the shared app dependencies together before grouping reader helpers.
+            { name: 'app-shell', test: /\/src\/main\.ts$/, priority: 20 },
+            {
+              name: 'wiki-tools',
+              test: /\/src\/lib\/(?:lichen\/(?:categories|maintenance|timeline|templates|sidebar-order|map-fog|map-progress|bookmark-sync|member-requests|fork-discovery)|pckt-records)\.ts$/,
+            },
+          ],
+        },
+      },
+    },
+  },
   define: {
+    __PUBLIC_READ__: JSON.stringify(publicReadSchemas),
     // Read by src/lib/config.ts so the app's OAuth client id is the same string
     // the emitted client-metadata.json advertises.
     __SITE_URL__: JSON.stringify(siteUrl.href),

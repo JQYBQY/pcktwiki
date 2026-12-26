@@ -1,8 +1,3 @@
-export interface DragReorderState {
-  draggingIndex: number | null
-  dropIndex: number | null
-}
-
 export interface DragReorderOptions {
   onReorder: (fromIndex: number, toIndex: number) => void
 }
@@ -153,46 +148,4 @@ export function createBlockDragController(options: DragReorderOptions) {
   }
 
   return { attachHandles, detachHandles }
-}
-
-/**
- * Wrap rendered markdown block elements with drag handles.
- */
-export function wrapDomBlocks(
-  _root: HTMLElement,
-  blockMatches: Map<HTMLElement, { index: number; type: string }>,
-): void {
-  for (const [element, block] of blockMatches) {
-    if (element.closest('.wiki-editor-block')) continue
-    if (element.classList.contains('wiki-editor-block')) continue
-
-    const wrapper = document.createElement('div')
-    wrapper.className = 'wiki-editor-block'
-    wrapper.dataset.blockIndex = String(block.index)
-    wrapper.dataset.blockType = block.type
-
-    const handle = document.createElement('button')
-    handle.type = 'button'
-    handle.className = 'wiki-editor-block-handle'
-    handle.setAttribute('aria-label', `Drag to reorder ${block.type}`)
-    handle.setAttribute('title', 'Drag to reorder')
-    handle.innerHTML =
-      '<svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true"><circle cx="2" cy="2" r="1.5" fill="currentColor"/><circle cx="8" cy="2" r="1.5" fill="currentColor"/><circle cx="2" cy="8" r="1.5" fill="currentColor"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/><circle cx="2" cy="14" r="1.5" fill="currentColor"/><circle cx="8" cy="14" r="1.5" fill="currentColor"/></svg>'
-
-    element.parentNode?.insertBefore(wrapper, element)
-    wrapper.appendChild(handle)
-    wrapper.appendChild(element)
-  }
-}
-
-/** Remove drag wrappers and restore original DOM structure. */
-export function unwrapDomBlocks(root: HTMLElement): void {
-  const wrappers = Array.from(root.querySelectorAll<HTMLElement>('.wiki-editor-block'))
-  for (const wrapper of wrappers) {
-    const content = wrapper.querySelector(':scope > :not(.wiki-editor-block-handle)')
-    if (content && wrapper.parentNode) {
-      wrapper.parentNode.insertBefore(content, wrapper)
-    }
-    wrapper.remove()
-  }
 }
