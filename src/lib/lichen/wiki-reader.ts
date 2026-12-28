@@ -59,3 +59,5 @@ export async function publicMirror(
     },
   }
 }
+
+export { createBulkReader } from './bulk-reader-server'

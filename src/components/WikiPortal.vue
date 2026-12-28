@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { LichenNoteWithContent } from '@/types/lichen'
-import type { RecentChange } from '@/lib/lichen/recent-changes'
+import type { RecentChangeTeaser } from '@/lib/lichen/recent-changes'
 import type { WikiCategory } from '@/lib/lichen/categories'
 import WikiPortalBox from '@/components/WikiPortalBox.vue'
 import RecentChangesList from '@/components/RecentChangesList.vue'
@@ -19,7 +19,7 @@ const props = defineProps<{
   ownerHandle: string
   wikiSlug: string
   notes: LichenNoteWithContent[]
-  recentChanges: RecentChange[]
+  recentChanges: RecentChangeTeaser[]
   categories: WikiCategory[]
   wantedCount: number
   canEdit?: boolean

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import type { LichenRevisionRecord } from '@/types/lichen'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { useWikiRoute } from '@/composables/useWikiRoute'
 import { reconstructAtRevision, listRevisionHistory } from '@/lib/lichen/revisions'
@@ -8,7 +9,18 @@ import { formatDocumentDate } from '@/lib/standardsite/blog'
 import RevisionDiff from '@/components/RevisionDiff.vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 
-const { route, auth, lichen, handle, wikiSlug, load } = useWikiRoute(true)
+// Only preview a self-contained direct parent from the live PDS stream.
+// Keep it local to this read-only view until snapshots and forks are merged.
+const parent = shallowRef<LichenRevisionRecord>()
+let previewSelection = false
+const { route, auth, lichen, handle, wikiSlug, load } = useWikiRoute(true, rows => {
+  if (!rows) { parent.value = undefined; return }
+  const current = committed.value.find(row => row.uri === note.value?.latestRevisionUri)
+  if (current?.parentRevision && !committed.value.some(row => row.uri === current.parentRevision)) {
+    const match = rows.find(row => row.uri === current.parentRevision && row.noteRef === current.noteRef)
+    if (match && (match.diffFormat === 'full-text' || typeof match.snapshot === 'string')) parent.value = match
+  }
+})
 const router = useRouter()
 
 const noteSlug = computed(() => route.params.noteSlug as string)
@@ -22,9 +34,16 @@ const revisionListEl = ref<HTMLElement | null>(null)
 
 const note = computed(() => lichen.getNoteBySlug(noteSlug.value))
 // Keep source order for tied revisions and forks. Only the display list is sorted.
-const noteRevisions = computed(() => {
+const committed = computed(() => {
   const uri = note.value?.uri
   return uri ? lichen.revisions.filter((revision) => revision.noteRef === uri) : []
+})
+watch([handle, wikiSlug, noteSlug, () => auth.did], () => { parent.value = undefined })
+const noteRevisions = computed(() => {
+  const row = parent.value
+  const known = committed.value
+  return row && !auth.did && !lichen.fullHistoryLoaded && row.noteRef === note.value?.uri &&
+    !known.some(item => item.uri === row.uri) ? [...known, row] : known
 })
 const history = computed(() => note.value ? listRevisionHistory(note.value.uri, noteRevisions.value) : [])
 
@@ -149,6 +168,9 @@ watch(
 watch(
   [history, damagedUriSet, focusDamaged],
   ([items]) => {
+    const keep = previewSelection
+    previewSelection = !!parent.value
+    if (keep && !focusDamaged.value && items.some(item => item.uri === selectedRevision.value)) return
     const next = pickInitialRevision(items)
     selectedRevision.value = next
     if (focusDamaged.value && next) void scrollSelectedIntoView()
@@ -200,6 +222,7 @@ async function restoreSelected() {
         <RouterLink :to="`/@${handle}/${wikiSlug}/${noteSlug}`" class="muted">← Back to article</RouterLink>
         <h1>Revision history</h1>
         <p class="muted">{{ note?.title }}</p>
+        <p v-if="parent && !lichen.fullHistoryLoaded" role="status" class="muted">Checking for other revisions…</p>
       </header>
 
       <section v-if="isOwner" class="erase-zone card">

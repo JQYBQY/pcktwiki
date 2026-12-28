@@ -1,3 +1,4 @@
+import { reuseHandleLookup } from './initial-handle'
 import type { Agent } from '@atproto/api'
 import { XrpcClient, type CallOptions, type QueryParams } from '@atproto/xrpc'
 import type { RepoReader } from '@pocket-app/atproto'
@@ -11,7 +12,7 @@ export type PublicAgent = RepoReader & Pick<Agent,
 /** Anonymous queries only. Authenticated sessions keep the full SDK Agent. */
 export function publicReadAgent(service: string, fetch: typeof globalThis.fetch): PublicAgent {
   const { methods, schemas, labelers } = __PUBLIC_READ__
-  const client = new XrpcClient({ service, fetch }, schemas)
+  const client = new XrpcClient({ service, fetch: reuseHandleLookup(service, fetch) }, schemas)
   client.setHeader('atproto-accept-labelers', labelers)
   const query = (id: string) => (params?: QueryParams, options?: CallOptions) =>
     client.call(id, params, undefined, options)

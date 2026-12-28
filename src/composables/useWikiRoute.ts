@@ -1,3 +1,4 @@
+import type { LichenRevisionRecord } from '@/types/lichen'
 import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
@@ -5,7 +6,7 @@ import { normalizeHandle } from '@/lib/config'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 
-export function useWikiRoute(includeHistory = false) {
+export function useWikiRoute(includeHistory = false, onHistory?: (rows: LichenRevisionRecord[] | null) => void) {
   const route = useRoute()
   const auth = useAuthStore()
   const lichen = useLichenStore()
@@ -19,7 +20,11 @@ export function useWikiRoute(includeHistory = false) {
     if (!owner || !slug) return
     const did = await loadWikiByHandle(lichen, { handle: owner, wikiSlug: slug, viewerDid: viewer, authAgent: auth.agent, includeHistory })
     if (includeHistory && did && handle.value === owner && wikiSlug.value === slug && viewer === auth.did) {
-      await lichen.ensureFullHistory(auth.agent)
+      try {
+        await lichen.ensureFullHistory(auth.agent, onHistory)
+      } finally {
+        if (handle.value === owner && wikiSlug.value === slug && viewer === auth.did) onHistory?.(null)
+      }
     }
   }
 

@@ -106,3 +106,46 @@ After building, run `npm run verify:performance -- --reader` on XOX to include t
 The primary site is https://allour.wiki/. [Redirect Pages](https://github.com/JQYBQY/pcktwiki-redirect) owns pckt.wiki and www. Test both over HTTPS with a deep path, query and section. The static fallback uses JavaScript and deep paths can initially return HTTP 404. Keep OAuth metadata on the primary site.
 
 A successful directory build creates public wiki cards after handle verification. Article cards are limited to the curated catalog. A fallback directory does not regenerate article excerpts. Check the built HTML before JavaScript, then test the article in a sandboxed iframe with scripts allowed. Rebuild the directory after visibility changes to refresh static previews.
+
+## Optional public bulk reader
+
+The default static build uses paginated PDS and AppView reads. A site operator can
+run the optional read-only bulk service for selected high-traffic public wikis.
+It listens on loopback and accepts exact configured handle and wiki pairs.
+Provide the owner DID and HTTPS PDS origin. Add contributor DIDs and PDS origins
+for collaborative wikis. An unknown contributor uses the normal browser reader.
+
+```json
+[
+  {
+    "handle": "atlas.example",
+    "did": "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa",
+    "slug": "atlas",
+    "repos": {
+      "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa": "https://pds.atlas.example"
+    }
+  }
+]
+```
+
+```sh
+npm run build:libs
+node scripts/wiki-bulk-server.mjs /absolute/path/to/targets.json 4329
+VITE_WIKI_BULK=1 npm run build
+```
+
+Configure a same-origin reverse proxy to deliver the site's
+`wiki-bulk/v1/` subpath to this service with the site base removed. Preserve
+`Cache-Control: no-store`. The service has no write methods and never receives
+the browser's session credentials. Registration pins PDS origins and accepts PLC
+DIDs. A changed or unconfirmed DID document, repository commit, or Lichen update
+stamp withdraws the current bulk response. The service refreshes selected wikis in
+the background with a bounded request budget. Snapshots expire after 30 seconds.
+Lichen's update stamp reports AppView state and shares its ingest latency.
+
+The browser checks the owner identity and falls back to live pagination if the
+bulk response is cold, stale, malformed or unavailable. Bulk snapshots contain
+current public articles only. Guest history routes and authenticated readers
+always use the normal reader. Measure warm-index navigation and cold fallback
+separately. Include browser requests, per-visit upstream freshness reads and
+index construction requests in any cost comparison.

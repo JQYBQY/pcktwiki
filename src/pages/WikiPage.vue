@@ -15,7 +15,7 @@ import { useShareMeta } from '@/composables/useShareMeta'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
 import { useWikiThemeMode } from '@/composables/useWikiThemeMode'
 import { useMapProgress } from '@/composables/useMapProgress'
-import { parseFrontmatter } from '@/lib/lichen/frontmatter'
+import { isDraftArticle, parseFrontmatter } from '@/lib/lichen/frontmatter'
 import { collectWikiRelations } from '@/lib/lichen/relations'
 import { isCanonUnlocked } from '@/lib/lichen/map-fog'
 import WikiHero from '@/components/WikiHero.vue'
@@ -217,14 +217,14 @@ const canViewDrafts = computed(() => canManageWiki.value || canPublishWiki.value
 const visibleNotes = computed(() => {
   if (!isSameWikiLoaded()) return []
   if (canViewDrafts.value) return lichen.notes
-  return lichen.readerNotes.filter((note) => parseFrontmatter(note.content).frontmatter.status !== 'draft')
+  return lichen.readerNotes.filter((note) => !isDraftArticle(note.content))
 })
 
 /** A draft opened by someone who may not see it reads as a missing page. */
 const draftPageHidden = computed(() => {
   const note = currentNote.value
   if (!note || canViewDrafts.value) return false
-  return parseFrontmatter(note.content).frontmatter.status === 'draft'
+  return isDraftArticle(note.content)
 })
 
 // Never add unsent titles or an unconfirmed archive view to the reading shelf.
@@ -306,9 +306,25 @@ const showRateLimitSignInHint = computed(
 
 const relationEdges = computed(() => collectWikiRelations(visibleNotes.value))
 const wantedCount = computed(() => lichen.getWantedCount(visibleNotes.value))
+// On narrow screens the tools follow the entire article and page list.
+// Keep the native navigation available while deferring offscreen indexes.
+const tools = ref<HTMLElement>()
+const showTools = ref(typeof IntersectionObserver === 'undefined' || matchMedia('(min-width: 1101px)').matches)
+watch(tools, (el, _, cleanup) => {
+  if (!el || showTools.value) return
+  const observer = new IntersectionObserver(entries => {
+    if (!entries.some(entry => entry.isIntersecting)) return
+    showTools.value = true
+    observer.disconnect()
+  }, { rootMargin: '240px' })
+  observer.observe(el)
+  cleanup(() => observer.disconnect())
+})
+
 const categories = computed(() => computeWikiCategories(visibleNotes.value))
 /** Sidebar teaser — the “All recent changes” page shows the fuller list. */
 const recentChanges = computed(() => {
+  if (lichen.bulkRecentChanges) return lichen.bulkRecentChanges
   // Revisions are immutable. Track appends and replacements on the array.
   const history = shallowReactive(toRaw(lichen.revisions))
   return listRecentChanges(history, visibleNotes.value, 4)
@@ -640,6 +656,8 @@ onUnmounted(() => {
 
       <aside
         v-if="visibleNotes.length"
+        ref="tools"
+        @focusin="showTools = true"
         class="wiki-sidebar wiki-sidebar-end"
         data-kb-section
         aria-label="Wiki tools"
@@ -651,6 +669,7 @@ onUnmounted(() => {
           sidebar
         />
         <WikiPortal
+          v-if="showTools"
           :owner-handle="handle"
           :wiki-slug="wikiSlug"
           :notes="visibleNotes"

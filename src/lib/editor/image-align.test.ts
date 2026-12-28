@@ -51,76 +51,65 @@ const plainLayout = {
   thumbUrl: null, width: null, height: null, isCaption: false,
 }
 
-describe('parseImageAlign', () => {
-  it('accepts exact keywords only', () => {
-    expect(parseImageAlign('left')).toBe('left')
-    expect(parseImageAlign('Center')).toBe('center')
-    expect(parseImageAlign('RIGHT')).toBe('right')
-    expect(parseImageAlign('Photo of a cat')).toBeNull()
-    expect(parseImageAlign('')).toBeNull()
+describe('image title tokens', () => {
+  it('reads alignment keywords and ignores captions', () => {
+    const cases = [
+      ['left', 'left'],
+      ['Center', 'center'],
+      ['RIGHT', 'right'],
+      ['Photo of a cat', null],
+      ['', null],
+      ['center thumb:blob:bafythumb', 'center'],
+    ] as const
+    for (const [title, expected] of cases) {
+      expect.soft(parseImageAlign(title), JSON.stringify(title)).toBe(expected)
+    }
   })
 
-  it('distinguishes absent layout from caption text', () => {
-    expect(parseImageTitle('   ')).toEqual(plainLayout)
-    expect(parseImageTitle('A coastal map')).toEqual({ ...plainLayout, isCaption: true })
-    expect(parseImageTitle('left A coastal map')).toEqual({ ...plainLayout, align: 'left', isCaption: true })
+  it('parses layout metadata and captions', () => {
+    const cases: [string, Partial<ReturnType<typeof parseImageTitle>>][] = [
+      ['   ', {}],
+      ['A coastal map', { isCaption: true }],
+      ['left A coastal map', { align: 'left', isCaption: true }],
+      ['thumb:blob:bafythumb', { thumbUrl: 'blob:bafythumb' }],
+      ['right thumb:blob:bafythumb', { align: 'right', thumbUrl: 'blob:bafythumb' }],
+      ['1600x900', { width: 1600, height: 900 }],
+      ['center thumb:blob:x 800x600', { align: 'center', thumbUrl: 'blob:x', width: 800, height: 600 }],
+      ['md', { size: 'md' }],
+      ['left sm thumb:blob:x 800x600', { align: 'left', size: 'sm', thumbUrl: 'blob:x', width: 800, height: 600 }],
+      ['masonry', { masonry: true }],
+      ['md masonry 800x600', { size: 'md', masonry: true, width: 800, height: 600 }],
+      ['square', { crop: 'square' }],
+      ['left md circle 800x600', { align: 'left', size: 'md', crop: 'circle', width: 800, height: 600 }],
+      ['masonry gap0', { masonry: true, gap: 'flush' }],
+      ['masonry gapsm', { masonry: true, gap: 'sm' }],
+      ['masonry gaplg', { masonry: true, gap: 'lg' }],
+    ]
+    for (const [title, layout] of cases) {
+      expect.soft(parseImageTitle(title), JSON.stringify(title)).toEqual({ ...plainLayout, ...layout })
+    }
   })
 
-  it('reads align beside a thumb token', () => {
-    expect(parseImageAlign('center thumb:blob:bafythumb')).toBe('center')
-    expect(parseImageTitle('thumb:blob:bafythumb').thumbUrl).toBe('blob:bafythumb')
-    expect(parseImageTitle('right thumb:blob:bafythumb')).toEqual({ ...plainLayout, align: 'right', thumbUrl: 'blob:bafythumb' })
-  })
-
-  it('reads intrinsic dimensions', () => {
-    expect(parseImageTitle('1600x900')).toEqual({ ...plainLayout, width: 1600, height: 900 })
-    expect(parseImageTitle('center thumb:blob:x 800x600')).toEqual({ ...plainLayout, align: 'center', thumbUrl: 'blob:x', width: 800, height: 600 })
-  })
-
-  it('reads display size tokens', () => {
-    expect(parseImageTitle('md')).toEqual({ ...plainLayout, size: 'md' })
-    expect(parseImageTitle('left sm thumb:blob:x 800x600')).toEqual({ ...plainLayout, align: 'left', size: 'sm', thumbUrl: 'blob:x', width: 800, height: 600 })
-  })
-
-  it('reads masonry token', () => {
-    expect(parseImageTitle('masonry')).toEqual({ ...plainLayout, masonry: true })
-    expect(parseImageTitle('md masonry 800x600')).toEqual({ ...plainLayout, size: 'md', masonry: true, width: 800, height: 600 })
-  })
-
-  it('reads crop tokens', () => {
-    expect(parseImageTitle('square')).toEqual({ ...plainLayout, crop: 'square' })
-    expect(parseImageTitle('left md circle 800x600')).toEqual({ ...plainLayout, align: 'left', size: 'md', crop: 'circle', width: 800, height: 600 })
-  })
-
-  it('reads gallery gap tokens', () => {
-    expect(parseImageTitle('masonry gap0').gap).toBe('flush')
-    expect(parseImageTitle('masonry gapsm').gap).toBe('sm')
-    expect(parseImageTitle('masonry gaplg').gap).toBe('lg')
-  })
-})
-
-describe('serializeImageTitle', () => {
-  it('joins align, size, crop, masonry, gap, thumb, and dimensions', () => {
-    expect(serializeImageTitle({ align: 'center', thumbUrl: 'blob:x' })).toBe(
-      'center thumb:blob:x',
-    )
-    expect(serializeImageTitle({ thumbUrl: 'blob:x' })).toBe('thumb:blob:x')
-    expect(serializeImageTitle({ width: 1600, height: 900 })).toBe('1600x900')
-    expect(
-      serializeImageTitle({ align: 'left', size: 'sm', thumbUrl: 'blob:t', width: 800, height: 600 }),
-    ).toBe('left sm thumb:blob:t 800x600')
-    expect(serializeImageTitle({ size: 'full' })).toBeNull()
-    expect(serializeImageTitle({ size: 'lg' })).toBe('lg')
-    expect(serializeImageTitle({ masonry: true })).toBe('masonry')
-    expect(serializeImageTitle({ size: 'md', masonry: true })).toBe('md masonry')
-    expect(serializeImageTitle({ crop: 'wide' })).toBe('wide')
-    expect(serializeImageTitle({ size: 'sm', crop: 'rounded', masonry: true })).toBe(
-      'sm rounded masonry',
-    )
-    expect(serializeImageTitle({ masonry: true, gap: 'flush' })).toBe('masonry gap0')
-    expect(serializeImageTitle({ masonry: true, gap: 'md' })).toBe('masonry')
-    expect(serializeImageTitle({ masonry: true, gap: 'lg' })).toBe('masonry gaplg')
-    expect(serializeImageTitle({})).toBeNull()
+  it('serializes explicit metadata and omits defaults', () => {
+    const cases: [Parameters<typeof serializeImageTitle>[0], string | null][] = [
+      [{ align: 'center', thumbUrl: 'blob:x' }, 'center thumb:blob:x'],
+      [{ thumbUrl: 'blob:x' }, 'thumb:blob:x'],
+      [{ width: 1600, height: 900 }, '1600x900'],
+      [{ align: 'left', size: 'sm', thumbUrl: 'blob:t', width: 800, height: 600 }, 'left sm thumb:blob:t 800x600'],
+      [{ size: 'full' }, null],
+      [{ size: 'lg' }, 'lg'],
+      [{ masonry: true }, 'masonry'],
+      [{ size: 'md', masonry: true }, 'md masonry'],
+      [{ crop: 'wide' }, 'wide'],
+      [{ size: 'sm', crop: 'rounded', masonry: true }, 'sm rounded masonry'],
+      [{ masonry: true, gap: 'flush' }, 'masonry gap0'],
+      [{ masonry: true, gap: 'md' }, 'masonry'],
+      [{ masonry: true, gap: 'lg' }, 'masonry gaplg'],
+      [{}, null],
+    ]
+    for (const [layout, title] of cases) {
+      expect.soft(serializeImageTitle(layout), JSON.stringify(layout)).toBe(title)
+    }
   })
 })
 

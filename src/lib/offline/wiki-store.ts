@@ -1,9 +1,20 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
-import { parseFrontmatter } from '@/lib/lichen/frontmatter'
+import { isDraftArticle } from '@/lib/lichen/frontmatter'
 import { BROWSE_CACHE_TTL_MS } from '@/lib/cache-constants'
 import type { PublicWikiCacheEntry } from '@/lib/lichen/wiki-cache'
 
 export type WikiAccess = 'public' | 'private'
+
+export interface WikiWriteOptions {
+  pinned?: boolean
+  access?: WikiAccess
+  pdsUrl?: string | null
+}
+
+export interface WikiPinState {
+  uri?: string
+  pinned: boolean
+}
 
 export interface StoredWikiEntry extends PublicWikiCacheEntry {
   pinned: boolean
@@ -55,9 +66,11 @@ export async function getWiki(
   maxAgeMs = BROWSE_CACHE_TTL_MS,
   allowStale = false,
 ): Promise<StoredWikiEntry | null> {
+  const key = wikiStoreKey(handle, slug)
   try {
+    await writes.get(key)?.done
     const db = await getDb()
-    const entry = await db.get('wikis', wikiStoreKey(handle, slug))
+    const entry = await db.get('wikis', key)
     if (!entry) return null
     const age = Date.now() - entry.fetchedAt
     if (!allowStale && age > maxAgeMs) return null
@@ -110,7 +123,7 @@ function completePublicCopy(entry: PublicWikiCacheEntry, existing?: StoredWikiEn
   return notes.size === entry.noteRecords.length && entry.noteRecords.every((record) => {
     const note = notes.get(record.uri)
     if (record.wikiRef !== wiki.uri || note?.wikiRef !== wiki.uri || !note.latestRevisionUri || note.damagedRevisions ||
-      parseFrontmatter(note.content).frontmatter.status === 'draft') return false
+      isDraftArticle(note.content)) return false
     let revision = revisions.get(note.latestRevisionUri)
     for (let count = 0; revision && count < revisions.size; count++) {
       if (revision.noteRef !== record.uri) return false
@@ -121,30 +134,55 @@ function completePublicCopy(entry: PublicWikiCacheEntry, existing?: StoredWikiEn
   })
 }
 
-export async function putWiki(
+// Keep local writes in order even when a snapshot is saved on another thread.
+const writes = new Map<string, { done: Promise<unknown>; pin?: Promise<WikiPinState | null> }>()
+
+function enqueue<T>(key: string, operation: () => Promise<T>) {
+  const previous = writes.get(key)
+  const done = previous ? previous.done.then(operation, operation) : operation()
+  const write = { done } as { done: Promise<T>; pin?: Promise<WikiPinState | null> }
+  writes.set(key, write)
+  const clear = () => { if (writes.get(key) === write) writes.delete(key) }
+  void done.then(clear, clear)
+  return write
+}
+
+export function putWiki(
   entry: PublicWikiCacheEntry,
-  options?: { pinned?: boolean; access?: WikiAccess; pdsUrl?: string | null },
-): Promise<void> {
-  // Local edits, including unsynced queue contents, stay in the session.
-  if (entry.sessionOnly || options?.access !== 'public') return
-  await updateWiki(wikiStoreKey(entry.handle, entry.slug), (existing) => {
-    if (existing && (existing.access !== 'public' || existing.wiki?.visibility !== 'public' ||
-      existing.fetchedAt > entry.fetchedAt)) return
-    if (!completePublicCopy(entry, existing)) return
-    return {
-      ...entry,
-      notesWithContent: entry.notesWithContent.filter((note) => note.status !== 'deleted'),
-      pinned: options.pinned ?? existing?.pinned ?? false,
-      access: 'public',
-      pdsUrl: options.pdsUrl ?? (existing?.did === entry.did ? existing.pdsUrl : null),
+  options?: WikiWriteOptions,
+  backgroundSave?: () => Promise<WikiPinState | null>,
+): Promise<WikiPinState | null> {
+  if (entry.sessionOnly || options?.access !== 'public') return Promise.resolve(null)
+  const key = wikiStoreKey(entry.handle, entry.slug)
+  const write = enqueue(key, async () => {
+    if (backgroundSave) {
+      try { return await backgroundSave() } catch { /* A browser can block worker startup. */ }
     }
+    let pinned = false
+    const saved = await updateWiki(key, (existing) => {
+      if (existing && (existing.access !== 'public' || existing.wiki?.visibility !== 'public' ||
+        existing.fetchedAt > entry.fetchedAt)) return
+      if (!completePublicCopy(entry, existing)) return
+      pinned = options.pinned ?? existing?.pinned ?? false
+      return {
+        ...entry,
+        notesWithContent: entry.notesWithContent.filter((note) => note.status !== 'deleted'),
+        pinned,
+        access: 'public',
+        pdsUrl: options.pdsUrl ?? (existing?.did === entry.did ? existing.pdsUrl : null),
+      }
+    })
+    return saved ? { uri: entry.wiki?.uri, pinned } : null
   })
+  write.pin = write.done
+  return write.done
 }
 
 /** Only invalidate a confirmed public copy of this exact wiki. */
 export async function withdrawPublicCopy(handle: string, slug: string, wikiUri: string): Promise<void> {
-  await updateWiki(wikiStoreKey(handle, slug), (entry) =>
-    entry?.access === 'public' && entry.wiki?.uri === wikiUri ? null : undefined)
+  const key = wikiStoreKey(handle, slug)
+  await enqueue(key, () => updateWiki(key, entry =>
+    entry?.access === 'public' && entry.wiki?.uri === wikiUri ? null : undefined)).done
 }
 
 /** A partial refresh must not replace the rest of a pinned wiki. */
@@ -152,7 +190,8 @@ export async function removeStoredNotes(
   handle: string, slug: string, wikiUri: string,
   hidden: (note: PublicWikiCacheEntry['noteRecords'][number]) => boolean,
 ): Promise<void> {
-  await updateWiki(wikiStoreKey(handle, slug), (entry) => {
+  const key = wikiStoreKey(handle, slug)
+  await enqueue(key, () => updateWiki(key, entry => {
     if (!entry || entry.wiki?.uri !== wikiUri || entry.access !== 'public') return
     const removed = new Set(entry.noteRecords.filter(hidden).map((note) => note.uri))
     if (!removed.size) return
@@ -162,11 +201,12 @@ export async function removeStoredNotes(
       notesWithContent: entry.notesWithContent.filter((note) => !removed.has(note.uri)),
       revisionRecords: entry.revisionRecords.filter((revision) => !removed.has(revision.noteRef)),
     }
-  })
+  })).done
 }
 
 export async function listCached(): Promise<StoredWikiEntry[]> {
   try {
+    await Promise.all([...writes.values()].map(write => write.done))
     const db = await getDb()
     return await db.getAll('wikis')
   } catch {
@@ -175,24 +215,33 @@ export async function listCached(): Promise<StoredWikiEntry[]> {
 }
 
 export function setPinned(handle: string, slug: string, pinned: boolean, wikiUri?: string): Promise<boolean> {
-  return updateWiki(wikiStoreKey(handle, slug), (entry) => {
+  const key = wikiStoreKey(handle, slug)
+  return enqueue(key, () => updateWiki(key, entry => {
     if (!entry || (wikiUri && entry.wiki?.uri !== wikiUri)) return
     return { ...entry, pinned }
-  })
+  })).done
 }
 
 export async function isPinned(handle: string, slug: string, wikiUri?: string): Promise<boolean> {
+  const pending = writes.get(wikiStoreKey(handle, slug))?.pin
+  if (pending) {
+    const result = await pending
+    if (result) return result.pinned && (!wikiUri || result.uri === wikiUri)
+  }
   const entry = await getWiki(handle, slug, Infinity, true)
   return !!entry?.pinned && (!wikiUri || entry.wiki?.uri === wikiUri)
 }
 
 export async function deleteWiki(handle: string, slug: string): Promise<void> {
-  try {
-    const db = await getDb()
-    await db.delete('wikis', wikiStoreKey(handle, slug))
-  } catch {
-    // ignore
-  }
+  const key = wikiStoreKey(handle, slug)
+  await enqueue(key, async () => {
+    try {
+      const db = await getDb()
+      await db.delete('wikis', key)
+    } catch {
+      // The browser may block storage access.
+    }
+  }).done
 }
 
 export async function putMediaBlob(url: string, blob: Blob): Promise<void> {

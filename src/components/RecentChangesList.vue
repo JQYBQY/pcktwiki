@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
-import type { RecentChange } from '@/lib/lichen/recent-changes'
+import type { RecentChangeTeaser } from '@/lib/lichen/recent-changes'
 import { formatDocumentDate } from '@/lib/standardsite/blog'
 
 /** One row per article — listRecentChanges already dedupes and drops typos. */
 defineProps<{
-  changes: RecentChange[]
+  changes: RecentChangeTeaser[]
   ownerHandle: string
   wikiSlug: string
 }>()

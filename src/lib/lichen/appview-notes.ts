@@ -1,4 +1,4 @@
-import { parseAtRecordUri } from '@pocket-app/atproto'
+import { parseAtRecordUri, type RepoReader } from '@pocket-app/atproto'
 import { LICHEN_COLLECTIONS } from '@pocket-app/wiki'
 import { listLichenNoteHeads, readLichenNote, type LichenNoteHead } from '@pocket-app/wiki/discovery'
 import { listNotes, listRecentRevisions, readNoteRecord, readRevisionRecord } from '@/lib/atproto/lichen'
@@ -33,6 +33,10 @@ export async function mergeLichenAppViewNotes(
   revisionRecords: LichenRevisionRecord[],
   knownHeads?: LichenNoteHead[],
   isCurrent: () => boolean = () => true,
+  readers?: {
+    repo: (did: string) => Promise<RepoReader>
+    indexed: typeof readLichenNote
+  },
 ) {
   if (wiki.visibility !== 'public') return { noteRecords, revisionRecords }
   const signal = AbortSignal.timeout(4000)
@@ -49,6 +53,9 @@ export async function mergeLichenAppViewNotes(
     return direct?.latestRevisionUri !== head.latestRevisionUri || direct.damaged.length > 0 ||
       directTitle !== head.title || !statusMatches
   })
+  if (!pending.length && notes.size === noteRecords.length && revisions.size === revisionRecords.length) {
+    return { noteRecords, revisionRecords, content }
+  }
   const results = await runSettledWithConcurrency(pending, 6, async (head) => {
     if (!isCurrent()) return null
     const ref = parseAtRecordUri(head.uri)
@@ -58,9 +65,9 @@ export async function mergeLichenAppViewNotes(
     const directHead = direct?.latestRevisionUri && revisions.get(direct.latestRevisionUri)
     if (directHead && Date.parse(directHead.createdAt) > Date.parse(head.updatedAt)) return null
     const [note, revision, indexed] = await Promise.all([
-      notes.get(head.uri) ?? getRepoReadAgent(ref.did).then((agent) => readNoteRecord(agent, head.uri)),
-      revisions.get(head.latestRevisionUri) ?? getRepoReadAgent(target.did).then((agent) => readRevisionRecord(agent, head.latestRevisionUri)),
-      head.status === 'deleted' ? null : readLichenNote(head.uri, signal),
+      notes.get(head.uri) ?? (readers?.repo ?? getRepoReadAgent)(ref.did).then((agent) => readNoteRecord(agent, head.uri)),
+      revisions.get(head.latestRevisionUri) ?? (readers?.repo ?? getRepoReadAgent)(target.did).then((agent) => readRevisionRecord(agent, head.latestRevisionUri)),
+      head.status === 'deleted' ? null : (readers?.indexed ?? readLichenNote)(head.uri, signal),
     ])
     if (!note || note.wikiRef !== wiki.uri || !revision || revision.noteRef !== note.uri) return null
     if (head.status === 'deleted') {

@@ -26,6 +26,7 @@ export async function listLichenNoteHeads(
   wiki: string,
   signal?: AbortSignal,
   isCurrent: () => boolean = () => true,
+  request = fetchPublicQuery,
 ): Promise<LichenNoteHead[]> {
   const url = new URL('https://lichen.wiki/xrpc/wiki.lichen.listNotes')
   url.searchParams.set('wiki', wiki)
@@ -35,20 +36,21 @@ export async function listLichenNoteHeads(
   const rows: LichenNoteHead[] = []
   do {
     if (!isCurrent()) return []
-    const response = await fetchPublicQuery(url, { signal })
+    const response = await request(url, { signal })
     if (!response.ok) throw new Error(`Lichen note listing failed (${response.status}).`)
     const body = await response.json() as { notes: LichenNoteHead[]; cursor?: string }
     rows.push(...body.notes)
-    if (!body.cursor || seen.has(body.cursor)) return rows
+    if (!body.cursor) return rows
+    if (seen.has(body.cursor)) throw new Error('Lichen repeated a note cursor')
     seen.add(body.cursor)
     url.searchParams.set('cursor', body.cursor)
   } while (true)
 }
 
-export async function readLichenNote(uri: string, signal?: AbortSignal): Promise<LichenNoteHead & { wiki: string; content: string }> {
+export async function readLichenNote(uri: string, signal?: AbortSignal, request = fetchPublicQuery): Promise<LichenNoteHead & { wiki: string; content: string }> {
   const url = new URL('https://lichen.wiki/xrpc/wiki.lichen.getNote')
   url.searchParams.set('uri', uri)
-  const response = await fetchPublicQuery(url, { signal })
+  const response = await request(url, { signal })
   if (!response.ok) throw new Error(`Lichen note lookup failed (${response.status}).`)
   return response.json()
 }

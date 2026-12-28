@@ -1,3 +1,5 @@
+import type { RecentChangeTeaser } from '@/lib/lichen/recent-changes'
+import { takeInitialRead } from '@/lib/atproto/initial-read'
 import * as TID from '@atcute/tid'
 import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, toRaw } from 'vue'
@@ -240,6 +242,7 @@ export const useLichenStore = defineStore('lichen', () => {
    * ensureFullHistory() before reading deep history.
    */
   const fullHistoryLoaded = ref(false)
+  const bulkRecentChanges = ref<RecentChangeTeaser[]>()
   let historyRequest: Promise<void> | undefined
   let refreshRequest: Promise<void> | undefined
   let historyScan: RevisionScan | undefined
@@ -542,6 +545,7 @@ export const useLichenStore = defineStore('lichen', () => {
     notes.value = []
     archivedNotes.value = []
     revisions.value = []
+    bulkRecentChanges.value = undefined
     fullHistoryLoaded.value = false
     historyRequest = refreshRequest = historyScan = undefined
     memberships.value = []
@@ -755,23 +759,24 @@ export const useLichenStore = defineStore('lichen', () => {
         listStandardDocuments(agent, ownerDid).catch(() => [] as StandardSiteDocument[]),
       ])
 
-      const scan: RevisionScan | undefined = includeHistory ? { records: [], seen: new Set() } : undefined
+      let failed = false
+      const reading = () => !failed && isCurrent()
+      const initial = takeInitialRead(agent, ownerDid, wikiSlug, includeHistory, !viewerDid && isOnline(), reading)
+      const scan: RevisionScan | undefined = initial?.scan ?? (includeHistory ? { records: [], seen: new Set() } : undefined)
       // Two full pages plus one distinct note can already justify a second
       // continuation. Verify that against actual replay anchors before reading.
       const expectedUri = `at://${ownerDid}/${COLLECTIONS.wiki}/${wikiSlug}`
-      const knownUris = new Set<string>()
+      const knownUris = initial?.known ?? new Set<string>()
       let ready!: () => void
-      const largeWiki = new Promise<void>((resolve) => { ready = resolve })
-      let failed = false
-      const reading = () => !failed && isCurrent()
+      const largeWiki = initial?.large ?? new Promise<void>((resolve) => { ready = resolve })
       const offline = cacheHit && !isOnline() ? cacheHit : null
       const notesDone = offline
         ? Promise.resolve(offline.noteRecords)
-        : listNotes(agent, ownerDid, isCurrent, (note) => {
+        : (initial?.notes ?? listNotes(agent, ownerDid, isCurrent, (note) => {
           if (note.wikiRef !== expectedUri) return
           knownUris.add(note.uri)
           if (knownUris.size === 201) ready()
-        }).catch((error) => {
+        })).catch((error) => {
           failed = true
           throw error
         })
@@ -787,15 +792,15 @@ export const useLichenStore = defineStore('lichen', () => {
       ] = await Promise.all([
         // Always refresh wiki metadata when online so settings writes (header links,
         // navbar links, header image, theme, visibility) are not stuck behind the browse cache.
-        offline ? offline.wiki : getWikiBySlug(agent, ownerDid, wikiSlug),
+        offline ? offline.wiki : initial?.wiki ?? getWikiBySlug(agent, ownerDid, wikiSlug),
         Promise.race([notesDone, largeWiki]),
         // Newest-first with snapshot anchoring: pages needing full history
         // (page history, merges, rewind) call ensureFullHistory() instead.
         offline
           ? { records: offline.revisionRecords, complete: true, cursor: undefined }
-          : listRecentRevisions(agent, ownerDid, { isCurrent, scan }),
+          : initial?.revisions ?? listRecentRevisions(agent, ownerDid, { isCurrent, scan }),
         viewerDid ? listMemberships(agent, ownerDid).catch(() => []) : [],
-        listPolicies(agent, ownerDid).catch(() => null),
+        initial?.policies ?? listPolicies(agent, ownerDid).catch(() => null),
         viewerDid ? listPageGrants(agent, ownerDid).catch(() => []) : [],
         viewerDid ? listApprovedMedia(agent, ownerDid).catch(() => []) : [],
         viewerDid ? readBlog() : null,
@@ -803,7 +808,7 @@ export const useLichenStore = defineStore('lichen', () => {
 
       const canOverlap = wiki?.visibility === 'public' && wiki.uri === expectedUri &&
         !wiki.redirectSlug && !isWikiTrashed(wiki) && !!policyRecords
-      let listing: ReturnType<typeof publicNoteHeads> | undefined
+      let listing: ReturnType<typeof publicNoteHeads> | undefined = initial && canOverlap ? initial.heads.then(rows => rows ?? []) : undefined
       function continueHistory(target: LichenWikiRecord, pending?: Promise<unknown>) {
         const readHeads = () => listing ??= publicNoteHeads(target.uri, reading)
         return listMissingNoteRevisions(
@@ -817,9 +822,10 @@ export const useLichenStore = defineStore('lichen', () => {
       }
 
       // A failed or cancelled metadata read must never publish a partial wiki.
-      const [noteRecords, early] = await Promise.all([
+      const [noteRecords, early, bulk] = await Promise.all([
         notesDone,
         !initialNotes && canOverlap && revisionResult.cursor ? continueHistory(wiki, notesDone) : undefined,
+        initial?.bulk,
       ])
       if (!isCurrent()) return
 
@@ -848,6 +854,7 @@ export const useLichenStore = defineStore('lichen', () => {
       }
 
       currentWiki.value = wiki
+      bulkRecentChanges.value = bulk?.recentChanges
       unconfirmedPolicyUri = policyRecords ? undefined : wiki.uri
       const policy = policyRecords?.find((item) => item.wikiRef === wiki.uri) ?? null
 
@@ -869,39 +876,62 @@ export const useLichenStore = defineStore('lichen', () => {
         ).filter((note) => note.status !== 'deleted')
         cachedFrom.value = offline.fetchedAt
       } else {
-        const ownNotes = noteRecords.filter((note) => note.wikiRef === wiki.uri)
-        checkForBlog(ownNotes)
-        if (wiki.uri !== expectedUri) {
-          knownUris.clear()
-          for (const note of ownNotes) knownUris.add(note.uri)
-        }
-        const ownRevisions = revisionResult.records.filter((revision) => knownUris.has(revision.noteRef))
-        if (revisionResult.cursor && (wiki.visibility === 'public' ||
-          canReadPrivateWikiNotes(wiki, membershipRecords, viewerDid))) {
-          const older = early ?? await continueHistory(wiki)
+        let filteredNotes: LichenNoteRecord[]
+        let loadedRevisions: LichenRevisionRecord[]
+        if (bulk) {
+          // The gateway supplies exactly one replayed head per article.
+          // Use those bodies directly and keep full history on its live route.
+          filteredNotes = bulk.notes
+          loadedRevisions = bulk.revisions
+          pendingNotes = filteredNotes.map((note, index) => {
+            const revision = loadedRevisions[index]
+            return {
+              ...note,
+              title: revision.title ?? note.title,
+              content: revision.snapshot!,
+              latestRevisionUri: revision.uri,
+              ...(revision.status ? { status: revision.status } : {}),
+            }
+          })
+        } else {
+          const ownNotes = noteRecords.filter((note) => note.wikiRef === wiki.uri)
+          checkForBlog(ownNotes)
+          if (wiki.uri !== expectedUri) {
+            knownUris.clear()
+            for (const note of ownNotes) knownUris.add(note.uri)
+          }
+          const ownRevisions = revisionResult.records.filter((revision) => knownUris.has(revision.noteRef))
+          if (revisionResult.cursor && (wiki.visibility === 'public' ||
+            canReadPrivateWikiNotes(wiki, membershipRecords, viewerDid))) {
+            const older = early ?? await continueHistory(wiki)
+            if (!isCurrent()) return
+            ownRevisions.push(...older)
+          }
+          const heads = listing && await listing
           if (!isCurrent()) return
-          ownRevisions.push(...older)
-        }
-        const heads = listing && await listing
-        if (!isCurrent()) return
-        const view = wiki.visibility === 'private'
-          ? await mergePrivateWikiNotes(wiki, ownNotes, ownRevisions, membershipRecords, viewerDid)
-          : await mergeLichenAppViewNotes(wiki, ownNotes, ownRevisions, heads, isCurrent)
-        if (!isCurrent()) return
-        const filteredNotes = view.noteRecords
-        const noteUris = new Set(filteredNotes.map((note) => note.uri))
-        const byUri = new Map(revisionResult.records.filter((revision) => noteUris.has(revision.noteRef)).map((revision) => [revision.uri, revision]))
-        for (const revision of view.revisionRecords) byUri.set(revision.uri, revision)
-        const loadedRevisions = [...byUri.values()]
-        revisions.value = loadedRevisions
-        // The window covered the whole chain → this load has full history and
-        // ensureFullHistory() is a no-op until the next wiki change.
-        fullHistoryLoaded.value = revisionResult.complete &&
-          loadedRevisions.every((revision) => !revision.parentRevision || byUri.has(revision.parentRevision))
+          const view = wiki.visibility === 'private'
+            ? await mergePrivateWikiNotes(wiki, ownNotes, ownRevisions, membershipRecords, viewerDid)
+            : await mergeLichenAppViewNotes(wiki, ownNotes, ownRevisions, heads, isCurrent)
+          if (!isCurrent()) return
+          filteredNotes = view.noteRecords
+          const noteUris = new Set(filteredNotes.map((note) => note.uri))
+          const byUri = new Map(revisionResult.records.filter((revision) => noteUris.has(revision.noteRef)).map((revision) => [revision.uri, revision]))
+          for (const revision of view.revisionRecords) byUri.set(revision.uri, revision)
+          loadedRevisions = [...byUri.values()]
+          // The window covered the whole chain → this load has full history and
+          // ensureFullHistory() is a no-op until the next wiki change.
+          fullHistoryLoaded.value = revisionResult.complete &&
+            loadedRevisions.every((revision) => !revision.parentRevision || byUri.has(revision.parentRevision))
 
-        if (!fullHistoryLoaded.value) historyScan = scan
-        const contents = buildNoteContents(loadedRevisions)
-        pendingNotes = attachContentToNotes(filteredNotes, contents)
+          if (!fullHistoryLoaded.value) historyScan = scan
+          const contents = 'content' in view && view.content instanceof Map &&
+            view.revisionRecords.length === loadedRevisions.length &&
+            loadedRevisions.every((rev, i) => rev === view.revisionRecords[i])
+            ? view.content : buildNoteContents(loadedRevisions)
+          pendingNotes = attachContentToNotes(filteredNotes, contents)
+        }
+        const revisionCount = loadedRevisions.length
+        revisions.value = loadedRevisions
         cachedFrom.value = null
 
         if (handle) {
@@ -909,7 +939,7 @@ export const useLichenStore = defineStore('lichen', () => {
           if (!isCurrent()) return
           // Policy is not part of the offline schema. Never expose archived pages
           // by replaying a snapshot without it, or persist a locally edited window.
-          const stable = toRaw(revisions.value) === loadedRevisions && loadedRevisions.length === byUri.size
+          const stable = toRaw(revisions.value) === loadedRevisions && loadedRevisions.length === revisionCount
           if (wiki.visibility !== 'public') void withdrawPublicCopy(handle, wikiSlug, wiki.uri)
           const cacheable = stable && policyRecords && !policy?.archivedSlugs?.length && wiki.visibility === 'public'
           setPublicWikiCache(
@@ -3039,7 +3069,7 @@ export const useLichenStore = defineStore('lichen', () => {
    * suggestions) call this first; it's a no-op when the last load already
    * covered the whole chain.
    */
-  async function ensureFullHistory(agent: Agent | null): Promise<void> {
+  async function ensureFullHistory(agent: Agent | null, onPage?: (rows: LichenRevisionRecord[]) => void): Promise<void> {
     const seq = loadSeq
     // A late window must not replace the complete history after it is applied.
     if (refreshRequest) await refreshRequest
@@ -3054,7 +3084,10 @@ export const useLichenStore = defineStore('lichen', () => {
     historyRequest = (async () => {
       const readAgent = await getReadAgentForRepo(wiki.ownerDid, agent, agent?.accountDid ?? null)
       if (!isCurrent()) return
-      const all = await listRevisions(readAgent, wiki.ownerDid, isCurrent, scan)
+      const preview = !viewer && wiki.visibility === 'public' && onPage
+        ? (rows: LichenRevisionRecord[]) => { if (isCurrent()) onPage(rows) }
+        : undefined
+      const all = await listRevisions(readAgent, wiki.ownerDid, isCurrent, scan, preview)
       if (!isCurrent()) return
       const noteUris = new Set(notes.value.filter((note) => note.wikiRef === wiki.uri).map((note) => note.uri))
       const history = new Map(all.filter((revision) => noteUris.has(revision.noteRef)).map((revision) => [revision.uri, revision]))
@@ -3204,6 +3237,7 @@ export const useLichenStore = defineStore('lichen', () => {
     getHistory,
     ensureFullHistory,
     fullHistoryLoaded,
+    bulkRecentChanges,
     forkCurrentWiki,
     checkForkUpdates,
     acceptForkChange,

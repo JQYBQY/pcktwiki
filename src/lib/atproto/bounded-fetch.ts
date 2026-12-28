@@ -5,7 +5,7 @@ const MAX_JSON_DEPTH = 64
 const TOO_LARGE = 'This AT Protocol server returned too much data in one response.'
 
 /** Bound input before SDK schema validation, keeping binary downloads streaming. */
-export async function checkAtprotoResponse(response: Response): Promise<Response> {
+export async function checkAtprotoResponse(response: Response, countBytes?: (bytes: number) => void): Promise<Response> {
   const mime = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() ?? ''
   if (!response.body || (mime !== 'application/json' && !mime.endsWith('+json'))) return response
 
@@ -23,6 +23,7 @@ export async function checkAtprotoResponse(response: Response): Promise<Response
     for (;;) {
       const { value, done } = await reader.read()
       if (done) break
+      countBytes?.(value.byteLength)
       size += value.byteLength
       if (size > MAX_JSON_BYTES) throw new Error(TOO_LARGE)
       text += decoder.decode(value, { stream: true })
@@ -51,6 +52,9 @@ function checkStructure(root: unknown): void {
   visit(root, 0)
 }
 
-export function boundedAtprotoFetch(fetcher: typeof fetch = (...args) => fetch(...args)): typeof fetch {
-  return async (...args) => checkAtprotoResponse(await fetcher(...args))
+export function boundedAtprotoFetch(
+  fetcher: typeof fetch = (...args) => fetch(...args),
+  countBytes?: (bytes: number) => void,
+): typeof fetch {
+  return async (...args) => checkAtprotoResponse(await fetcher(...args), countBytes)
 }

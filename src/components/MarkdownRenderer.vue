@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { stripBase } from '@/lib/base-url'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { useInternalLinkNavigation } from '@/composables/useInternalLinkNavigation'
 import { useLinkPreview, type LinkPreviewData } from '@/composables/useLinkPreview'
 import LinkPreviewCard from '@/components/LinkPreviewCard.vue'
@@ -9,7 +9,7 @@ import { getCachedPdsUrl } from '@/lib/atproto/handle-cache'
 import { resolvePdsUrl } from '@/lib/atproto/pds'
 import { buildNotePreview } from '@/lib/link-preview'
 import { resolveRedirectTarget } from '@/lib/lichen/content-meta'
-import { renderMarkdown } from '@/lib/markdown'
+import { loadMarkdown, plainParagraph } from '@/lib/reader-markdown'
 import { useLichenStore } from '@/stores/lichen'
 import type { LichenNoteWithContent } from '@/types/lichen'
 
@@ -56,9 +56,20 @@ watch(
   { immediate: true },
 )
 
+const plain = computed(() => plainParagraph(props.source))
+const rich = shallowRef<Awaited<ReturnType<typeof loadMarkdown>>>()
+const failed = ref(false)
+async function load() {
+  if (plain.value || rich.value) return
+  failed.value = false
+  try { rich.value = await loadMarkdown() } catch { failed.value = true }
+}
+watch(plain, load, { immediate: true })
+
 const html = computed(() => {
+  if (plain.value || !rich.value) return ''
   pdsReady.value
-  return renderMarkdown(props.source, {
+  return rich.value(props.source, {
     wikiSlug: props.wikiSlug,
     ownerHandle: props.ownerHandle,
     ownerDid: props.ownerDid,
@@ -302,7 +313,13 @@ onMounted(() => {
 </script>
 
 <template>
+  <div v-if="plain" class="prose markdown-body"><p>{{ source }}</p></div>
+  <div v-else-if="!rich" role="status">
+    <button v-if="failed" type="button" @click="load">Retry loading article formatting</button>
+    <template v-else>Loading formatting…</template>
+  </div>
   <div
+    v-else
     ref="rootEl"
     class="prose markdown-body"
     v-html="html"

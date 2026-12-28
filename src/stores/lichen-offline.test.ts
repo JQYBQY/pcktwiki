@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { getPendingEdits, queueEdit } from '@/lib/offline-queue'
 import { getPublicWikiCache, loadPublicWikiCache, warmPinnedReader, clearPublicWikiCache } from '@/lib/lichen/wiki-cache'
-import { getWiki, isPinned, putWiki, setPinned, type StoredWikiEntry } from '@/lib/offline/wiki-store'
+import { getWiki, isPinned, putWiki, setPinned, withdrawPublicCopy, wikiStoreKey, type StoredWikiEntry } from '@/lib/offline/wiki-store'
 import { useLichenStore } from './lichen'
 
 const rows = vi.hoisted(() => new Map<string, StoredWikiEntry>())
@@ -192,6 +192,37 @@ it.each([false, true])('preserves unrelated edits after a mocked purge with navi
   expect(store.notes[1].content).toBe('Unsaved')
   expect(store.notes[0].latestRevisionUri).toBe(home + (navigate ? '-rev' : '-new'))
   expect(store.revisions.map((revision) => revision.uri)).toContain(other + '-rev')
+})
+
+it('orders a pin and a withdrawal after a pending background snapshot', async () => {
+  await load()
+  const entry = getPublicWikiCache(handle, 'atlas')!
+  const stored = await getWiki(handle, 'atlas')
+  expect(stored?.pinned).toBe(false)
+
+  let commit!: () => void
+  const saving = putWiki(entry, { access: 'public' }, () => new Promise(resolve => {
+    commit = () => {
+      rows.set(wikiStoreKey(handle, 'atlas'), { ...stored!, pinned: false })
+      resolve({ uri: wiki, pinned: false })
+    }
+  }))
+  const pin = setPinned(handle, 'atlas', true, wiki)
+  commit()
+  await saving
+  expect(await pin).toBe(true)
+  expect(await isPinned(handle, 'atlas', wiki)).toBe(true)
+
+  const refreshing = putWiki(entry, { access: 'public' }, () => new Promise(resolve => {
+    commit = () => {
+      rows.set(wikiStoreKey(handle, 'atlas'), { ...stored!, pinned: true })
+      resolve({ uri: wiki, pinned: true })
+    }
+  }))
+  const withdraw = withdrawPublicCopy(handle, 'atlas', wiki)
+  commit()
+  await Promise.all([refreshing, withdraw])
+  expect(await getWiki(handle, 'atlas')).toBeNull()
 })
 
 it('withdraws a public pin when its owner changes visibility', async () => {

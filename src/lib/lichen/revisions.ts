@@ -140,8 +140,22 @@ export function groupRevisionsByNote(revisions: readonly LichenRevisionRecord[])
 export function buildNoteContents(revisions: LichenRevisionRecord[]): Map<string, NoteContentState> {
   const result = new Map<string, NoteContentState>()
 
-  for (const [noteRef, noteRevisions] of groupRevisionsByNote(revisions)) {
-    const ordered = noteRevisions.length === 1 ? noteRevisions : orderRevisions(noteRevisions)
+  const byNote = new Map<string, LichenRevisionRecord | LichenRevisionRecord[]>()
+  for (const revision of revisions) {
+    const existing = byNote.get(revision.noteRef)
+    if (Array.isArray(existing)) existing.push(revision)
+    else byNote.set(revision.noteRef, existing ? [existing, revision] : revision)
+  }
+  for (const [noteRef, records] of byNote) {
+    const only = Array.isArray(records) ? undefined : records
+    if (only && (typeof only.snapshot === 'string' || only.diffFormat === 'full-text')) {
+      result.set(noteRef, {
+        content: normalizeLF(typeof only.snapshot === 'string' ? only.snapshot : only.diff),
+        latestRevisionUri: only.uri, damaged: [], title: only.title, status: only.status,
+      })
+      continue
+    }
+    const ordered = Array.isArray(records) ? orderRevisions(records) : [records]
     const replay = replayChain(ordered, { enforceParentChain: true, headOnly: true })
     result.set(noteRef, {
       content: replay.content,
@@ -200,15 +214,15 @@ export function attachContentToNotes(
 ): LichenNoteWithContent[] {
   return notes.map((note) => {
     const state = contents.get(note.uri)
-    const damagedUris = state?.damaged.map((revision) => revision.uri) ?? []
+    const damage = state?.damaged
     return {
       ...note,
       title: state?.title ?? note.title,
       ...(state?.status ? { status: state.status } : {}),
       content: state?.content ?? '',
       latestRevisionUri: state?.latestRevisionUri ?? null,
-      ...(damagedUris.length > 0
-        ? { damagedRevisions: damagedUris.length, damagedRevisionUris: damagedUris }
+      ...(damage?.length
+        ? { damagedRevisions: damage.length, damagedRevisionUris: damage.map(revision => revision.uri) }
         : {}),
     }
   })

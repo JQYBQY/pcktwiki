@@ -136,11 +136,19 @@ function entrySize(dir) {
   for (const [, file] of html.matchAll(/<link rel="modulepreload"[^>]* href="\/([^"]+)"/g)) {
     initial.add(file)
   }
+  // The route preloader also describes the mandatory dynamic app shell.
+  // Count its JS even when the HTML entry starts a guest lookup first.
+  const shell = html.match(/"shell":(\[[^\]]*\])/)
+  if (shell) {
+    for (const file of JSON.parse(shell[1])) {
+      if (file.endsWith('.js')) initial.add(file)
+    }
+  }
   return [...initial].reduce((size, file) => size + gzipSync(readFileSync(join(dir, file))).length, 0)
 }
 if (existsSync(join(values['current-build'], 'index.html'))) {
   record('Production entry JavaScript', 'gzip bytes', values['baseline-build'] ? entrySize(values['baseline-build']) : null,
-    entrySize(values['current-build']), 'Module entry and its static preloads, gzipped separately')
+    entrySize(values['current-build']), 'Module entry, its static preloads and required app shell, gzipped separately')
 }
 
 mkdirSync(dirname(values.output), { recursive: true })

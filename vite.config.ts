@@ -154,7 +154,7 @@ function siteConfigPlugin(): Plugin {
         return html
           .replaceAll('%SITE_URL%', siteUrl.href)
           .replaceAll('%BASE_URL%', base)
-          .replace('<!-- route-preloads -->', () => routePreloads(bundle, base))
+          .replace('<!-- route-preloads -->', () => routePreloads(bundle, base, siteEnv.VITE_WIKI_BULK === '1'))
       },
     },
   }
@@ -318,16 +318,20 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
+            { name: 'public-sdk', test: /\/src\/lib\/atproto\/public-agent\.ts$/, priority: 25 },
+            { name: 'initial-read', test: /\/src\/lib\/atproto\/initial-read\.ts$/, priority: 30 },
             // Keep the shared app dependencies together before grouping reader helpers.
             { name: 'app-shell', test: /\/src\/main\.ts$/, priority: 20 },
+            // Avoid making directory and discovery pages import the article UI.
             {
-              name: 'reader-tools',
-              includeDependenciesRecursively: false,
-              priority: 12,
-              test: /\/src\/(?:components\/(?:WikiHeaderLinks|WikiEditable|WikiPortalBox|RecentChangesList|RevisionDiff)\.vue|composables\/(?:useMapProgress|useShareMeta|useDeleteWikiArticle|useReaderPrefs)\.ts|lib\/(?:atproto\/wiki-loader|lichen\/(?:recent-changes|visual-diff|public-article|search|featured-wiki-loader|load-public-wiki)|reading|bluesky-prefs|export\/(?:download|bundle-frontmatter)|media\/prepare-image-upload)\.ts)$/,
+              name: 'shared-wiki',
+              priority: 14,
+              test: /\/src\/(?:data\/featured-wikis|lib\/(?:atproto\/wiki-loader|lichen\/(?:load-public-wiki|public-article|featured-wiki-loader|search)|reading|export\/download|notifications|bluesky-prefs|wiki-dock))\.ts$/,
             },
+            { name: 'reader', test: /\/src\/pages\/WikiPage\.vue$/, priority: 10 },
             {
               name: 'wiki-tools',
+              priority: 12,
               test: /\/src\/lib\/(?:lichen\/(?:categories|maintenance|timeline|templates|sidebar-order|map-fog|map-progress|bookmark-sync|member-requests|fork-discovery)|pckt-records)\.ts$/,
             },
           ],
@@ -337,6 +341,7 @@ export default defineConfig({
   },
   define: {
     __PUBLIC_READ__: JSON.stringify(publicReadSchemas),
+    __HANDLE_QUERY__: JSON.stringify({ method: publicReadSchemas.methods.resolveHandle, labelers: publicReadSchemas.labelers }),
     // Read by src/lib/config.ts so the app's OAuth client id is the same string
     // the emitted client-metadata.json advertises.
     __SITE_URL__: JSON.stringify(siteUrl.href),

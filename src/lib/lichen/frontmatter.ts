@@ -75,6 +75,10 @@ function parseListBlock(yaml: string, key: string): string[] | null {
     .filter(Boolean)
 }
 
+export function isDraftArticle(source: string): boolean {
+  return source.startsWith('---') && parseFrontmatter(source).frontmatter.status === 'draft'
+}
+
 export function parseFrontmatter(source: string): {
   frontmatter: NoteFrontmatter
   body: string

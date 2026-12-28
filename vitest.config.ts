@@ -7,6 +7,7 @@ export default defineConfig({
   // deployment URL import cleanly under the test runner.
   define: {
     __PUBLIC_READ__: JSON.stringify(publicReadSchemas),
+    __HANDLE_QUERY__: JSON.stringify({ method: publicReadSchemas.methods.resolveHandle, labelers: publicReadSchemas.labelers }),
     __SITE_URL__: JSON.stringify('https://pckt.wiki/'),
     __OAUTH_REDIRECT_URIS__: JSON.stringify(['https://pckt.wiki/']),
   },

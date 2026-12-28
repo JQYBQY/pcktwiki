@@ -12,6 +12,13 @@ export interface RecentChange {
   removedChars: number
 }
 
+export interface RecentChangeTeaser {
+  note: Pick<LichenNoteWithContent, 'uri' | 'slug' | 'title'>
+  revision: Pick<LichenRevisionRecord, 'createdAt'>
+  action: RecentChange['action']
+  summary: string
+}
+
 export interface RecentChangesOptions {
   /**
    * Include edits that are too small to matter (typos, punctuation). Off by

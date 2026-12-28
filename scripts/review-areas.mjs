@@ -6,7 +6,7 @@ export const reviewAreas = [
   },
   {
     id: 'wiki', name: 'Wiki reading and history', protected: true,
-    paths: ['src/lib/lichen/**', 'src/lib/offline-queue.ts', 'scripts/build-wiki-mirror.mjs', 'scripts/wiki-reader.mjs', 'scripts/wiki-agent.mjs', 'src/stores/lichen*', 'src/components/ForkSyncPanel.vue', 'src/components/WikisLikeThis.vue', 'src/components/WikiNav.vue', 'src/components/WikiPortal.vue', 'src/components/MarkdownRenderer.vue', 'src/pages/WikiPage.vue', 'src/pages/*History*', 'src/pages/MaintenancePage.vue', 'src/pages/SuggestionsPage.vue', 'src/pages/*Changes*', 'src/pages/CategoryPage.vue', 'src/pages/GraphPage.vue', 'src/pages/SearchPage.vue', 'src/pages/TimelinePage.vue', 'src/pages/WikiVersionsPage.vue', 'src/composables/useWikiRoute.ts'],
+    paths: ['src/lib/lichen/**', 'src/lib/reader-markdown*', 'src/composables/useWikiRoute.ts', 'src/lib/offline-queue.ts', 'src/lib/offline/wiki-store.ts', 'src/lib/offline/wiki-write.worker.ts', 'scripts/build-wiki-mirror.mjs', 'scripts/wiki-bulk-server.mjs', 'scripts/wiki-reader.mjs', 'scripts/wiki-agent.mjs', 'src/stores/lichen*', 'src/components/ForkSyncPanel.vue', 'src/components/WikisLikeThis.vue', 'src/components/WikiNav.vue', 'src/components/WikiPortal.vue', 'src/components/RecentChangesList.vue', 'src/components/MarkdownRenderer.vue', 'src/pages/WikiPage.vue', 'src/pages/*History*', 'src/pages/MaintenancePage.vue', 'src/pages/SuggestionsPage.vue', 'src/pages/*Changes*', 'src/pages/CategoryPage.vue', 'src/pages/GraphPage.vue', 'src/pages/SearchPage.vue', 'src/pages/TimelinePage.vue', 'src/pages/WikiVersionsPage.vue', 'src/composables/useWikiRoute.ts'],
     verify: 'Public and unlisted wikis, revision chains, redirects, and history',
   },
   {
@@ -41,7 +41,7 @@ export const reviewAreas = [
   },
   {
     id: 'shell', name: 'Navigation and themes',
-    paths: ['src/App.vue', 'src/main.ts', 'src/router/**', 'src/components/AppHeader.vue', 'src/components/HeaderProfileMenu.vue', 'src/components/landing/**', 'src/components/settings/DockButtonsSettings.vue', 'src/assets/**', 'src/pages/LearnPage.vue', 'src/composables/use*Keyboard*.ts', 'src/composables/useMediaQuery.ts', 'src/lib/keyboard-*.ts', 'src/styles/**', 'src/lib/theme.ts', 'src/pages/LandingPage.vue', 'src/pages/DashboardPage.vue', 'src/pages/HandlePathRedirect.vue'],
+    paths: ['src/App.vue', 'src/main.ts', 'src/boot.ts', 'src/router/**', 'src/components/AppHeader.vue', 'src/components/HeaderProfileMenu.vue', 'src/components/landing/**', 'src/components/settings/DockButtonsSettings.vue', 'src/assets/**', 'src/pages/LearnPage.vue', 'src/composables/use*Keyboard*.ts', 'src/composables/useMediaQuery.ts', 'src/lib/keyboard-*.ts', 'src/styles/**', 'src/lib/theme.ts', 'src/pages/LandingPage.vue', 'src/pages/DashboardPage.vue', 'src/pages/HandlePathRedirect.vue'],
     verify: 'Saved URLs, keyboard navigation, visual themes, and deep links',
   },
   {

@@ -1,6 +1,6 @@
 import type { Agent } from '@atproto/api'
 import * as TID from '@atcute/tid'
-import { parseAtRecordUri, repoRecords, type RepoReader } from '@pocket-app/atproto'
+import { parseAtRecordUri, repoRecordPages, type RepoReader } from '@pocket-app/atproto'
 import { blobRefToJson } from '@/lib/atproto/blobs'
 import { COLLECTIONS } from '@/lib/lichen/collections'
 import { createDiff } from '@/lib/lichen/diff'
@@ -159,11 +159,16 @@ export async function listRecords<T>(
   did: string,
   collection: string,
   map: (uri: string, cid: string, rkey: string, value: RecordValue) => T,
-  options?: Parameters<typeof repoRecords>[4],
+  options?: Parameters<typeof repoRecordPages>[4],
+  onPage?: (rows: T[]) => void,
 ): Promise<T[]> {
   const items: T[] = []
-  for await (const record of repoRecords(agent, did, collection, 100, { ...options, requireComplete: true })) {
-    items.push(map(record.uri, record.cid ?? '', record.uri.split('/').pop() ?? '', record.value as RecordValue))
+  for await (const page of repoRecordPages(agent, did, collection, 100, { ...options, requireComplete: true })) {
+    const start = items.length
+    for (const record of page) {
+      items.push(map(record.uri, record.cid ?? '', record.uri.slice(record.uri.lastIndexOf('/') + 1), record.value as RecordValue))
+    }
+    onPage?.(items.slice(start))
   }
 
   return items
@@ -179,6 +184,7 @@ export async function getWikiBySlug(
   agent: RepoReader,
   did: string,
   slug: string,
+  requirePublic = false,
 ): Promise<LichenWikiRecord | null> {
   try {
     const response = await agent.com.atproto.repo.getRecord({
@@ -187,6 +193,7 @@ export async function getWikiBySlug(
       rkey: slug,
     })
     const value = response.data.value as RecordValue
+    if (requirePublic && value.visibility !== 'public') return null
     return mapWikiRecordFields(response.data.uri, response.data.cid ?? '', slug, did, value)
   } catch {
     return null
@@ -239,11 +246,12 @@ export interface RevisionScan {
 
 export async function listRevisions(
   agent: RepoReader, did: string, isCurrent?: () => boolean, scan?: RevisionScan,
+  onPage?: (rows: LichenRevisionRecord[]) => void,
 ): Promise<LichenRevisionRecord[]> {
   const resume = scan?.cursor ? { cursor: scan.cursor, seen: scan.seen } : undefined
   const [older, snapshots] = await Promise.all([
     scan?.complete ? [] : listRecords(agent, did, COLLECTIONS.noteRevision,
-      (uri, cid, _rkey, value) => mapRevision(uri, cid, value), { isCurrent, resume }),
+      (uri, cid, _rkey, value) => mapRevision(uri, cid, value), { isCurrent, resume }, onPage),
     listRecords(agent, did, COLLECTIONS.noteSnapshot, (_uri, _cid, _rkey, value) => value, { isCurrent }).catch(() => []),
   ])
   const revisions = scan && (resume || scan.complete) ? [...scan.records.map((record) => ({ ...record })), ...older] : older

@@ -45,7 +45,7 @@ export interface RepoRecord {
   value: unknown
 }
 
-export async function* repoRecords(
+export async function* repoRecordPages(
   agent: RepoReader,
   did: string,
   collection: string,
@@ -56,13 +56,13 @@ export async function* repoRecords(
     isCurrent?: () => boolean
     resume?: { cursor: string; seen: ReadonlySet<string> }
   } = {},
-): AsyncGenerator<RepoRecord> {
+): AsyncGenerator<RepoRecord[]> {
   let cursor = options.resume?.cursor
   const seen = new Set(options.resume?.seen)
   for (let page = 0; page < (options.maxPages ?? Infinity); page++) {
     if (options.isCurrent && !options.isCurrent()) throw new DOMException('Read cancelled', 'AbortError')
     const { data } = await agent.com.atproto.repo.listRecords({ repo: did, collection, limit, cursor })
-    yield* data.records
+    yield data.records
     cursor = data.cursor
     if (!cursor) return
     if (seen.has(cursor)) {
@@ -71,6 +71,10 @@ export async function* repoRecords(
     }
     seen.add(cursor)
   }
+}
+
+export async function* repoRecords(...args: Parameters<typeof repoRecordPages>): AsyncGenerator<RepoRecord> {
+  for await (const page of repoRecordPages(...args)) yield* page
 }
 
 export function httpsUrl(value: unknown): string | null {

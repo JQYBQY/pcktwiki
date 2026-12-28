@@ -21,7 +21,7 @@ export function offlineAssets(files: Set<string>): Plugin {
         if (chunk.isEntry || chunk.fileName.startsWith('assets/app-shell-') ||
           /^assets\/(?:modulepreload-polyfill|rolldown-runtime)-/.test(chunk.fileName) ||
           chunk.moduleIds.some(id =>
-            /\/src\/(?:main\.ts|lib\/atproto\/public-agent\.ts|pages\/(?:Wiki|History|Edit|CreateWiki|DraftWiki|Library|Landing|Settings|Maintenance|Search|Category|Graph|Map|Timeline|RecentChanges)Page\.vue|components\/(?:CommandPalette|OfflineBanner|ReadingShelf|WikiEditor|WikiMarkdownEditor|HeaderProfileMenu|WikiEditFontSelect|WikiHeaderImageEditor|WikiThemeRegionOverlay)\.vue)$/.test(id) ||
+            /\/src\/(?:main\.ts|lib\/(?:markdown|article-text)\.ts|lib\/atproto\/public-agent\.ts|pages\/(?:Wiki|History|Edit|CreateWiki|DraftWiki|Library|Landing|Settings|Maintenance|Search|Category|Graph|Map|Timeline|RecentChanges)Page\.vue|components\/(?:CommandPalette|OfflineBanner|ReadingShelf|WikiEditor|WikiMarkdownEditor|HeaderProfileMenu|WikiEditFontSelect|WikiHeaderImageEditor|WikiThemeRegionOverlay)\.vue)$/.test(id) ||
             /\/@atproto\/(?:api|oauth-client-browser)\/dist\/index\.js$/.test(id))) add(chunk.fileName)
       }
     },

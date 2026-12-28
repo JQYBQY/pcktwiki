@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { publicPath, recordVisit, shelfFor } from '@/lib/reading'
 import { canShareArticle } from '@/lib/lichen/public-article'
-import { articleText } from '@/lib/article-text'
+import { loadMarkdown, plainParagraph } from '@/lib/reader-markdown'
 import type { LichenNoteWithContent } from '@/types/lichen'
 
 const RelatedArticles = defineAsyncComponent(() => import('./RelatedArticles.vue'))
@@ -23,6 +23,14 @@ const list = ref(saved.value?.list ?? 'Read later')
 const status = ref('')
 const compare = ref<HTMLDialogElement>()
 const comparing = ref(false)
+const articleText = ref<typeof import('@/lib/article-text').articleText>()
+async function openComparison() {
+  try {
+    articleText.value = (await import('@/lib/article-text')).articleText
+    comparing.value = true
+    compare.value?.showModal()
+  } catch { status.value = 'Could not load comparison. Try again.' }
+}
 const second = ref('')
 const explore = ref(false)
 const embed = computed(() => {
@@ -51,11 +59,16 @@ function remember() {
     item.articleOffset = article && y > 0 ? -article.getBoundingClientRect().top : undefined
   })
 }
-onMounted(() => {
+let disposed = false
+onMounted(async () => {
   const prior = shelf.value.recent.find(r => r.path === path)
   if (shelf.value.paused) return
+  storage.update(s => recordVisit(s, { ...entry(), y: prior?.y || 0 }))
+  window.addEventListener('pagehide', remember)
   if (route.query.resume === '1' && !route.hash && prior?.y) {
     // The toolbar and fork list above the article can change height.
+    if (!plainParagraph(props.note.content)) await loadMarkdown().catch(() => {})
+    if (disposed) return
     frame = requestAnimationFrame(() => {
       const article = document.querySelector('article.page-content')
       const y = article && typeof prior.articleOffset === 'number' && Number.isFinite(prior.articleOffset)
@@ -64,10 +77,9 @@ onMounted(() => {
       window.scrollTo(0, y)
     })
   }
-  storage.update(s => recordVisit(s, { ...entry(), y: prior?.y || 0 }))
-  window.addEventListener('pagehide', remember)
 })
 onBeforeUnmount(() => {
+  disposed = true
   cancelAnimationFrame(frame)
   if (!shelf.value.paused) remember()
   window.removeEventListener('pagehide', remember)
@@ -85,7 +97,7 @@ onBeforeUnmount(() => {
       <span role="status">{{ status }}</span>
     </form>
     <RouterLink to="/library">View reading lists and history</RouterLink>
-    <button class="btn btn-sm" @click="comparing = true; compare?.showModal()">Read side by side</button>
+    <button class="btn btn-sm" @click="openComparison">Read side by side</button>
     <details>
       <summary>Embed this article</summary>
       <textarea aria-label="Embed code" rows="4" readonly :value="embed" @focus="($event.target as HTMLTextAreaElement).select()" />
@@ -96,7 +108,7 @@ onBeforeUnmount(() => {
         <option value="">Choose another article</option>
         <option v-for="n in candidates" :key="n.uri" :value="n.uri">{{ n.title }}</option>
       </select>
-      <div v-if="comparing" class="columns">
+      <div v-if="comparing && articleText" class="columns">
         <section v-for="item in [note, other]" :key="item?.uri" tabindex="0">
           <template v-if="item"><h2>{{ item.title }}</h2><div v-html="articleText(item.content)" /></template>
           <p v-else>Choose a published article to compare its text.</p>

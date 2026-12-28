@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { LichenNoteWithContent, LichenHeaderLink } from '@/types/lichen'
 import type { StandardSiteDocument, StandardSitePublication } from '@/types/lichen'
+import { loadMarkdown } from '@/lib/reader-markdown'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import TableOfContents from '@/components/TableOfContents.vue'
 import BlogListEmbed from '@/components/BlogListEmbed.vue'
@@ -56,8 +57,12 @@ const emit = defineEmits<{
 }>()
 
 // On a direct visit the router runs before the async article has headings.
-onMounted(() => {
+onMounted(async () => {
   if (!location.hash) return
+  const url = location.href
+  await loadMarkdown().catch(() => {})
+  await nextTick()
+  if (location.href !== url) return
   const target = document.getElementById(location.hash.slice(1))
   if (!target?.matches('article.page-content :is(h2,h3)')) return
   window.scrollTo({ top: window.scrollY + target.getBoundingClientRect().top - 80 })

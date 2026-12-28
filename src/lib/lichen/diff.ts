@@ -30,5 +30,5 @@ export function tryApplyDiff(text: string, patchText: string): string | null {
 }
 
 export function normalizeLF(text: string): string {
-  return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  return text.replace(/\r\n?/g, '\n')
 }

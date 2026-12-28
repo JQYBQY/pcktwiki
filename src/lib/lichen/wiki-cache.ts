@@ -10,6 +10,8 @@ import {
   deleteWiki as deleteStoredWiki,
   type StoredWikiEntry,
   type WikiAccess,
+  type WikiPinState,
+  type WikiWriteOptions,
 } from '@/lib/offline/wiki-store'
 import type {
   LichenNoteRecord,
@@ -60,17 +62,19 @@ function readStorage(key: string): PublicWikiCacheEntry | null {
   }
 }
 
-function writeStorage(key: string, entry: PublicWikiCacheEntry): void {
+function writeStorage(key: string, entry: PublicWikiCacheEntry) {
   try {
     // Serialize the plain record arrays without wrapping each row in a Vue proxy.
-    sessionStorage.setItem(storageKey(key), JSON.stringify({
+    const serialized = JSON.stringify({
       ...entry,
       noteRecords: toRaw(entry.noteRecords),
       revisionRecords: toRaw(entry.revisionRecords),
       notesWithContent: toRaw(entry.notesWithContent),
-    }))
+    })
+    try { sessionStorage.setItem(storageKey(key), serialized) } catch { /* Quota or storage policy. */ }
+    return serialized
   } catch {
-    // sessionStorage full or unavailable
+    // Entry could not be serialized.
   }
 }
 
@@ -145,12 +149,48 @@ export function withoutArchived(
 
 export function setPublicWikiCache(
   entry: PublicWikiCacheEntry,
-  options?: { pinned?: boolean; access?: WikiAccess; pdsUrl?: string | null },
+  options?: WikiWriteOptions,
 ): void {
   const key = publicWikiCacheKey(entry.handle, entry.slug)
   memory.set(key, entry)
-  writeStorage(key, entry)
-  void putWiki(entry, options)
+  let serialized = writeStorage(key, entry)
+  // Reuse the exact serialized snapshot. The worker parses and writes the
+  // existing IndexedDB format without cloning its full object graph here.
+  const backgroundSave = options?.access === 'public' && serialized && serialized.length >= 1024 * 1024 &&
+    typeof Worker !== 'undefined' && navigator.onLine
+    ? () => {
+      const snapshot = serialized!
+      serialized = undefined
+      return writeLargePublicCopy(snapshot, options)
+    }
+    : undefined
+  void putWiki(entry, options, backgroundSave)
+}
+
+function writeLargePublicCopy(serialized: string, options: WikiWriteOptions) {
+  const worker = new Worker(new URL('../offline/wiki-write.worker.ts', import.meta.url), { type: 'module' })
+  try {
+    worker.postMessage({ serialized, options })
+    return awaitWorkerWrite(worker)
+  } catch (error) {
+    worker.terminate()
+    throw error
+  }
+}
+
+function awaitWorkerWrite(worker: Worker) {
+  return new Promise<WikiPinState | null>((resolve, reject) => {
+    function fail() {
+      worker.terminate()
+      reject(new Error('Could not save the offline snapshot'))
+    }
+    worker.onmessage = ({ data }: MessageEvent<WikiPinState | null>) => {
+      worker.terminate()
+      resolve(data)
+    }
+    worker.onerror = event => { event.preventDefault(); fail() }
+    worker.onmessageerror = fail
+  })
 }
 
 export function clearPublicWikiCache(handle: string, slug: string): void {
