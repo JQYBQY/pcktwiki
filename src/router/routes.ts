@@ -1,5 +1,4 @@
 import type { RouteRecordRaw } from 'vue-router'
-import LandingPage from '@/pages/LandingPage.vue'
 
 type Page = NonNullable<RouteRecordRaw['component']>
 
@@ -12,7 +11,7 @@ function wikiPage(path: string, name: string, component: Page, requiresAuth = fa
 }
 
 const appRoutes: RouteRecordRaw[] = [
-  page('/', 'home', LandingPage),
+  page('/', 'home', () => import('@/pages/LandingPage.vue')),
   page('/learn', 'learn', () => import('@/pages/LearnPage.vue')),
   { ...page('/wikis', 'browse-wikis', () => import('@/pages/BrowseWikisPage.vue')), alias: '/explore' },
   page('/repos', 'tangled-repos', () => import('@/pages/TangledReposPage.vue')),

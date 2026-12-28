@@ -4,7 +4,7 @@
       <header class="how-header">
         <h2 id="how-title" class="how-title">How it works</h2>
         <p class="how-lead">
-          pckt.wiki stores wikis as Lichen records in your PDS — the same format used by
+          Published wikis live in your account and use the same format as
           <a href="https://lichen.wiki" target="_blank" rel="noopener noreferrer">lichen.wiki</a>.
         </p>
       </header>
@@ -15,8 +15,7 @@
           <div>
             <h3>Sign in with your handle</h3>
             <p>
-              Use any AT Protocol account — Bluesky, a self-hosted PDS, or a custom domain handle.
-              OAuth keeps your credentials secure.
+              Use your Bluesky or other AT Protocol handle. You can also start locally and sign in later.
             </p>
           </div>
         </li>
@@ -36,7 +35,7 @@
             <h3>Write &amp; link articles</h3>
             <p>
               Use wikilinks like <code>[[article-slug]]</code>, categories, infoboxes, and revision
-              history. Every edit is stored as a diff in your repo.
+              history. You can compare versions and see what changed.
             </p>
           </div>
         </li>

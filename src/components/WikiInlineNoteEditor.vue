@@ -132,7 +132,10 @@ async function maybePostToBluesky(
 }
 
 async function publish(): Promise<boolean> {
-  if (!editorRef.value || deleting.value || publishing.value) return false
+  if (!editorRef.value || deleting.value || publishing.value || editorRef.value.uploading) return false
+  const editor = editorRef.value
+  const submittedBody = body.value
+  const submittedTitle = title.value
   if (!auth.agent) {
     error.value = 'Sign in to save this page'
     return false
@@ -154,11 +157,12 @@ async function publish(): Promise<boolean> {
         message.value || 'Initial revision',
         editorRef.value?.getContentBlobs(),
       )
-      const stagedLinks = editorRef.value?.getSubheaderLinks() ?? []
+      editor.markDraftSaved(submittedTitle, submittedBody)
+      const stagedLinks = editor.getSubheaderLinks()
       if (stagedLinks.length) {
         await lichen.setNoteSubheaderLinks(auth.agent, created, stagedLinks)
       }
-      await maybePostToBluesky('', body.value, created.slug, publishTitle)
+      await maybePostToBluesky('', submittedBody, created.slug, publishTitle)
       closeModal()
       // Always land on the canonical slug — the URL may still be mixed-case,
       // spaced, or otherwise un-normalized from the missing-page link.
@@ -167,7 +171,7 @@ async function publish(): Promise<boolean> {
     } else if (props.note) {
       const previousContent = props.note.content
       if (publishTitle === props.note.title && body.value === previousContent) return true
-      await lichen.queueOrSaveNoteEdit(
+      const result = await lichen.queueOrSaveNoteEdit(
         auth.agent,
         props.note,
         publishTitle,
@@ -177,7 +181,8 @@ async function publish(): Promise<boolean> {
         props.wikiSlug,
         editorRef.value?.getContentBlobs(),
       )
-      await maybePostToBluesky(previousContent, body.value, props.note.slug, publishTitle)
+      editor.markDraftSaved(submittedTitle, submittedBody)
+      if (result === 'saved') await maybePostToBluesky(previousContent, submittedBody, props.note.slug, publishTitle)
     } else {
       throw new Error('Nothing to save')
     }
@@ -269,6 +274,7 @@ async function onEditorPublish() {
       inline
       :immediate-publish="mode === 'create'"
       :hide-cancel="editModeActive"
+      :draft-key="auth.did && lichen.currentWiki ? [auth.did, lichen.currentWiki.uri, noteSlug].join('/') : null"
       :model-value="body"
       :title="title"
       :edit-summary="message"

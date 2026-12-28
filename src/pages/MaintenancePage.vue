@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 import { normalizeHandle } from '@/lib/config'
 import { computeMaintenanceReport, type DuplicateSlug as DuplicateSlugGroup } from '@/lib/lichen/maintenance'
+import WikiOwnership from '@/components/WikiOwnership.vue'
 import { canEdit } from '@/lib/lichen/collections'
 import type { LichenNoteWithContent } from '@/types/lichen'
 
@@ -20,6 +21,20 @@ const canEditWiki = computed(() => canEdit(lichen.access))
 const report = computed(() =>
   computeMaintenanceReport(lichen.notes, wikiSlug.value),
 )
+
+const damaged = computed(() => lichen.notes.filter((note) => note.damagedRevisions))
+const healthChecks = computed(() => [
+  { id: 'duplicates', label: 'Duplicate addresses', count: report.value.duplicates.length },
+  { id: 'damage', label: 'Incomplete text', count: damaged.value.length },
+  { id: 'wanted', label: 'Missing pages', count: report.value.wanted.length },
+  { id: 'orphans', label: 'No incoming links', count: report.value.orphans.length },
+  { id: 'drafts', label: 'Drafts', count: report.value.drafts.length },
+  { id: 'stubs', label: 'Stubs', count: report.value.stubs.length },
+])
+
+function review(id: string) {
+  document.getElementById(id)?.focus()
+}
 
 /** rkey is the only thing that tells two same-slug records apart. */
 function rkeyOf(uri: string): string {
@@ -196,7 +211,11 @@ async function load() {
   })
   if (!did) return
   // This page reads deep history, which page views load newest-first.
-  await lichen.ensureFullHistory(auth.agent)
+  try {
+    await lichen.ensureFullHistory(auth.agent)
+  } catch {
+    // The dashboard labels incomplete history and keeps the loaded notes available.
+  }
 }
 
 onMounted(load)
@@ -209,10 +228,36 @@ watch(() => route.fullPath, load)
       <header>
         <RouterLink :to="`/@${handle}/${wikiSlug}`" class="muted">← Wiki home</RouterLink>
         <h1>Maintenance</h1>
-        <p class="muted">Wanted pages, stubs, drafts, and orphan notes.</p>
       </header>
 
-      <section v-if="report.duplicates.length" class="card section">
+      <p v-if="lichen.loading" role="status">Checking wiki health…</p>
+      <p v-else-if="lichen.error" role="alert">{{ lichen.error }}</p>
+      <template v-else-if="lichen.currentWiki && lichen.currentWiki.slug === wikiSlug && lichen.ownerHandle === handle && lichen.access !== 'none'">
+      <section class="card section">
+        <h2>Wiki health · {{ lichen.notes.length }} pages</h2>
+        <p v-if="!lichen.fullHistoryLoaded" class="muted" role="status">
+          Showing available pages. History is incomplete. Reconnect and refresh to check all edits.
+        </p>
+        <div class="health-grid">
+          <button v-for="check in healthChecks" :key="check.id" type="button"
+            :disabled="!check.count" @click="review(check.id)">
+            <strong>{{ check.count }}</strong> {{ check.label }}
+          </button>
+        </div>
+      </section>
+      <WikiOwnership :wiki="lichen.currentWiki" :handle="handle" :last-synced-at="lichen.lastSyncedAt" />
+      <section v-if="damaged.length" id="damage" tabindex="-1" class="card section">
+        <h2>Incomplete text</h2>
+        <p>Some edits could not be applied. Check the history before saving over a page.</p>
+        <ul class="list">
+          <li v-for="note in damaged" :key="note.uri">
+            <RouterLink :to="{ name: 'note-history', params: { handle, wikiSlug, noteSlug: note.slug } }">
+              {{ note.title || note.slug }}
+            </RouterLink>
+          </li>
+        </ul>
+      </section>
+      <section v-if="report.duplicates.length" id="duplicates" tabindex="-1" class="card section">
         <h2>Duplicate slugs ({{ report.duplicates.length }})</h2>
         <p class="muted">
           Several records share one address. Only the first is reachable — the rest are
@@ -386,7 +431,7 @@ watch(() => route.fullPath, load)
         <p v-if="migrateError" class="error-text">{{ migrateError }}</p>
       </section>
 
-      <section class="card section">
+      <section id="wanted" tabindex="-1" class="card section">
         <h2>Wanted pages ({{ report.wanted.length }})</h2>
         <ul v-if="report.wanted.length" class="list">
           <li v-for="item in report.wanted" :key="item.slug">
@@ -407,7 +452,7 @@ watch(() => route.fullPath, load)
         <p v-else class="muted">No red links — nice.</p>
       </section>
 
-      <section class="card section">
+      <section id="stubs" tabindex="-1" class="card section">
         <h2>Stubs ({{ report.stubs.length }})</h2>
         <ul v-if="report.stubs.length" class="list">
           <li v-for="note in report.stubs" :key="note.uri">
@@ -417,7 +462,7 @@ watch(() => route.fullPath, load)
         <p v-else class="muted">No stub notes.</p>
       </section>
 
-      <section class="card section">
+      <section id="drafts" tabindex="-1" class="card section">
         <h2>Drafts ({{ report.drafts.length }})</h2>
         <ul v-if="report.drafts.length" class="list">
           <li v-for="note in report.drafts" :key="note.uri">
@@ -427,7 +472,7 @@ watch(() => route.fullPath, load)
         <p v-else class="muted">No draft notes.</p>
       </section>
 
-      <section class="card section">
+      <section id="orphans" tabindex="-1" class="card section">
         <h2>Orphan notes ({{ report.orphans.length }})</h2>
         <p class="muted">Notes with no inbound wikilinks (excluding home/talk/branches).</p>
         <ul v-if="report.orphans.length" class="list">
@@ -437,11 +482,31 @@ watch(() => route.fullPath, load)
         </ul>
         <p v-else class="muted">No orphans.</p>
       </section>
+      </template>
     </div>
   </div>
 </template>
 
 <style scoped>
+.health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.5rem;
+}
+.health-grid button {
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--pckt-border);
+  border-radius: 0.5rem;
+  padding: 0.625rem;
+}
+.health-grid button:not(:disabled) { cursor: pointer; }
+.health-grid button:not(:disabled):hover { border-color: currentColor; }
+.health-grid button:disabled { opacity: 0.65; }
+.health-grid strong { display: block; font-size: 1.25rem; }
+.section[tabindex] { scroll-margin-top: 6rem; }
 .maintenance-page {
   padding: 2rem 1.25rem 4rem;
 }

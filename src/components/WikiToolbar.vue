@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { warmEditor } from '@/lib/editor/preload'
 import { appUrl } from '@/lib/base-url'
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
@@ -294,6 +295,8 @@ defineExpose({
         type="button"
         class="btn btn-ghost btn-sm"
         title="Edit this page"
+        @pointerenter="warmEditor"
+        @focus="warmEditor"
         @click="enterEditMode"
       >
         Edit

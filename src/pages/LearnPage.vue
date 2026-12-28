@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
+import LandingHowItWorksSection from '@/components/landing/LandingHowItWorksSection.vue'
+import LandingFeaturesSection from '@/components/landing/LandingFeaturesSection.vue'
+import LandingAboutSection from '@/components/landing/LandingAboutSection.vue'
+import LandingExploreSection from '@/components/landing/LandingExploreSection.vue'
 import { useGuestFeed } from '@/composables/useGuestFeed'
 import { GUEST_FEED_TOPICS } from '@/data/guest-feed'
 import TopicDiscoveryGrid from '@/components/guest-feed/TopicDiscoveryGrid.vue'
@@ -11,11 +15,17 @@ import DeferredGuestFeedNetwork from '@/components/guest-feed/DeferredGuestFeedN
 import NetworkBusyNotice from '@/components/NetworkBusyNotice.vue'
 import { useAuthStore } from '@/stores/auth'
 
+const route = useRoute()
+const guideOpen = ref(false)
+watch(() => route.hash, (hash) => {
+  if (hash === '#guide') guideOpen.value = true
+}, { immediate: true })
+
 const auth = useAuthStore()
 const feed = useGuestFeed()
 
 onMounted(() => {
-  void feed.load()
+  void feed.load().catch(() => { /* The feed displays its own retry notice. */ })
 })
 
 const items = computed(() => feed.filteredItems())
@@ -30,10 +40,21 @@ const { wikiCounts, totalWikiCount } = feed
         <RouterLink to="/" class="learn-back muted">← Home</RouterLink>
         <h1 class="learn-title">Learn on pckt.wiki</h1>
         <p class="learn-lead">
-          Live wiki updates from communities across the AT Protocol network. Pick a topic, browse
-          wikis on different PDS hosts, and follow cross-wiki connections.
+          Learn how to build a wiki or explore recent articles from the community.
         </p>
       </header>
+
+      <div id="guide" data-kb-section>
+        <button
+          type="button" class="btn btn-secondary" aria-controls="guide-content" :aria-expanded="guideOpen"
+          @click="guideOpen = !guideOpen"
+        >{{ guideOpen ? 'Close guide' : 'How pckt.wiki works' }}</button>
+        <div id="guide-content" :hidden="!guideOpen">
+          <LandingHowItWorksSection />
+          <LandingFeaturesSection />
+          <LandingAboutSection />
+        </div>
+      </div>
 
       <div data-kb-section aria-label="Topics">
         <TopicDiscoveryGrid
@@ -104,7 +125,7 @@ const { wikiCounts, totalWikiCount } = feed
         <DeferredGuestFeedNetwork>
           <template #default="{ loading: networkLoading }">
             <aside class="learn-panel card">
-              <h2 class="learn-panel-title">Related across PDS</h2>
+              <h2 class="learn-panel-title">Connected wikis</h2>
               <p class="learn-panel-lead muted">
                 <RouterLink to="/faq">What do the badges mean?</RouterLink>
               </p>
@@ -116,13 +137,14 @@ const { wikiCounts, totalWikiCount } = feed
       </div>
 
       <section class="learn-curate card" data-kb-section aria-label="Curate feed">
-        <h2>Curate this feed</h2>
+        <h2>How are these wikis chosen?</h2>
         <p class="muted">
-          Guest-feed wikis and cross-wiki relationships are configured in
-          <code>src/data/guest-feed.ts</code>.
+          The team selects public wikis for each topic. The feed shows recent edits from those wikis.
+          <RouterLink to="/wikis?tab=collections">See the collections</RouterLink>
         </p>
       </section>
     </div>
+    <LandingExploreSection />
   </div>
 </template>
 

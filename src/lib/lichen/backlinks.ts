@@ -9,24 +9,28 @@ export interface Backlink {
   wikiSlug: string
 }
 
+const index = new WeakMap<LichenNoteWithContent,
+  Pick<LichenNoteWithContent, 'uri' | 'slug' | 'title' | 'content'> & { wikiSlug: string; links: Backlink[] }>()
+
 export function computeBacklinks(
   notes: LichenNoteWithContent[],
   wikiSlug: string,
 ): Backlink[] {
   const backlinks: Backlink[] = []
-
   for (const note of notes) {
-    const targets = extractWikilinks(note.content, wikiSlug)
-    for (const target of targets) {
-      const targetWikiSlug = target.wikiSlug ?? wikiSlug
-      backlinks.push({
-        sourceNoteUri: note.uri,
-        sourceSlug: note.slug,
-        sourceTitle: note.title,
-        targetNoteSlug: target.noteSlug || 'home',
-        wikiSlug: targetWikiSlug,
-      })
+    const { uri, slug, title, content } = note
+    const prior = index.get(note)
+    if (prior && prior.wikiSlug === wikiSlug && prior.content === content && prior.uri === uri &&
+      prior.slug === slug && prior.title === title) {
+      for (const link of prior.links) backlinks.push(link)
+      continue
     }
+    const links = extractWikilinks(content, wikiSlug).map(target => ({
+      sourceNoteUri: uri, sourceSlug: slug, sourceTitle: title,
+      targetNoteSlug: target.noteSlug || 'home', wikiSlug: target.wikiSlug ?? wikiSlug,
+    }))
+    index.set(note, { wikiSlug, uri, slug, title, content, links })
+    for (const link of links) backlinks.push(link)
   }
 
   return backlinks

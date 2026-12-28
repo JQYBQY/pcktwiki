@@ -51,6 +51,14 @@ const orderedNotes = computed(() =>
   orderNotesForSidebar(props.notes, effectiveOrder.value),
 )
 
+// Limit layout and reactive updates to visible or newly active groups.
+const groups = computed(() => {
+  const result = []
+  const notes = orderedNotes.value
+  for (let i = 0; i < notes.length; i += 50) result.push(notes.slice(i, i + 50))
+  return result
+})
+
 const hiddenNotes = computed(() =>
   hiddenNotesForSidebar(props.notes, effectiveOrder.value),
 )
@@ -94,6 +102,7 @@ function beginDraft() {
 function discardDraft() {
   draftOrder.value = null
   draftNavTitles.value = null
+  orderStatus.value = ''
 }
 
 function displayLabel(note: LichenNoteWithContent): string {
@@ -160,7 +169,10 @@ function ensureDraft(): string[] {
   return draftOrder.value ?? []
 }
 
+const orderStatus = ref('')
+
 function onReorder(fromIndex: number, toIndex: number) {
+  if (!reorderable.value || editMode.saving.value) return
   const current = ensureDraft()
   if (
     fromIndex < 0 ||
@@ -174,7 +186,16 @@ function onReorder(fromIndex: number, toIndex: number) {
   const next = [...current]
   const [moved] = next.splice(fromIndex, 1)
   next.splice(toIndex, 0, moved)
+  const note = orderedNotes.value[fromIndex]
   draftOrder.value = next
+  orderStatus.value = `${displayLabel(note)} moved to position ${toIndex + 1} of ${next.length}.`
+}
+
+async function moveWithKeyboard(event: KeyboardEvent, index: number, step: number) {
+  const handle = event.currentTarget as HTMLButtonElement
+  onReorder(index, index + step)
+  await nextTick()
+  handle.focus()
 }
 
 function removeFromSidebar(slug: string) {
@@ -217,8 +238,10 @@ watch(
   () => {
     if (editMode.active.value && props.canManage && draftOrder.value === null) {
       beginDraft()
+      editMode.registerCommit(COMMIT_ID, commitSidebarOrder)
     }
     if (!editMode.active.value || !props.canManage) {
+      discardDraft()
       editMode.unregisterCommit(COMMIT_ID)
     }
     void refreshDragHandles()
@@ -267,19 +290,22 @@ onUnmounted(() => {
         @keydown.enter="!reorderable && $event.stopPropagation()"
       >
         <template v-if="!reorderable">
-          <a
-            v-for="note in orderedNotes"
-            :key="note.uri"
-            :href="routeHref(`${basePath}/${note.slug}`)"
-            class="wiki-nav-link"
-            :class="{
-              active: note.slug === activeSlug,
-              'router-link-active router-link-exact-active': note.slug === routeSlug,
-            }"
-            :aria-current="note.slug === routeSlug ? 'page' : undefined"
-          >
-            {{ noteNavLabel(note) }}
-          </a>
+          <div v-for="(group, i) in groups" :key="i" class="page-group"
+            v-memo="[group, basePath, group.some(n => n.slug === activeSlug) && activeSlug, group.some(n => n.slug === routeSlug) && routeSlug]">
+            <a
+              v-for="note in group"
+              :key="note.uri"
+              :href="routeHref(`${basePath}/${note.slug}`)"
+              class="wiki-nav-link"
+              :class="{
+                active: note.slug === activeSlug,
+                'router-link-active router-link-exact-active': note.slug === routeSlug,
+              }"
+              :aria-current="note.slug === routeSlug ? 'page' : undefined"
+            >
+              {{ noteNavLabel(note) }}
+            </a>
+          </div>
         </template>
         <template v-else>
           <div
@@ -292,7 +318,10 @@ onUnmounted(() => {
               type="button"
               class="wiki-editor-block-handle wiki-nav-handle"
               :aria-label="`Drag to reorder ${displayLabel(note)}`"
-              title="Drag to reorder"
+              title="Drag or press Up and Down to reorder"
+              aria-keyshortcuts="ArrowUp ArrowDown"
+              @keydown.up.stop.prevent="moveWithKeyboard($event, index, -1)"
+              @keydown.down.stop.prevent="moveWithKeyboard($event, index, 1)"
             >
               <svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true">
                 <circle cx="2" cy="2" r="1.5" fill="currentColor" />
@@ -329,7 +358,8 @@ onUnmounted(() => {
           No pages in the sidebar.
         </p>
         <p v-if="reorderable && orderedNotes.length" class="wiki-nav-hint muted">
-          Edit a label to rename it in the sidebar. Leave blank to use the page title.
+          Drag a handle or focus it and press ↑ or ↓. Clear a label to use the page title.
+          <span role="status">{{ orderStatus }}</span>
         </p>
       </div>
 
@@ -408,6 +438,18 @@ onUnmounted(() => {
   flex-direction: column;
   padding: 0.35rem;
   gap: 0.15rem;
+}
+
+.page-group {
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
+  flex-shrink: 0;
+}
+
+.page-group:not(:first-child) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 122rem;
 }
 
 .wiki-nav-row {

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Annotation, Compartment, EditorState, type Extension } from '@codemirror/state'
-import { EditorView, placeholder as placeholderExtension } from '@codemirror/view'
+import { history, historyKeymap } from '@codemirror/commands'
+import { markdown } from '@codemirror/lang-markdown'
+import { EditorView, keymap, placeholder as placeholderExtension } from '@codemirror/view'
 import { silkdown } from '@silkdown/core'
 import '@silkdown/core/theme.css'
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
@@ -21,6 +23,7 @@ const props = withDefaults(
     minHeight?: string
     blockDrag?: boolean
     pickMode?: boolean
+    source?: boolean
     extensions?: Extension[]
     /** Wiki owner DID — rewrites `blob:cid` image srcs for live preview. */
     ownerDid?: string
@@ -43,32 +46,37 @@ const emit = defineEmits<{
 const hostRef = ref<HTMLDivElement | null>(null)
 const viewRef = shallowRef<EditorView | null>(null)
 const silkdownCompartment = new Compartment()
-const imageCompartment = new Compartment()
 const extensionsCompartment = new Compartment()
 const editableCompartment = new Compartment()
 
-function silkdownExtension(ownerDid: string | undefined) {
-  return silkdown({ urlPolicy: createWikiUrlPolicy(ownerDid || undefined) })
+// Reconfigure decorations on the same EditorView. Both modes share the
+// CodeMirror history field, document, selection, toolbar and paste handlers.
+function presentation(ownerDid?: string): Extension {
+  if (props.source) {
+    return [
+      markdown({ addKeymap: false }), history(), keymap.of(historyKeymap),
+      EditorView.lineWrapping, EditorState.allowMultipleSelections.of(true),
+    ]
+  }
+  return [
+    silkdown({ urlPolicy: createWikiUrlPolicy(ownerDid || undefined) }),
+    imageAlignExtension(ownerDid || undefined),
+    wikiLinkExtension(), wikiSyntaxTheme,
+    infoboxExtension(ownerDid || undefined), infoboxTheme,
+    youtubeExtension(), youtubeTheme,
+    ...(props.blockDrag ? blockDragExtension(ownerDid || undefined) : []),
+  ]
 }
 
 function buildExtensions(
   extra: Extension[] = [],
-  enableBlockDrag = false,
   pickMode = false,
   ownerDid = '',
 ) {
   return [
     editableCompartment.of(EditorView.editable.of(!pickMode)),
-    silkdownCompartment.of(silkdownExtension(ownerDid)),
-    imageCompartment.of(imageAlignExtension(ownerDid || undefined)),
+    silkdownCompartment.of(presentation(ownerDid)),
     ...(props.placeholder ? [placeholderExtension(props.placeholder)] : []),
-    wikiLinkExtension(),
-    wikiSyntaxTheme,
-    infoboxExtension(ownerDid || undefined),
-    infoboxTheme,
-    youtubeExtension(),
-    youtubeTheme,
-    ...(enableBlockDrag ? blockDragExtension(ownerDid || undefined) : []),
     EditorView.updateListener.of((update) => {
       if (!update.docChanged) return
       if (update.transactions.some((tr) => tr.annotation(PROP_SYNC))) return
@@ -107,12 +115,11 @@ function buildExtensions(
 
 function reconfigureSilkdown(ownerDid: string | undefined) {
   viewRef.value?.dispatch({
-    effects: [
-      silkdownCompartment.reconfigure(silkdownExtension(ownerDid)),
-      imageCompartment.reconfigure(imageAlignExtension(ownerDid)),
-    ],
+    effects: silkdownCompartment.reconfigure(presentation(ownerDid)),
   })
 }
+
+watch(() => props.source, () => reconfigureSilkdown(props.ownerDid))
 
 onMounted(() => {
   const host = hostRef.value
@@ -123,7 +130,6 @@ onMounted(() => {
       doc: props.modelValue,
       extensions: buildExtensions(
         props.extensions,
-        props.blockDrag,
         props.pickMode,
         props.ownerDid,
       ),
@@ -189,8 +195,8 @@ watch(
       return
     }
     void resolvePdsUrl(ownerDid)
-      .then(() => reconfigureSilkdown(ownerDid))
-      .catch(() => reconfigureSilkdown(ownerDid))
+      .then(() => reconfigureSilkdown(props.ownerDid))
+      .catch(() => reconfigureSilkdown(props.ownerDid))
   },
 )
 

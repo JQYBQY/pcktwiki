@@ -170,3 +170,17 @@ export function viewingCachedCopy(entry: PublicWikiCacheEntry | null): boolean {
   if (!entry) return false
   return Date.now() - entry.fetchedAt > BROWSE_CACHE_TTL_MS || !navigator.onLine
 }
+
+// Race IndexedDB against normal cold-route setup, without making either the
+// network or the UI wait for a slow database. The loader still checks the DID.
+export async function warmPinnedReader(handle: string, slug: string, identity: Promise<string>) {
+  const key = publicWikiCacheKey(handle, slug)
+  if (memory.has(key) || getPublicWikiCache(handle, slug)) return
+  const [stored, did] = await Promise.all([getStoredWiki(handle, slug), identity])
+  if (memory.has(key) || !stored?.pinned || stored.sessionOnly || stored.access !== 'public' ||
+    stored.handle !== handle || stored.slug !== slug || stored.did !== did ||
+    stored.wiki?.visibility !== 'public' || stored.wiki.ownerDid !== did || stored.wiki.slug !== slug ||
+    stored.wiki.uri !== 'at://' + did + '/wiki.lichen.wiki/' + slug ||
+    stored.wiki.deletedAt || stored.wiki.redirectSlug) return
+  memory.set(key, stored)
+}

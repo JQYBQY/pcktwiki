@@ -1,3 +1,4 @@
+import { noteIndex } from './note-index'
 import { wikilinkBodies } from '@/lib/lichen/wikilink-scan'
 
 /**
@@ -63,12 +64,15 @@ export function extractRelations(
   return edges
 }
 
+const indexedRelations = noteIndex(note => extractRelations(note.content, note.slug))
+
 export function collectWikiRelations(
   notes: { slug: string; content: string }[],
 ): RelationEdge[] {
   const edges: RelationEdge[] = []
   for (const note of notes) {
-    if (note.content.includes(REL_PREFIX)) edges.push(...extractRelations(note.content, note.slug))
+    if (!note.content.includes(REL_PREFIX)) continue
+    for (const edge of indexedRelations(note)) edges.push(edge)
   }
   return edges
 }

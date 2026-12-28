@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
+import ReadingShelf from '@/components/ReadingShelf.vue'
 import WikiLibraryCard from '@/components/WikiLibraryCard.vue'
 import { useWikiLibrary, type LibraryItemType } from '@/composables/useWikiLibrary'
 import { useAuthStore } from '@/stores/auth'
@@ -62,6 +63,7 @@ function sectionTitle(type: LibraryItemType): string {
           <RouterLink to="/feed" class="btn btn-ghost">Activity feed</RouterLink>
         </div>
       </header>
+      <ReadingShelf />
 
       <div v-if="loading" class="muted">Loading library…</div>
 

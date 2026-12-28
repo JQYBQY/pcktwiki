@@ -61,6 +61,8 @@ function close() {
 
         <h3 class="kb-help-subtitle">Global</h3>
         <dl class="kb-help-list">
+          <dt><kbd>Ctrl / ⌘ K</kbd></dt>
+          <dd>Commands · insert a link while editing</dd>
           <dt><kbd>/</kbd></dt>
           <dd>Focus search</dd>
           <dt><kbd>U</kbd> / <kbd>Backspace</kbd></dt>

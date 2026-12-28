@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { warmEditor } from '@/lib/editor/preload'
 import { assetUrl } from '@/lib/base-url'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
@@ -496,6 +497,7 @@ function onBrandMenuClick(event: Event, toggle: (event: Event) => void) {
               v-if="canUseEditMode"
               type="button"
               class="btn btn-sm header-edit-mode-btn"
+              @pointerenter="warmEditor" @focus="warmEditor"
               :class="editModeActive ? 'btn-primary' : 'btn-ghost'"
               :aria-pressed="editModeActive"
               :disabled="editSaving || themeModeActive"

@@ -1,6 +1,6 @@
 import * as TID from '@atcute/tid'
 import { defineStore } from 'pinia'
-import { computed, ref, toRaw } from 'vue'
+import { computed, ref, shallowReactive, toRaw } from 'vue'
 import type { Agent } from '@atproto/api'
 import type { RepoReader } from '@pocket-app/atproto'
 import {
@@ -231,6 +231,7 @@ export const useLichenStore = defineStore('lichen', () => {
   const forkChecking = ref(false)
   const forking = ref(false)
   const forkProgress = ref<ForkProgress | null>(null)
+  const lastSyncedAt = ref<number | null>(null)
   const cachedFrom = ref<number | null>(null)
   let loadSeq = 0
   /**
@@ -365,13 +366,15 @@ export const useLichenStore = defineStore('lichen', () => {
 
   // Share one set of reactive subscriptions across the read-only sidebar,
   // graph, search and backlink passes. Editors still use the live notes.
-  const readerNotes = computed(() => notes.value.map((note) => ({
-    ...toRaw(note),
-    slug: note.slug,
-    title: note.title,
-    navTitle: note.navTitle,
-    content: note.content,
-  })))
+  const readerNotes = computed(() => notes.value.map(note => {
+    // Track edits once. A new list invalidates consumers while the stable
+    // underlying records let the indexes reuse unchanged entries.
+    void note.slug
+    void note.title
+    void note.navTitle
+    void note.content
+    return toRaw(note)
+  }))
 
   const allLinks = computed(() =>
     currentWiki.value ? computeBacklinks(readerNotes.value, currentWiki.value.slug) : [],
@@ -527,6 +530,9 @@ export const useLichenStore = defineStore('lichen', () => {
 
   function clearWikiView(): void {
     stopFirehose()
+    lastSyncedAt.value = null
+    offlineIssues.clear()
+    lastSync.value = null
     activeWikiScope.value = null
     wikiRedirectSlug.value = null
     currentWiki.value = null
@@ -964,6 +970,7 @@ export const useLichenStore = defineStore('lichen', () => {
       }
 
       activeWikiScope.value = scope
+      if (!offline) lastSyncedAt.value = Date.now()
       forkChanges.value = []
       refreshForkInfo()
       void rehydrateForkInfo()
@@ -1126,9 +1133,12 @@ export const useLichenStore = defineStore('lichen', () => {
     content = '',
     message = 'Initial revision',
     blobs?: Array<Record<string, unknown>>,
+    options?: { createOnly: true },
   ): Promise<LichenNoteWithContent> {
     if (!currentWiki.value) throw new Error('No wiki selected')
     assertCanEdit()
+    const destination = currentWiki.value.uri
+    const duplicate = 'This page already exists. Open it to make changes.'
     const normalized = normalizeArticleSlug(slug)
     if (!normalized || (!isValidSlug(normalized) && !normalized.includes(':'))) {
       throw new Error('Invalid article slug')
@@ -1136,6 +1146,7 @@ export const useLichenStore = defineStore('lichen', () => {
 
     const existing = notes.value.find((note) => note.slug === normalized)
     if (existing) {
+      if (options?.createOnly) throw new Error(duplicate)
       await saveNoteEdit(
         agent,
         existing,
@@ -1156,6 +1167,7 @@ export const useLichenStore = defineStore('lichen', () => {
     // Either way the result is a second record on the same slug, which strands
     // the first. Serialise per slug, then confirm against the repo.
     const pending = creatingBySlug.get(normalized)
+    if (pending && options?.createOnly) throw new Error(duplicate)
     if (pending) return pending
 
     const create = (async () => {
@@ -1165,11 +1177,15 @@ export const useLichenStore = defineStore('lichen', () => {
         listNotes(repoDid === ownerDid ? agent : await getReadAgentForRepo(ownerDid), ownerDid),
         repoDid === ownerDid ? Promise.resolve([]) : listNotes(agent, repoDid),
       ])
+      if (options?.createOnly && (currentWiki.value?.uri !== destination || currentViewerDid.value !== agent.accountDid)) {
+        throw new Error('The active wiki changed. Reopen the original wiki and try again.')
+      }
       const remote = [...ownerNotes, ...ownNotes]
       const alreadyThere = remote.find(
         (note) => note.slug === normalized && note.wikiRef === currentWiki.value?.uri,
       )
       if (alreadyThere) {
+        if (options?.createOnly) throw new Error(duplicate)
         const known = notes.value.find((note) => note.uri === alreadyThere.uri)
         const target: LichenNoteWithContent =
           known ?? { ...alreadyThere, content: '', latestRevisionUri: null }
@@ -1210,6 +1226,7 @@ export const useLichenStore = defineStore('lichen', () => {
     blobs?: Array<Record<string, unknown>>,
   ): Promise<LichenNoteWithContent> {
     if (!currentWiki.value) throw new Error('No wiki selected')
+    const destination = currentWiki.value.uri
     const repoDid = agent.assertDid
     const note = await writeNoteRecord(
       agent,
@@ -1239,6 +1256,7 @@ export const useLichenStore = defineStore('lichen', () => {
       content,
       latestRevisionUri: revision.uri,
     }
+    if (currentWiki.value?.uri !== destination) return withContent
     // Replace the array so every computed/watcher depending on `notes` refreshes.
     notes.value = [...toRaw(notes.value), withContent]
     revisions.value = [...toRaw(revisions.value), revision]
@@ -2822,7 +2840,28 @@ export const useLichenStore = defineStore('lichen', () => {
     return true
   }
 
-  const syncingOfflineWikis = new Set<string>()
+  const syncingOfflineWikis = shallowReactive(new Set<string>())
+  const offlineIssues = shallowReactive(new Map<string, 'conflict' | 'failed' | 'missing'>())
+  const lastSync = ref<{ wiki: string; count: number } | null>(null)
+  const syncingOffline = computed(() => syncingOfflineWikis.has(currentWiki.value?.uri ?? ''))
+
+  function pendingForOwner(viewer?: string | null) {
+    const wiki = currentWiki.value
+    if (!viewer || !wiki || wiki.ownerDid !== viewer || currentViewerDid.value !== viewer || !activeWikiScope.value) return []
+    return readQueue().filter(edit => matchesWiki(edit, wiki) && (
+      edit.wikiUri === wiki.uri || notes.value.some(note => note.uri === edit.noteUri && note.wikiRef === wiki.uri)
+    ))
+  }
+
+  /** Optimistic note.content can already contain the queued body. */
+  function confirmedText(noteUri: string, viewer?: string | null): string | null {
+    const wiki = currentWiki.value
+    if (!viewer || !wiki || wiki.ownerDid !== viewer || currentViewerDid.value !== viewer) return null
+    const note = notes.value.find(note => note.uri === noteUri && note.wikiRef === wiki.uri)
+    if (!note || !note.latestRevisionUri) return null
+    const head = replayNote(note.uri, revisions.value, { enforceParentChain: true, headOnly: true })
+    return head.latestRevisionUri === note.latestRevisionUri && !head.damaged.length ? head.content : null
+  }
 
   async function processOfflineQueue(agent: Agent): Promise<number> {
     const seq = loadSeq
@@ -2833,6 +2872,10 @@ export const useLichenStore = defineStore('lichen', () => {
     if (!ids.length) return 0
     if (syncingOfflineWikis.has(wiki.uri)) return 0
     syncingOfflineWikis.add(wiki.uri)
+    lastSync.value = null
+    const report = (id: string, issue: 'conflict' | 'failed' | 'missing') => {
+      if (currentWiki.value?.uri === wiki.uri && currentViewerDid.value === agent.accountDid) offlineIssues.set(id, issue)
+    }
     let synced = 0
     const blocked = new Set<string>()
     try {
@@ -2852,8 +2895,14 @@ export const useLichenStore = defineStore('lichen', () => {
         if (!edit || !matchesWiki(edit, wiki)) continue
         if (currentWiki.value?.uri !== wiki.uri || currentViewerDid.value !== agent.accountDid) break
         const note = notes.value.find((item) => item.uri === edit.noteUri && item.wikiRef === wiki.uri)
-        if (!note || blocked.has(edit.noteUri)) continue
+        if (blocked.has(edit.noteUri)) continue
+        offlineIssues.delete(id)
+        if (!note) {
+          report(id, 'missing')
+          continue
+        }
         if (firehoseUnsub.value?.hasPending(edit.noteUri)) {
+          report(id, 'conflict')
           blocked.add(edit.noteUri)
           continue
         }
@@ -2863,6 +2912,7 @@ export const useLichenStore = defineStore('lichen', () => {
         const attempted = edit.uploadKey && 'at://' + wiki.ownerDid + '/wiki.lichen.noteRevision/' + edit.uploadKey
         if (head.latestRevisionUri !== attempted &&
           (head.latestRevisionUri !== note.latestRevisionUri || head.latestRevisionUri !== edit.latestRevisionUri)) {
+          report(id, 'conflict')
           blocked.add(edit.noteUri)
           continue
         }
@@ -2872,6 +2922,7 @@ export const useLichenStore = defineStore('lichen', () => {
               currentViewerDid.value !== agent.accountDid || note.latestRevisionUri !== head.latestRevisionUri ||
               !notes.value.includes(note) || (edit.uploadKey && (firehoseUnsub.value?.hasPending(edit.noteUri) ||
                 replayNote(note.uri, revisions.value, { enforceParentChain: true, headOnly: true }).latestRevisionUri !== edit.latestRevisionUri))) {
+              report(id, 'conflict')
               blocked.add(edit.noteUri)
               continue
             }
@@ -2885,11 +2936,15 @@ export const useLichenStore = defineStore('lichen', () => {
           completePendingEdit(edit, sent)
           synced += 1
         } catch {
+          report(id, 'failed')
           // Do not upload a later edit ahead of its failed predecessor.
           blocked.add(edit.noteUri)
         }
       }
-      if (synced && currentWiki.value?.uri === wiki.uri) persistCurrentWikiContentCache()
+      if (synced && currentWiki.value?.uri === wiki.uri && currentViewerDid.value === agent.accountDid) {
+        lastSync.value = { wiki: wiki.uri, count: synced }
+        persistCurrentWikiContentCache()
+      }
       return synced
     } finally {
       syncingOfflineWikis.delete(wiki.uri)
@@ -3082,6 +3137,7 @@ export const useLichenStore = defineStore('lichen', () => {
     forking,
     forkProgress,
     cachedFrom,
+    lastSyncedAt,
     loadOwnerWikis,
     prepareWikiLookup,
     loadWiki,
@@ -3137,11 +3193,17 @@ export const useLichenStore = defineStore('lichen', () => {
     createBlogStub,
     createAllBlogStubs,
     processOfflineQueue,
+    pendingForOwner,
+    confirmedText,
+    syncingOffline,
+    offlineIssues,
+    lastSync,
     queueOrSaveNoteEdit,
     getWantedCount,
     getBacklinksFor,
     getHistory,
     ensureFullHistory,
+    fullHistoryLoaded,
     forkCurrentWiki,
     checkForkUpdates,
     acceptForkChange,

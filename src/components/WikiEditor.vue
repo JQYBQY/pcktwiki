@@ -9,6 +9,8 @@ import WikiHeaderLinks from '@/components/WikiHeaderLinks.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
+import { slugifyHeading } from '@/lib/lichen/wikilinks'
+import { isValidSlug } from '@/lib/atproto/lichen'
 import { useEditorDraft } from '@/composables/useEditorDraft'
 import {
   clearSessionBlobPreviews,
@@ -137,6 +139,23 @@ const publishButtonRef = ref<HTMLElement | null>(null)
 const summaryPopoverRef = ref<HTMLElement | null>(null)
 const summaryInputRef = ref<HTMLInputElement | null>(null)
 const summaryOpen = ref(false)
+const sourceMode = ref(false)
+const focused = ref(false)
+const linkedPage = ref<{ slug: string; title: string } | null>(null)
+const linkedBody = ref('')
+// Recover the side draft on the *source* article, even if its link was undone
+// or another author has since published a page at that target.
+const linkedDraftKey = computed(() => auth.did && auth.did === lichen.currentWiki?.ownerDid && props.noteSlug
+  ? ['linked', auth.did, lichen.currentWiki.uri, props.noteSlug].join('/') : null)
+const linkedTitle = computed({
+  get: () => linkedBody.value ? linkedPage.value?.title ?? '' : '',
+  set: (title: string) => { linkedPage.value = { title, slug: slugifyHeading(title) } },
+})
+const { draftState: linkedState, sync: startLinkedDraft, restore: restoreLinkedDraft, markSaved: markLinkedSaved } =
+  useEditorDraft(linkedDraftKey, linkedTitle, linkedBody)
+const creatingLink = ref(false)
+const linkMessage = ref('')
+const uploadResult = ref('')
 const baseline = ref(props.modelValue)
 const historyTick = ref(0)
 const active = ref<Set<EditorActionId>>(new Set())
@@ -163,7 +182,7 @@ const contentRef = computed({
   set: (value: string) => emit('update:modelValue', value),
 })
 const draftKeyRef = computed(() => props.draftKey ?? null)
-const { recovered, sync, restore, dismiss, markSaved } = useEditorDraft(
+const { draftState, recovered, sync, restore, dismiss, markSaved } = useEditorDraft(
   draftKeyRef,
   titleRef,
   contentRef,
@@ -195,7 +214,33 @@ const articleSlug = computed(() =>
  * action wherever it appears.
  */
 const publishLabel = computed(() => (props.publishing ? 'Saving…' : 'Save'))
-const canSave = computed(() => props.canPublish && !props.publishing && !props.deleting)
+const canSave = computed(() => props.canPublish && !props.publishing && !props.deleting && !uploading.value && !creatingLink.value && !linkedBody.value)
+const saveStatus = computed(() => {
+  if (props.publishing) return 'Saving…'
+  if (draftState.value === 'failed') return 'Local save failed. Keep this tab open.'
+  if (draftState.value === 'local') return 'Saved on this device'
+  if (draftState.value === 'saving') return 'Saving locally…'
+  return dirty.value ? 'Unsaved changes' : 'No new changes'
+})
+
+function acknowledge(title: string, content: string) {
+  baseline.value = content
+  titleBaseline.value = title
+  markSaved(title, content)
+}
+
+function onEscape(event: KeyboardEvent) {
+  if (!focused.value || event.defaultPrevented) return
+  event.preventDefault()
+  event.stopPropagation()
+  focused.value = false
+}
+
+function toggleSource() {
+  closeSuggestions()
+  sourceMode.value = !sourceMode.value
+  void nextTick(() => getView()?.focus())
+}
 /** Inline edits ask for a summary first; create / immediatePublish skip that step. */
 const barPublishLabel = computed(() =>
   props.publishing || !props.inline || props.immediatePublish ? publishLabel.value : 'Save…',
@@ -340,6 +385,35 @@ function pickSuggestion(item: SuggestCandidate) {
   closeSuggestions()
   historyTick.value += 1
   refreshActive()
+  if (item.isNew && context.mode === 'note' && auth.did && auth.did === lichen.currentWiki?.ownerDid &&
+      !linkedBody.value && !/[#|:@/]/.test(item.value)) {
+    const slug = slugifyHeading(item.value)
+    if (isValidSlug(slug) && slug !== props.noteSlug && !lichen.getNoteBySlug(slug)) {
+      linkMessage.value = ''
+      linkedPage.value = { slug, title: item.value }
+    }
+  }
+}
+
+async function createLinkedPage() {
+  const page = linkedPage.value
+  if (!page || !auth.agent || !auth.did || auth.did !== lichen.currentWiki?.ownerDid || creatingLink.value ||
+      !linkedBody.value.trim() || !page.title.trim()) return
+  const key = linkedDraftKey.value
+  creatingLink.value = true
+  try {
+    await lichen.createNoteWithSlug(auth.agent, page.slug, page.title, linkedBody.value,
+      'Created from a wiki link', undefined, { createOnly: true })
+    if (key !== linkedDraftKey.value) return
+    linkedBody.value = ''
+    markLinkedSaved(linkedTitle.value, '')
+    linkedPage.value = null
+    linkMessage.value = 'Created ' + page.title + '. Save this article to keep the link.'
+  } catch (error) {
+    linkMessage.value = error instanceof Error ? error.message : 'Could not create this page.'
+  } finally {
+    creatingLink.value = false
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -375,7 +449,7 @@ interface UploadOptions {
 }
 
 async function uploadImages(files: File[], options: UploadOptions = {}) {
-  if (!auth.agent || !files.length) return
+  if (!auth.agent || !files.length || uploading.value || props.publishing) return
   if (!uploadsAllowed.value) {
     alertImagePolicy()
     return
@@ -387,7 +461,12 @@ async function uploadImages(files: File[], options: UploadOptions = {}) {
   if (!images.length) return
 
   const asGallery = !!options.asGallery && images.length > 1
+  const agent = auth.agent
+  const slug = props.noteSlug
+  let inserted = 0
+  const valid = () => agent === auth.agent && slug === props.noteSlug && view === getView()
   uploading.value = true
+  uploadResult.value = ''
   uploadError.value = ''
   uploadProgress.value = {
     current: 0,
@@ -408,14 +487,17 @@ async function uploadImages(files: File[], options: UploadOptions = {}) {
       }
       try {
         const { full, thumb, width, height } = await prepareImageUploadPair(file)
-        const uploaded = await uploadBlob(auth.agent, full)
+        if (!valid()) return
+        const uploaded = await uploadBlob(agent, full)
+        if (!valid()) return
         sessionBlobs.set(uploaded.url, uploaded.blob)
         setSessionBlobPreview(uploaded.url, URL.createObjectURL(full))
         sessionPreviewKeys.push(uploaded.url)
 
         let thumbUrl: string | undefined
         if (thumb !== full) {
-          const uploadedThumb = await uploadBlob(auth.agent, thumb)
+          const uploadedThumb = await uploadBlob(agent, thumb)
+          if (!valid()) return
           sessionBlobs.set(uploadedThumb.url, uploadedThumb.blob)
           setSessionBlobPreview(uploadedThumb.url, URL.createObjectURL(thumb))
           sessionPreviewKeys.push(uploadedThumb.url)
@@ -445,13 +527,15 @@ async function uploadImages(files: File[], options: UploadOptions = {}) {
             title: title ?? undefined,
           })
         }
+        inserted++
       } catch (err) {
         uploadError.value =
           err instanceof Error ? err.message : 'Failed to upload image'
       }
     }
 
-    if (galleryParts.length >= 2) {
+    if (!valid()) return
+    if (galleryParts.length) {
       // Insert the whole run as one block so the gallery renders immediately.
       const target = options.atStart ? 0 : view.state.selection.main.to
       const before = view.state.doc.sliceString(0, target)
@@ -467,6 +551,7 @@ async function uploadImages(files: File[], options: UploadOptions = {}) {
     }
     emit('update:modelValue', view.state.doc.toString())
     historyTick.value += 1
+    if (inserted) uploadResult.value = inserted + (inserted === 1 ? ' image inserted' : ' images inserted') + '. Save to attach.'
   } finally {
     uploading.value = false
     uploadProgress.value = null
@@ -496,7 +581,8 @@ function getSubheaderLinks(): LichenHeaderLink[] {
 }
 
 defineExpose({
-  markDraftSaved: markSaved,
+  uploading,
+  markDraftSaved: acknowledge,
   shouldPostToBluesky,
   getSessionBlobs,
   getContentBlobs,
@@ -697,8 +783,6 @@ async function onPublish() {
     }
   }
 
-  baseline.value = props.modelValue
-  titleBaseline.value = props.title
   summaryOpen.value = false
   emit('publish')
 }
@@ -890,30 +974,17 @@ const editorExtensions = computed<Extension[]>(() => [
 ])
 
 watch(
-  () => props.modelValue,
-  (value, oldValue) => {
-    if (value === baseline.value) return
-    const wasDirty = oldValue !== baseline.value
-    if (!wasDirty) baseline.value = value
-  },
-)
-
-watch(
-  [() => props.noteSlug, draftKeyRef],
+  [() => props.noteSlug, draftKeyRef, linkedDraftKey],
   () => {
     baseline.value = props.modelValue
     titleBaseline.value = props.title
+    linkedPage.value = null
+    linkedBody.value = ''
+    startLinkedDraft('')
+    restoreLinkedDraft()
+    linkMessage.value = ''
+    uploadResult.value = ''
     sync(props.modelValue)
-  },
-)
-
-watch(
-  () => props.publishing,
-  (now, before) => {
-    if (before && !now) {
-      baseline.value = props.modelValue
-      titleBaseline.value = props.title
-    }
   },
 )
 
@@ -926,6 +997,8 @@ watch(summaryOpen, (open) => {
 })
 
 onMounted(() => {
+  startLinkedDraft('')
+  restoreLinkedDraft()
   sync(props.modelValue)
   void nextTick(refreshActive)
   // Capture-phase: stop the browser from navigating to a dropped file anywhere
@@ -948,9 +1021,12 @@ onUnmounted(() => {
 <template>
   <div
     class="wiki-editor"
+    @keydown.esc="onEscape"
     :class="{
       card: !inline,
       'wiki-editor--inline': inline,
+      'wiki-editor--focus': focused,
+      'wiki-editor--source': sourceMode,
     }"
   >
     <header class="wiki-editor-bar">
@@ -978,11 +1054,18 @@ onUnmounted(() => {
         <span
           class="wiki-save-state"
           :class="{ 'wiki-save-state-dirty': dirty }"
-          :title="dirty ? 'Unsaved changes' : 'Matches last loaded version'"
+          :title="saveStatus" role="status"
         >
           <span class="wiki-save-dot" aria-hidden="true" />
-          <span class="wiki-save-label">{{ dirty ? 'Unsaved' : 'Saved' }}</span>
+          <span class="wiki-save-label">{{ saveStatus }}</span>
         </span>
+
+        <button type="button" class="btn btn-sm btn-ghost" :aria-pressed="sourceMode" @click="toggleSource">
+          {{ sourceMode ? 'Visual' : 'Markdown' }}
+        </button>
+        <button type="button" class="btn btn-sm btn-ghost" :aria-pressed="focused" @click="focused = !focused">
+          {{ focused ? 'Exit focus' : 'Focus' }}
+        </button>
 
         <label
           v-if="showDraftToggle"
@@ -1171,6 +1254,21 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <details v-if="linkedPage" class="linked-page" :open="!!linkedBody">
+        <summary>Create linked page “{{ linkedPage.title }}” here</summary>
+        <p>This text is separate from your article draft. Publish the new page or clear this field before saving the article.</p>
+        <textarea v-model="linkedBody" class="input" rows="5" aria-label="New linked page Markdown"
+          placeholder="Write this page in Markdown" :disabled="creatingLink" />
+        <p v-if="linkedBody" role="status">
+          {{ linkedState === 'local' ? 'Saved on this device. Reopen this article editor to resume.'
+            : linkedState === 'failed' ? 'Local save failed. Copy your text before leaving.' : 'Saving locally…' }}
+        </p>
+        <button type="button" class="btn btn-primary btn-sm" :disabled="!linkedBody.trim() || creatingLink || publishing" @click="createLinkedPage">
+          {{ creatingLink ? 'Creating…' : 'Publish linked page' }}
+        </button>
+      </details>
+      <p v-if="linkMessage" role="status" class="muted">{{ linkMessage }}</p>
+
       <div class="wiki-editor-tools-shell">
         <WikiEditorTools
           :active="active"
@@ -1217,11 +1315,13 @@ onUnmounted(() => {
             <span class="wiki-editor-upload-status-name">{{ uploadProgress.name }}</span>
           </span>
         </div>
+        <p v-if="uploadResult" role="status" class="muted">{{ uploadResult }}</p>
         <p v-if="uploadError" class="wiki-editor-upload-error" role="alert">{{ uploadError }}</p>
       </div>
 
       <div
         ref="surfaceRef"
+        @pckt-insert-link="!publishing && !deleting && onToolSelect('wikilink')"
         class="wiki-editor-surface"
         :class="{
           'is-file-drag': surfaceDragOver,
@@ -1267,6 +1367,7 @@ onUnmounted(() => {
           :extensions="editorExtensions"
           :owner-did="ownerDidResolved"
           :block-drag="true"
+          :source="sourceMode"
           @update:model-value="onBodyUpdate"
           @ready="onEditorReady"
         />
@@ -1965,10 +2066,6 @@ onUnmounted(() => {
 }
 
 @media (max-width: 768px) {
-  .wiki-save-label {
-    display: none;
-  }
-
   .wiki-editor-bar-actions {
     width: 100%;
     justify-content: space-between;
@@ -1992,4 +2089,23 @@ onUnmounted(() => {
     padding: 0 0 2rem;
   }
 }
+
+.linked-page { margin-block: .75rem; }
+.linked-page summary { cursor: pointer; color: var(--pckt-accent); }
+.linked-page textarea { width: 100%; resize: vertical; margin-block: .5rem; }
+.wiki-editor--source .wiki-editor-silkdown :deep(.cm-content) { font-family: var(--pckt-font-mono); }
+.wiki-editor.wiki-editor--focus {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  padding: 1rem max(1rem, calc((100vw - 54rem) / 2));
+  overflow: auto;
+  background: var(--pckt-bg);
+  overscroll-behavior: contain;
+  border-radius: 0;
+}
+.wiki-editor--focus .wiki-editor-bar { position: sticky; top: 0; }
+.wiki-editor--focus .wiki-editor-crumbs,
+.wiki-editor--focus .wiki-editor-tabs,
+.wiki-editor--focus .wiki-editor-subheader { display: none; }
 </style>

@@ -1,5 +1,11 @@
 import type { LichenNoteWithContent } from '@/types/lichen'
 import { categorySlug, parseNoteCategories } from '@/lib/lichen/content-meta'
+import { noteIndex } from './note-index'
+
+const labels = noteIndex((note: LichenNoteWithContent) => {
+  const { categories, frontmatter } = parseNoteCategories(note.content)
+  return frontmatter.status === 'draft' ? [] : [...categories]
+})
 
 export interface WikiCategory {
   name: string
@@ -11,9 +17,7 @@ export function computeWikiCategories(notes: LichenNoteWithContent[]): WikiCateg
   const counts = new Map<string, number>()
 
   for (const note of notes) {
-    const { categories, frontmatter } = parseNoteCategories(note.content)
-    if (frontmatter.status === 'draft') continue
-    for (const name of categories) {
+    for (const name of labels(note)) {
       counts.set(name, (counts.get(name) ?? 0) + 1)
     }
   }
@@ -27,9 +31,7 @@ export function computeWikiCategories(notes: LichenNoteWithContent[]): WikiCateg
 export function groupNotesByCategory(notes: LichenNoteWithContent[]) {
   const groups = new Map<string, LichenNoteWithContent[]>()
   for (const note of notes) {
-    const parsed = parseNoteCategories(note.content)
-    if (parsed.frontmatter.status === 'draft') continue
-    for (const slug of new Set([...parsed.categories].map(categorySlug))) {
+    for (const slug of new Set(labels(note).map(categorySlug))) {
       const group = groups.get(slug)
       if (group) group.push(note)
       else groups.set(slug, [note])
@@ -43,9 +45,7 @@ export function getNotesInCategory(
   categorySlugValue: string,
 ): LichenNoteWithContent[] {
   return notes.filter((note) => {
-    const parsed = parseNoteCategories(note.content)
-    if (parsed.frontmatter.status === 'draft') return false
-    return [...parsed.categories].some((name) => categorySlug(name) === categorySlugValue)
+    return labels(note).some((name) => categorySlug(name) === categorySlugValue)
   })
 }
 

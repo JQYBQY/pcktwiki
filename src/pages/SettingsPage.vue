@@ -16,6 +16,9 @@ import DockButtonsSettings from '@/components/settings/DockButtonsSettings.vue'
 import { DOCK_ENABLED } from '@/lib/wiki-dock'
 import { downloadWikiExport } from '@/lib/export/wiki-bundle'
 import WikiImportButton from '@/components/WikiImportButton.vue'
+import WikiOwnership from '@/components/WikiOwnership.vue'
+import BackupCheck from '@/components/BackupCheck.vue'
+import { readQueue, sameQueuedWiki } from '@/lib/offline-queue'
 import { applyWikiTheme, loadLocalTheme, saveLocalTheme, themeFromWiki } from '@/lib/theme'
 import { useThemeMode } from '@/composables/useThemeMode'
 import type { LichenMemberRequestRecord, MemberRole, PcktTheme } from '@/types/lichen'
@@ -263,17 +266,32 @@ async function checkDomainDns() {
 
 const exporting = ref<'backup' | 'zim' | 'obsidian' | null>(null)
 const exportError = ref('')
+const backupSection = ref<HTMLElement | null>(null)
 
 async function exportWiki(format: 'backup' | 'zim' | 'obsidian' = 'backup') {
   const wiki = lichen.currentWiki
-  if (!wiki || exporting.value) return
+  const viewer = auth.did
+  if (!wiki || !viewer || !canManageWiki.value || exporting.value) return
   exporting.value = format
   exportError.value = ''
   try {
-    const notes = [...lichen.notes]
     if (format === 'backup') {
-      await downloadWikiExport(wiki, notes, lichen.revisions, { ownerHandle: handle.value })
+      await lichen.ensureFullHistory(auth.agent)
+      const current = lichen.currentWiki
+      if (current?.uri !== wiki.uri || current.slug !== wikiSlug.value || lichen.ownerHandle !== handle.value ||
+          viewer !== auth.did || !canManageWiki.value) throw new Error('The wiki or account changed. Try again.')
+      if (!lichen.fullHistoryLoaded || lichen.cachedFrom !== null || lichen.error ||
+          lichen.notes.some((note) => note.damagedRevisions)) {
+        throw new Error('The complete edit history is unavailable. Reconnect and retry, or export the available pages as an Obsidian vault.')
+      }
+      if (viewer === current.ownerDid && readQueue().some((edit) => sameQueuedWiki(edit, current.uri, current.slug, handle.value))) {
+        throw new Error('Resolve queued edits before backing up. You can still save the current text as an Obsidian vault.')
+      }
+      // The ZIP builder awaits media requests. Keep pages paired with the revisions captured now.
+      const pages = lichen.notes.map((note) => ({ ...note }))
+      await downloadWikiExport({ ...current }, pages, [...lichen.revisions], { ownerHandle: handle.value })
     } else {
+      const notes = [...lichen.notes]
       const { downloadObsidianVault, downloadZimWiki } = await import('@/lib/export/wiki-portable')
       if (format === 'obsidian') await downloadObsidianVault(wiki, notes)
       else await downloadZimWiki(wiki, notes, handle.value)
@@ -387,8 +405,15 @@ async function purgeWikiNow() {
     <div class="settings-inner">
       <header>
         <h1>Wiki settings</h1>
-        <p class="muted">{{ wikiSlug }} · Lichen access control &amp; display</p>
+        <p class="muted">{{ wikiSlug }} · Access, appearance and backups</p>
       </header>
+
+      <WikiOwnership v-if="lichen.currentWiki && lichen.currentWiki.slug === wikiSlug && lichen.ownerHandle === handle && lichen.access !== 'none'"
+        :wiki="lichen.currentWiki" :handle="handle" :last-synced-at="lichen.lastSyncedAt" />
+      <nav v-if="canManageWiki" class="backup-actions" aria-label="Wiki tools">
+        <RouterLink :to="`/@${handle}/${wikiSlug}/special/maintenance`">Wiki health</RouterLink>
+        <button type="button" class="btn btn-secondary btn-sm" @click="backupSection?.focus()">Backups and transfers</button>
+      </nav>
 
       <section v-if="canManageWiki" class="card section">
         <h2>Visibility</h2>
@@ -535,12 +560,12 @@ async function purgeWikiNow() {
         </ul>
       </section>
 
-      <section v-if="canManageWiki" class="card section">
+      <section v-if="canManageWiki" ref="backupSection" tabindex="-1" class="card section">
         <h2>Import and export</h2>
         <p class="muted">
-          Full export includes pages, images, header links and icons, top navbar links,
-          subheader links and icons, header image, theme, plus a browsable
-          <code>site/</code> folder. Import into this wiki or restore on another account.
+          The backup ZIP includes current pages and their history, available images, navigation,
+          theme and a browsable <code>site/</code> folder. Archived pages, local drafts and
+          membership permissions stay out of the ZIP. Store it privately, as old edits can include removed text.
         </p>
         <div class="backup-actions">
           <button type="button" class="btn btn-secondary" :disabled="!!exporting" @click="exportWiki('backup')">
@@ -555,6 +580,7 @@ async function purgeWikiNow() {
           <WikiImportButton />
         </div>
         <p v-if="exportError" class="error-text" role="alert">{{ exportError }}</p>
+        <BackupCheck />
       </section>
 
       <WikiMediaLibrary :notes="lichen.notes" :can-edit="canManageWiki" />

@@ -20,7 +20,7 @@
         <article class="features-item">
           <h3>Full revision history</h3>
           <p>
-            Every save writes a diff to your PDS. Browse history, compare changes, and add edit
+            Browse earlier versions, compare changes, and add edit
             summaries like Wikipedia.
           </p>
         </article>
@@ -44,8 +44,7 @@
         <article class="features-item">
           <h3>Offline &amp; installable</h3>
           <p>
-            pckt.wiki is a PWA — install it, edit offline, and changes sync to your PDS when you're
-            back online.
+            Install pckt.wiki and save a wiki for offline use. Queued edits can sync when you reconnect.
           </p>
         </article>
 

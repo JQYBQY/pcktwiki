@@ -118,6 +118,7 @@ async function loadEditor() {
   message.value = ''
   blueskyNotice.value = ''
   deleteError.value = ''
+  purgeOnSave.value = false
   isNewTalk.value = false
   isNewNote.value = false
   templateId.value = 'blank'
@@ -460,7 +461,7 @@ const deleteLabel = computed(() =>
 <template>
   <div class="edit-page">
     <div class="edit-inner">
-      <OfflineBanner />
+      <OfflineBanner :cached-from="lichen.cachedFrom" />
 
       <p v-if="presenceOther" class="presence-banner">
         Someone else may be editing
@@ -519,10 +520,13 @@ const deleteLabel = computed(() =>
         @delete="editingNote && deleteArticle(editingNote, `/@${handle}/${wikiSlug}`)"
       />
 
-      <label v-if="editingNote" class="purge-check">
-        <input v-model="purgeOnSave" type="checkbox" :disabled="lichen.saving" />
-        <span>Purge edit history when saving — keeps only this version</span>
-      </label>
+      <details v-if="editingNote && canPublishHere" class="advanced-saving">
+        <summary>Advanced save options{{ purgeOnSave ? ' · history purge enabled' : '' }}</summary>
+        <label class="purge-check">
+          <input v-model="purgeOnSave" type="checkbox" :disabled="lichen.saving" />
+          <span>Purge edit history when saving — keeps only this version</span>
+        </label>
+      </details>
       <p v-if="lichen.error" class="error-text edit-error">{{ lichen.error }}</p>
       <p v-if="blueskyNotice" class="error-text edit-error">{{ blueskyNotice }}</p>
       <p v-if="deleteError" class="error-text edit-error" role="alert">{{ deleteError }}</p>
@@ -573,6 +577,8 @@ const deleteLabel = computed(() =>
 </template>
 
 <style scoped>
+.advanced-saving { margin-block: 1rem; }
+.advanced-saving summary { cursor: pointer; }
 .edit-page {
   padding: 1rem 1.25rem 3rem;
 }

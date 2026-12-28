@@ -11,6 +11,25 @@ import { isOseanWorldWiki } from '@/lib/osean-world-wiki'
 import { resetAppTheme } from '@/lib/theme'
 import './styles/osean-world-wiki.css'
 
+const CommandPalette = defineAsyncComponent(() => import('@/components/CommandPalette.vue'))
+const commands = ref(false)
+function openCommands() { commands.value = true }
+function shortcut(event: KeyboardEvent) {
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'k') return
+  if (event.defaultPrevented || event.isComposing || (event.target instanceof Element &&
+    event.target.closest('input,textarea,[contenteditable],dialog'))) return
+  event.preventDefault()
+  openCommands()
+}
+onMounted(() => {
+  window.addEventListener('keydown', shortcut)
+  window.addEventListener('pckt:commands', openCommands)
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', shortcut)
+  window.removeEventListener('pckt:commands', openCommands)
+})
+
 const auth = useAuthStore()
 const OseanWorldEffects = defineAsyncComponent(() => import('@/components/OseanWorldEffects.vue'))
 const appShellRef = ref<HTMLElement | null>(null)
@@ -56,6 +75,7 @@ useKeyboardBrowse({
       <RouterView />
     </main>
     <KeyboardShortcutsHelp />
+    <CommandPalette v-if="commands" @close="commands = false" />
   </div>
 </template>
 

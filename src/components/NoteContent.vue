@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { LichenNoteWithContent, LichenHeaderLink } from '@/types/lichen'
 import type { StandardSiteDocument, StandardSitePublication } from '@/types/lichen'
@@ -54,6 +54,14 @@ const props = defineProps<{
 const emit = defineEmits<{
   'save-talk': [content: string]
 }>()
+
+// On a direct visit the router runs before the async article has headings.
+onMounted(() => {
+  if (!location.hash) return
+  const target = document.getElementById(location.hash.slice(1))
+  if (!target?.matches('article.page-content :is(h2,h3)')) return
+  window.scrollTo({ top: window.scrollY + target.getBoundingClientRect().top - 80 })
+})
 
 const auth = useAuthStore()
 const lichen = useLichenStore()

@@ -1,4 +1,4 @@
-import type { Agent } from '@atproto/api'
+import type { RepoReader } from '@pocket-app/atproto'
 import { isDiscoverableWiki } from '@pocket-app/wiki'
 import { listNotes, listRevisions } from '@/lib/atproto/lichen'
 import { listPolicies } from '@/lib/atproto/collab'
@@ -10,7 +10,7 @@ import type { PublicWikiCacheEntry } from './wiki-cache'
 export { resolveHandleToDid } from '@/lib/atproto/auth'
 export { getRepoReadAgent } from '@/lib/atproto/pds'
 
-async function readPages(agent: Agent, did: string, wikiUri: string) {
+async function readPages(agent: RepoReader, did: string, wikiUri: string) {
   const [notes, revisions] = await Promise.all([listNotes(agent, did), listRevisions(agent, did)])
   const records = notes.filter((note) => note.wikiRef === wikiUri)
   const uris = new Set(records.map((note) => note.uri))
@@ -18,7 +18,7 @@ async function readPages(agent: Agent, did: string, wikiUri: string) {
   return { pages: attachContentToNotes(records, buildNoteContents(scoped)), revisions: scoped }
 }
 
-export async function readArticle(agent: Agent, did: string, rkey: string, slug: string) {
+export async function readArticle(agent: RepoReader, did: string, rkey: string, slug: string) {
   const { pages } = await readPages(agent, did, 'at://' + did + '/' + COLLECTIONS.wiki + '/' + rkey)
   const note = pages.find((item) => item.slug === slug)
   if (!note || note.status === 'deleted') throw new Error('No live note with slug ' + slug)
@@ -27,7 +27,7 @@ export async function readArticle(agent: Agent, did: string, rkey: string, slug:
 }
 
 export async function publicMirror(
-  agent: Agent, handle: string, did: string, slug: string,
+  agent: RepoReader, handle: string, did: string, slug: string,
 ): Promise<PublicWikiCacheEntry> {
   const { data } = await agent.com.atproto.repo.getRecord({ repo: did, collection: COLLECTIONS.wiki, rkey: slug })
   const value = data.value as Record<string, unknown>
@@ -54,6 +54,7 @@ export async function publicMirror(
     wiki: {
       uri: data.uri, cid: data.cid ?? '', slug, name: String(value.name ?? slug), visibility: 'public',
       ownerDid: did, language: String(value.language ?? 'en'), createdAt: String(value.createdAt ?? ''),
+      headerImage: value.headerImage,
       theme: value.theme === 'light' || value.theme === 'dark' ? value.theme : undefined,
     },
   }

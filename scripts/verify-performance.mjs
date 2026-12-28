@@ -7,6 +7,7 @@ import { gzipSync } from 'node:zlib'
 import { createServer } from 'vite'
 
 const { values } = parseArgs({ options: {
+  reader: { type: 'boolean' },
   'baseline-modules': { type: 'string' },
   'baseline-snapshot': { type: 'string' },
   'baseline-build': { type: 'string' },
@@ -131,7 +132,7 @@ function entrySize(dir) {
   const entry = html.match(/<script type="module"[^>]* src="\/([^\"]+)"/)?.[1]
   if (!entry) throw new Error(`A root-domain production build is required in ${dir}.`)
   // A split entry may be a tiny bootstrap. Count its static module preloads too.
-  const initial = new Set([entry])
+  const initial = new Set([...html.matchAll(/<script type="module"[^>]* src="\/([^"]+)"/g)].map(match => match[1]))
   for (const [, file] of html.matchAll(/<link rel="modulepreload"[^>]* href="\/([^"]+)"/g)) {
     initial.add(file)
   }
@@ -148,3 +149,8 @@ console.table(measurements.map(({ label, unit, before, after }) => ({
   label, unit, before: before === null ? '–' : Math.round(before), after: Math.round(after),
   improvement: before ? `${(before / after).toFixed(2)}×` : '–',
 })))
+
+if (values.reader) {
+  const { checkReader } = await import('./reader-budget.mjs')
+  await checkReader(values['current-build'])
+}

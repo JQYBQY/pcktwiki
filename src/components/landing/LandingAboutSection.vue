@@ -20,7 +20,7 @@ const wordmarkSrc = assetUrl('brand-assets/pckt-color.svg')
         </h2>
         <p class="about-tagline">
           Your personal wiki on the open social web. A cozy place to collect knowledge and link it
-          together — powered by Lichen records in your PDS.
+          together in your own account.
         </p>
       </div>
 

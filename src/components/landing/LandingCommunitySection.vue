@@ -118,8 +118,8 @@ function mobileOffset(index: number, slug: string): string {
       </div>
 
       <div class="community-actions">
-        <RouterLink to="/wikis" class="btn btn-landing-green-tint btn-landing-pill">
-          browse wikis
+        <RouterLink to="/wikis?tab=collections" class="btn btn-landing-green-tint btn-landing-pill">
+          Explore collections
         </RouterLink>
       </div>
     </div>

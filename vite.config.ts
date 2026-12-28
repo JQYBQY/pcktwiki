@@ -1,5 +1,5 @@
 import { publicReadSchemas } from './scripts/public-read-schemas.ts'
-import { defineConfig, loadEnv } from 'vite'
+import { build, defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { VitePWA } from 'vite-plugin-pwa'
 import { join, resolve } from 'node:path'
@@ -9,11 +9,13 @@ import type { Plugin } from 'vite'
 // The OAuth scope has one home. client-metadata.json is generated from it below
 // so the served document and the app can never drift apart.
 import { OAUTH_SCOPE } from './src/lib/lichen/collections.ts'
+import { offlineAssets } from './scripts/offline-assets.ts'
 import { routePreloads } from './scripts/route-preloads.ts'
 import { staticPagesPlugin } from './scripts/static-pages.ts'
 
 // Dropbox-synced node_modules makes Vite's dep optimizer hang (white screen).
 const viteCacheDir = join(tmpdir(), 'pcktwiki-vite')
+const offlineFiles = new Set<string>()
 const projectRoot = import.meta.dirname
 
 /**
@@ -319,6 +321,12 @@ export default defineConfig({
             // Keep the shared app dependencies together before grouping reader helpers.
             { name: 'app-shell', test: /\/src\/main\.ts$/, priority: 20 },
             {
+              name: 'reader-tools',
+              includeDependenciesRecursively: false,
+              priority: 12,
+              test: /\/src\/(?:components\/(?:WikiHeaderLinks|WikiEditable|WikiPortalBox|RecentChangesList|RevisionDiff)\.vue|composables\/(?:useMapProgress|useShareMeta|useDeleteWikiArticle|useReaderPrefs)\.ts|lib\/(?:atproto\/wiki-loader|lichen\/(?:recent-changes|visual-diff|public-article|search|featured-wiki-loader|load-public-wiki)|reading|bluesky-prefs|export\/(?:download|bundle-frontmatter)|media\/prepare-image-upload)\.ts)$/,
+            },
+            {
               name: 'wiki-tools',
               test: /\/src\/lib\/(?:lichen\/(?:categories|maintenance|timeline|templates|sidebar-order|map-fog|map-progress|bookmark-sync|member-requests|fork-discovery)|pckt-records)\.ts$/,
             },
@@ -341,6 +349,7 @@ export default defineConfig({
     // node_modules hangs Vite's dep crawler; if you must keep deps in Dropbox,
     // set noDiscovery: true and explicitly include CJS packages below.
     include: [
+      '@codemirror/lang-markdown',
       'diff-match-patch',
       'core-js/es/symbol/dispose.js',
       'core-js/es/symbol/async-dispose.js',
@@ -368,6 +377,28 @@ export default defineConfig({
     mockPdsPlugin(),
     guestFeedSnapshotPlugin(),
     staticPagesPlugin(siteUrl, hasCommerce),
+    offlineAssets(offlineFiles),
+    {
+      name: 'anonymous-embed',
+      apply: 'build',
+      // Shared entry chunks can execute the application and its session
+      // restoration inside a third-party iframe. Keep its entry independent.
+      async writeBundle(output) {
+        await build({
+          configFile: false, base, logLevel: 'error', publicDir: false,
+          resolve: { alias: { '@': resolve(projectRoot, 'src') } },
+          define: {
+            __PUBLIC_READ__: JSON.stringify(publicReadSchemas),
+            __SITE_URL__: JSON.stringify(siteUrl.href),
+            __OAUTH_REDIRECT_URIS__: '[]',
+          },
+          build: {
+            outDir: output.dir, emptyOutDir: false,
+            rolldownOptions: { input: resolve(projectRoot, 'embed.html') },
+          },
+        })
+      },
+    },
     VitePWA({
       devOptions: {
         enabled: false,
@@ -375,7 +406,6 @@ export default defineConfig({
       registerType: 'autoUpdate',
       injectRegister: null,
       includeAssets: [
-        'favicon.ico',
         'favicon-16x16.png',
         'favicon-32x32.png',
         'apple-touch-icon.png',
@@ -421,15 +451,30 @@ export default defineConfig({
       workbox: {
         // Keep the app entry available offline after updating the AT Protocol SDK.
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2,json}'],
+        globPatterns: ['assets/**/*.{js,css}', 'index.html', '*.svg', '*.woff2', 'fonts/legible/*.woff2', 'manifest.webmanifest'],
+        manifestTransforms: [async (entries) => {
+          if (!offlineFiles.size) throw new Error('Missing offline dependency graph')
+          return { manifest: entries.filter(({ url }) => !url.startsWith('assets/') || offlineFiles.has(url)), warnings: [] }
+        }],
         globIgnores: ['**/node_modules/**/*', 'fonts/allo/*.woff2', 'wiki-directory-snapshot.json'],
         navigateFallback: `${base}index.html`,
         // The PDS fetches this document directly; it must never be answered
         // with the app shell.
         navigateFallbackDenylist: [
-          new RegExp(`^${escapeRegExp(base)}(?:client-metadata\\.json|store/thanks/?)(?:\\?|$)`),
+          new RegExp(`^${escapeRegExp(base)}(?:embed\\.html|client-metadata\\.json|store/thanks/?)(?:\\?|$)`),
         ],
         runtimeCaching: [
+          {
+            // Optional pages, syntax highlighting and the map are cached on first use.
+            urlPattern: ({ sameOrigin, url }) => sameOrigin && (/\/assets\/[^/]+-[\w-]{8,}\.(js|css)$/.test(url.pathname)),
+            handler: 'CacheFirst',
+            options: { cacheName: 'optional-assets', expiration: { maxEntries: 250, maxAgeSeconds: 2592000 } },
+          },
+          {
+            urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.endsWith('/ow-map.webp'),
+            handler: 'StaleWhileRevalidate',
+            options: { cacheName: 'map-image' },
+          },
           {
             urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.endsWith('/fonts/allo/AlloVariable.woff2'),
             handler: 'StaleWhileRevalidate',

@@ -11,6 +11,11 @@ const props = defineProps<{
   wikiSlug: string
 }>()
 
+const groups = computed(() => {
+  const result = []
+  for (let i = 0; i < props.backlinks.length; i += 50) result.push(props.backlinks.slice(i, i + 50))
+  return result
+})
 const route = useRoute()
 const currentSlug = computed(() => route.name === 'wiki-note' ? route.params.noteSlug : undefined)
 const basePath = computed(() =>
@@ -22,8 +27,8 @@ const { onMarkdownClick: onLinkClick } = useInternalLinkNavigation()
 <template>
   <section v-if="backlinks.length" class="backlinks card">
     <h2>Backlinks</h2>
-    <ul @click="onLinkClick" @keydown.enter.stop>
-      <li v-for="link in backlinks" :key="link.sourceNoteUri + '/' + link.wikiSlug">
+    <ul v-for="(group, i) in groups" :key="i" @click="onLinkClick" @keydown.enter.stop>
+      <li v-for="link in group" :key="link.sourceNoteUri + '/' + link.wikiSlug">
         <a
           :href="basePath + link.sourceSlug"
           :class="{ 'router-link-active router-link-exact-active': link.sourceSlug === currentSlug }"
@@ -48,6 +53,11 @@ h2 {
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--pckt-text-muted);
+}
+
+ul + ul {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 92rem;
 }
 
 ul {

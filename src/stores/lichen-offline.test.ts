@@ -2,7 +2,7 @@ import type { Agent } from '@atproto/api'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { getPendingEdits, queueEdit } from '@/lib/offline-queue'
-import { getPublicWikiCache, loadPublicWikiCache } from '@/lib/lichen/wiki-cache'
+import { getPublicWikiCache, loadPublicWikiCache, warmPinnedReader, clearPublicWikiCache } from '@/lib/lichen/wiki-cache'
 import { getWiki, isPinned, putWiki, setPinned, type StoredWikiEntry } from '@/lib/offline/wiki-store'
 import { useLichenStore } from './lichen'
 
@@ -166,6 +166,11 @@ it('keeps an unsynced edit visible to its owner and out of shared wiki copies', 
   vi.stubGlobal('navigator', { onLine: false })
   await store.queueOrSaveNoteEdit(agent, store.notes[0], 'Title', 'Pending', '', handle, 'atlas')
   expect(store.notes[0]).toMatchObject({ title: 'Title', content: 'Pending' })
+  expect(store.pendingForOwner(owner).map(item => item.content)).toEqual(['Pending'])
+  expect(store.pendingForOwner('did:plc:other')).toEqual([])
+  expect(store.pendingForOwner(null)).toEqual([])
+  expect(store.confirmedText(home, owner)).toBe('Maps')
+  expect(store.confirmedText(home, 'did:plc:other')).toBeNull()
   const cache = await loadPublicWikiCache(handle, 'atlas')
   expect(cache?.notesWithContent[0]).toMatchObject({ title: 'Maps', content: 'Maps' })
   expect(cache?.noteRecords[0].title).toBe('Maps')
@@ -243,7 +248,11 @@ it('retains queued edits in order when the first upload fails', async () => {
   repo.putRecord.mockRejectedValueOnce(new Error('Interrupted'))
   expect(await store.processOfflineQueue(agent)).toBe(0)
   expect(getPendingEdits().map((edit) => edit.content)).toEqual(['First', 'Second'])
+  expect(store.offlineIssues.get(getPendingEdits()[0].id)).toBe('failed')
+  expect(store.syncingOffline).toBe(false)
   expect(await store.processOfflineQueue(agent)).toBe(2)
+  expect(store.offlineIssues.size).toBe(0)
+  expect(store.lastSync).toEqual({ wiki, count: 2 })
   expect(store.notes[0].content).toBe('Second')
   expect(getPublicWikiCache(handle, 'atlas')?.sessionOnly).toBeFalsy()
 })
@@ -267,6 +276,9 @@ it('retains a queued edit if the confirmed head changed', async () => {
   queueEdit({ handle, wikiSlug: 'atlas', noteSlug: 'home', noteUri: home, title: 'Title',
     content: 'Outdated', latestRevisionUri: 'older-head' })
   expect(await store.processOfflineQueue(agent)).toBe(0)
+  expect(store.offlineIssues.get(getPendingEdits()[0].id)).toBe('conflict')
+  expect(store.syncingOffline).toBe(false)
+  expect(store.lastSync).toBeNull()
   expect(repo.putRecord).not.toHaveBeenCalled()
   expect(getPendingEdits()).toHaveLength(1)
 })
@@ -373,6 +385,7 @@ it('never applies a pending edit to a different wiki with the same note and revi
   const { store, agent, repo } = await load()
   queueEdit({ handle, wikiSlug: 'atlas', wikiUri: wiki + '-other', noteSlug: 'home', noteUri: home,
     title: 'Not here', content: 'Another wiki', latestRevisionUri: home + '-rev' })
+  expect(store.pendingForOwner(owner)).toEqual([])
   expect(await store.processOfflineQueue(agent)).toBe(0)
   expect(store.notes[0].content).toBe('Maps')
   expect(repo.putRecord).not.toHaveBeenCalled()
@@ -421,4 +434,26 @@ it('revalidates the parent after a cold offline visit before uploading', async (
   expect(store.notes[0].latestRevisionUri).toBe(home + '-different')
   expect(getPendingEdits()[0].content).toBe('Offline text')
   expect(remote.repo.putRecord).not.toHaveBeenCalled()
+})
+
+it('never replaces an existing page from a missing-page shortcut', async () => {
+  const { store, agent, repo } = await load()
+  await expect(store.createNoteWithSlug(agent, 'home', 'Home', 'New text', undefined, undefined, { createOnly: true }))
+    .rejects.toThrow(/already exists/)
+  expect(repo.putRecord).not.toHaveBeenCalled()
+  expect(store.notes[0].content).toBe('Maps')
+})
+
+it('warms only a fresh public pin for the verified identity and respects invalidation', async () => {
+  await load()
+  const entry = (await getWiki(handle, 'atlas'))!
+  const fresh = 'new-tab.example'
+  await putWiki({ ...entry, handle: fresh }, { pinned: true, access: 'public' })
+  await warmPinnedReader(fresh, 'atlas', Promise.resolve('did:plc:different'))
+  expect(getPublicWikiCache(fresh, 'atlas')).toBeNull()
+  await warmPinnedReader(fresh, 'atlas', Promise.resolve(owner))
+  expect(getPublicWikiCache(fresh, 'atlas')?.wiki?.uri).toBe(wiki)
+  clearPublicWikiCache(fresh, 'atlas')
+  await warmPinnedReader(fresh, 'atlas', Promise.resolve(owner))
+  expect(getPublicWikiCache(fresh, 'atlas')).toBeNull()
 })

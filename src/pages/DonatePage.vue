@@ -79,7 +79,10 @@ onMounted(() => {
       <header class="donate-header">
         <RouterLink to="/" class="donate-back muted">← Home</RouterLink>
         <h1 class="donate-title">Support pckt.wiki</h1>
-        <p class="donate-lead muted">
+        <p v-if="config?.publishableKey.startsWith('pk_test_')" class="donate-demo-note card" role="note">
+          Test mode. No money will be collected. Do not enter real payment details.
+        </p>
+        <p v-else class="donate-lead muted">
           pckt.wiki is built and hosted with support from its community. Donate once, or become a
           monthly supporter — your name (or your company's) joins the supporters wall.
         </p>

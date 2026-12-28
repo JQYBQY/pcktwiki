@@ -21,6 +21,9 @@ import { isCanonUnlocked } from '@/lib/lichen/map-fog'
 import WikiHero from '@/components/WikiHero.vue'
 import WikiHeaderLinks from '@/components/WikiHeaderLinks.vue'
 import WikiNav from '@/components/WikiNav.vue'
+import { canShareArticle } from '@/lib/lichen/public-article'
+import { peekWikiCache } from '@/lib/lichen/wiki-cache'
+import ReadingTools from '@/components/ReadingTools.vue'
 import NoteContent from '@/components/NoteContent.vue'
 import WikiPortal from '@/components/WikiPortal.vue'
 import WikiToolbar from '@/components/WikiToolbar.vue'
@@ -45,6 +48,7 @@ import { useKeyboardNav } from '@/composables/useKeyboardNavProvider'
 const WikiThemeRegionOverlay = defineAsyncComponent(() => import('@/components/WikiThemeRegionOverlay.vue'))
 const PhotoSubmitCard = defineAsyncComponent(() => import('@/components/PhotoSubmitCard.vue'))
 const BlogSyncPanel = defineAsyncComponent(() => import('@/components/BlogSyncPanel.vue'))
+const OfflineBanner = defineAsyncComponent(() => import('@/components/OfflineBanner.vue'))
 const WikiDock = defineAsyncComponent(() => import('@/components/WikiDock.vue'))
 
 const route = useRoute()
@@ -221,6 +225,15 @@ const draftPageHidden = computed(() => {
   const note = currentNote.value
   if (!note || canViewDrafts.value) return false
   return parseFrontmatter(note.content).frontmatter.status === 'draft'
+})
+
+// Never add unsent titles or an unconfirmed archive view to the reading shelf.
+const showReaderTools = computed(() => {
+  const wiki = lichen.currentWiki
+  const note = currentNote.value
+  if (!wiki || !note?.latestRevisionUri || wiki.visibility !== 'public' || lichen.error || openingWiki.value) return false
+  const cached = peekWikiCache(handle.value, wiki.slug)
+  return !cached?.sessionOnly && canShareArticle(note)
 })
 
 const draftPageBlocked = computed(
@@ -412,6 +425,7 @@ onUnmounted(() => {
       :class="{ 'has-sidebars': visibleNotes.length > 0 }"
     >
       <div class="wiki-main" data-kb-section aria-label="Wiki content">
+        <OfflineBanner v-if="lichen.currentWiki && auth.did === lichen.currentWiki.ownerDid" :cached-from="lichen.cachedFrom" />
         <div v-if="openingWiki || lichen.loading" class="state muted">Loading wiki…</div>
         <div v-else-if="lichen.error" class="state">
           <WikiHero :wiki="lichen.currentWiki" :profile="lichen.profile" :handle="handle" />
@@ -589,6 +603,12 @@ onUnmounted(() => {
             :can-edit="canEditWiki"
             :can-manage="canManageWiki"
             @save-talk="saveTalkContent"
+          />
+          <ReadingTools
+            v-if="!editModeActive && showReaderTools"
+            :key="currentNote.uri + ':' + auth.did"
+            :handle="handle" :wiki-slug="wikiSlug" :wiki-name="lichen.currentWiki.name"
+            :note="currentNote" :notes="visibleNotes"
           />
         </template>
       </div>

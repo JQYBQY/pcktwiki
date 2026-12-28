@@ -13,6 +13,7 @@ interface SearchText {
   body: string
   categories: string
   draft: boolean
+  lowerBody?: string
 }
 
 // Search runs on every keystroke. Edits can mutate the same note in place.
@@ -34,8 +35,14 @@ function textFor(note: LichenNoteWithContent): SearchText {
   return text
 }
 
+function searchableText(note: LichenNoteWithContent) {
+  if (note.status === 'deleted' || isBranchSlug(note.slug)) return
+  const text = textFor(note)
+  return text.draft ? undefined : text
+}
+
 export function isSearchableNote(note: LichenNoteWithContent): boolean {
-  return note.status !== 'deleted' && !isBranchSlug(note.slug) && !textFor(note).draft
+  return !!searchableText(note)
 }
 
 export function searchWikiNotes(
@@ -52,12 +59,12 @@ export function searchWikiNotes(
   const matches: Array<{ note: LichenNoteWithContent; score: number; body: string }> = []
 
   for (const note of notes) {
-    if (!isSearchableNote(note)) continue
-    const text = textFor(note)
+    const text = searchableText(note)
+    if (!text) continue
 
+    const bodyLower = text.lowerBody ??= text.body.toLowerCase()
     const titleLower = note.title.toLowerCase()
     const slugLower = note.slug.toLowerCase()
-    const bodyLower = text.body.toLowerCase()
 
     let score = 0
     for (const term of terms) {

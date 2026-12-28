@@ -1,7 +1,8 @@
 ﻿import { createRouter, createWebHistory } from 'vue-router'
 import { pinia } from '@/pinia'
 import { useAuthStore } from '@/stores/auth'
-import { getPublicAgent } from '@/lib/atproto/auth'
+import { resolveHandleToDid } from '@/lib/atproto/auth'
+import { warmPinnedReader } from '@/lib/lichen/wiki-cache'
 import { isOnline } from '@/lib/offline-queue'
 import { applyHostRouting } from '@/lib/host-routing'
 import { resolveAtPermalink } from './permalink'
@@ -25,9 +26,14 @@ router.beforeEach(async (to) => {
     const target = await resolveAtPermalink(to.query.at)
     if (target) return { ...target, replace: true }
   }
-  if ((to.name === 'wiki-home' || to.name === 'wiki-note') && isOnline()) {
-    // Start the SDK download alongside the route. Identity checks still run in the loader.
-    void getPublicAgent().catch(() => {})
+  if ((to.name === 'wiki-home' || to.name === 'wiki-note' || to.name === 'note-history') && isOnline()) {
+    // Share the verified identity lookup with the loader while the route downloads.
+    const handle = String(to.params.handle)
+    const identity = resolveHandleToDid(handle)
+    void identity.catch(() => {})
+    if (to.name !== 'note-history' && !useAuthStore(pinia).isAuthenticated) {
+      void warmPinnedReader(handle, String(to.params.wikiSlug), identity).catch(() => {})
+    }
   }
   if (to.meta.requiresAuth) {
     const auth = useAuthStore(pinia)

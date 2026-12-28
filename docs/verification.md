@@ -98,3 +98,11 @@ The browser tests cover snapshot loading without a relay crawl, manual refresh,
 and the live fallback when the snapshot is unavailable. For hosting changes,
 check a direct wiki on both domains as well as an unknown asset and
 `/client-metadata.json`.
+
+### Reader and domain checks
+
+After building, run `npm run verify:performance -- --reader` on XOX to include the browser budgets. This uses three fresh Chromium contexts, simulated latency, 6× CPU slowdown and 1,500 synthetic articles. It checks the median startup, navigation, JS heap, compressed JS and service requests. Keep the machine otherwise idle. Compare the same browser version and fixtures. These are regression limits, not a prediction for visitors.
+
+The primary site is https://allour.wiki/. [Redirect Pages](https://github.com/JQYBQY/pcktwiki-redirect) owns pckt.wiki and www. Test both over HTTPS with a deep path, query and section. The static fallback uses JavaScript and deep paths can initially return HTTP 404. Keep OAuth metadata on the primary site.
+
+A successful directory build creates public wiki cards after handle verification. Article cards are limited to the curated catalog. A fallback directory does not regenerate article excerpts. Check the built HTML before JavaScript, then test the article in a sandboxed iframe with scripts allowed. Rebuild the directory after visibility changes to refresh static previews.

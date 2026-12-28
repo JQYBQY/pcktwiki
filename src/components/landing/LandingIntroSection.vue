@@ -1,9 +1,16 @@
 <script setup lang="ts">
-import { RouterLink } from 'vue-router'
+import { defineAsyncComponent, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 import PcktBrand from '@/components/PcktBrand.vue'
 import GlobalWikiSearch from '@/components/GlobalWikiSearch.vue'
-import WikiPortalColumns from '@/components/WikiPortalColumns.vue'
 import LandingWikiStarter from '@/components/landing/LandingWikiStarter.vue'
+
+const WikiPortalColumns = defineAsyncComponent(() => import('@/components/WikiPortalColumns.vue'))
+const route = useRoute()
+const open = ref(false)
+watch(() => route.hash, (hash) => {
+  if (hash === '#wiki-portal') open.value = true
+}, { immediate: true })
 </script>
 
 <template>
@@ -37,22 +44,22 @@ import LandingWikiStarter from '@/components/landing/LandingWikiStarter.vue'
           <RouterLink to="/wikis" class="btn btn-landing-green-tint btn-lg">
             Browse wikis
           </RouterLink>
-          <a href="#guest-feed" class="intro-scroll-link">See live updates ↓</a>
+          <RouterLink to="/learn#guide" class="intro-scroll-link">How it works</RouterLink>
         </div>
       </header>
 
       <LandingWikiStarter class="intro-starter" data-kb-section />
 
-      <div id="wiki-portal" class="intro-portal" aria-labelledby="wiki-portal-title">
-        <header class="intro-portal-header">
-          <h2 id="wiki-portal-title" class="intro-portal-title">Public wikis</h2>
-          <p class="intro-portal-lead muted">
-            Featured reads and community wikis stored on their authors' PDS hosts.
-          </p>
-          <RouterLink to="/wikis" class="intro-portal-link">Browse all wikis →</RouterLink>
-        </header>
-
-        <WikiPortalColumns />
+      <div id="wiki-portal" class="intro-portal">
+        <button
+          type="button" class="btn btn-ghost btn-sm" :aria-expanded="open" aria-controls="featured-reads"
+          @click="open = !open"
+        >
+          {{ open ? 'Hide featured reads' : 'Explore featured reads' }}
+        </button>
+        <div id="featured-reads" :hidden="!open">
+          <WikiPortalColumns v-if="open" />
+        </div>
       </div>
     </div>
   </section>
@@ -176,41 +183,8 @@ import LandingWikiStarter from '@/components/landing/LandingWikiStarter.vue'
   margin-inline: auto;
 }
 
-.intro-portal-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.5rem 1rem;
-  margin-bottom: 1.25rem;
-}
-
-.intro-portal-title {
-  margin: 0;
-  font-family: var(--pckt-font-ui);
-  font-size: clamp(1.25rem, 4vw, 1.5rem);
-  font-weight: 900;
-  letter-spacing: -0.02em;
-}
-
-.intro-portal-lead {
-  flex: 1 1 16rem;
-  margin: 0;
-  font-size: clamp(0.875rem, 2.8vw, 0.9375rem);
-  line-height: 1.45;
-}
-
-.intro-portal-link {
-  margin-left: auto;
-  font-family: var(--pckt-font-ui);
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--pckt-blue);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.intro-portal-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+.intro-portal > button {
+  display: block;
+  margin: 0 auto 0.75rem;
 }
 </style>

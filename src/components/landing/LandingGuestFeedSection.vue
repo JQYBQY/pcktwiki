@@ -11,7 +11,6 @@ import GuestFeedConnections from '@/components/guest-feed/GuestFeedConnections.v
 import DeferredGuestFeedNetwork from '@/components/guest-feed/DeferredGuestFeedNetwork.vue'
 import WikiConstellation from '@/components/guest-feed/WikiConstellation.vue'
 import MakeWikiLink from '@/components/MakeWikiLink.vue'
-import LandingSignInCard from '@/components/landing/LandingSignInCard.vue'
 import NetworkBusyNotice from '@/components/NetworkBusyNotice.vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -40,7 +39,7 @@ const props = withDefaults(
 const feed = useGuestFeed()
 
 onMounted(() => {
-  void feed.load()
+  void feed.load().catch(() => { /* The feed displays its own retry notice. */ })
 })
 
 const previewItems = computed(() => feed.filteredItems().slice(0, props.previewLimit))
@@ -54,7 +53,6 @@ const { wikiCounts, totalWikiCount } = feed
 
 <template>
   <section
-    id="guest-feed"
     class="guest-feed-section"
     :class="{ featured }"
     aria-labelledby="guest-feed-title"
@@ -69,15 +67,9 @@ const { wikiCounts, totalWikiCount } = feed
             Live from the network
           </h2>
           <p class="guest-feed-lead guest-feed-lead-compact muted">
-            Pick a topic — explore wikis, recent updates, and links across PDS hosts.
+            Pick a topic to see what people are writing and how their wikis connect.
           </p>
         </div>
-        <LandingSignInCard
-          v-if="!auth.isAuthenticated && !auth.loading"
-          compact
-          anchor-id="get-started"
-          class="guest-feed-sign-in"
-        />
       </header>
 
       <header v-else class="guest-feed-header">
@@ -98,7 +90,7 @@ const { wikiCounts, totalWikiCount } = feed
           </h2>
 
           <p class="guest-feed-lead">
-            Live updates from public wikis on different PDS hosts — pick a topic, browse wikis,
+            Live updates from public wikis — pick a topic, browse wikis,
             and follow what communities are writing.
           </p>
         </div>
@@ -172,7 +164,7 @@ const { wikiCounts, totalWikiCount } = feed
         <aside class="guest-feed-panel guest-feed-panel-wikis card">
           <h2 class="guest-feed-panel-title">Explore wikis</h2>
           <p class="guest-feed-panel-lead muted">
-            Public wikis in this topic — each on its author's PDS.
+            Public wikis selected for this topic.
           </p>
           <GuestFeedWikiCards compact likeable :wikis="previewWikis" />
         </aside>
@@ -194,9 +186,9 @@ const { wikiCounts, totalWikiCount } = feed
         <DeferredGuestFeedNetwork>
           <template #default="{ loading: networkLoading }">
             <aside class="guest-feed-panel guest-feed-panel-links card">
-              <h2 class="guest-feed-panel-title">Related across PDS</h2>
+              <h2 class="guest-feed-panel-title">Connected wikis</h2>
               <p class="guest-feed-panel-lead muted">
-                How wikis link across hosts.
+                How the authors connect their articles.
                 <RouterLink to="/faq" class="guest-feed-panel-faq">Badge meanings →</RouterLink>
               </p>
               <GuestFeedConnections compact :edges="previewEdges" />
@@ -308,19 +300,6 @@ const { wikiCounts, totalWikiCount } = feed
 .guest-feed-header-main {
   min-width: min(100%, 20rem);
   flex: 1 1 auto;
-}
-
-.guest-feed-sign-in {
-  flex-shrink: 0;
-  width: min(100%, 28rem);
-  margin-inline: auto;
-}
-
-@media (min-width: 900px) {
-  .guest-feed-sign-in {
-    margin-inline: 0 0;
-    margin-left: auto;
-  }
 }
 
 .guest-feed-title-compact {

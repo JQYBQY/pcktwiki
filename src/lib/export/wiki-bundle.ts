@@ -41,6 +41,8 @@ export interface WikiBundleManifest {
     ownerDid?: string
   }
   noteCount: number
+  revisionCount?: number
+  mediaCount?: number
   includesChrome?: boolean
   includesMedia?: boolean
   /** True when the zip includes a browsable `site/` static website. */
@@ -130,9 +132,14 @@ export async function exportWikiZip(
     notesWithContent?: LichenNoteWithContent[]
   } = {},
 ): Promise<Blob> {
-  const { zipSync, strToU8 } = await import('fflate')
   const includeChrome = options.includeChrome !== false
   const includeMedia = options.includeMedia !== false
+  const sources = options.wiki && options.notesWithContent && (includeChrome || includeMedia)
+    ? options.notesWithContent : data.notes
+  if (new Set(sources.map((note) => note.slug)).size !== sources.length) {
+    throw new Error('Two pages share an address. Review duplicate addresses in Maintenance before exporting a ZIP.')
+  }
+  const { zipSync, strToU8 } = await import('fflate')
 
   const includeSite = options.includeStaticSite !== false
   const mediaCache: ExportMediaCache | undefined = includeMedia && includeSite ? new Map() : undefined
@@ -166,9 +173,11 @@ export async function exportWikiZip(
     ...data.manifest,
     version: 3,
     noteCount: notes.length,
+    revisionCount: notes.reduce((count, note) => count + (data.revisions?.[note.slug]?.length ?? 0), 0),
+    mediaCount: Object.keys(mediaFiles).length,
     includesChrome: Boolean(chrome),
     includesMedia: Object.keys(mediaFiles).length > 0,
-    includesStaticSite: options.includeStaticSite !== false,
+    includesStaticSite: Boolean(includeSite && options.wiki && options.notesWithContent),
   }
 
   const files: Record<string, Uint8Array> = {

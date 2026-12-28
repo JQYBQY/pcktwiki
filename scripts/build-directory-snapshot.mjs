@@ -59,6 +59,10 @@ try {
     })
     if (!snapshot) throw new Error('Directory data did not match the snapshot format')
     await write(snapshot)
+    if (priorSite) {
+      const { socialPages } = await import('./social-pages.mjs')
+      await socialPages(server, outDir, priorSite, published).catch(error => console.warn('[social]', error.message))
+    }
     console.log(`[directory] refreshed ${published.length} public wikis from ${repoCount - failedRepos.length} repositories`)
   } catch (error) {
     if (previous) {

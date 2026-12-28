@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
 import MakeWikiLink from '@/components/MakeWikiLink.vue'
-import { isDonationsConfigured } from '@/lib/donations'
-import { isStoreConfigured } from '@/lib/store'
 </script>
 
 <template>
@@ -11,16 +9,13 @@ import { isStoreConfigured } from '@/lib/store'
       <div class="landing-footer-cta">
         <h2 class="landing-footer-title">Ready to build your wiki?</h2>
         <p class="landing-footer-lead">
-          Your articles, your PDS, your rules. Sign in and create your first wiki in minutes.
+          Keep your articles in your own account. Sign in and create your first wiki in minutes.
         </p>
         <MakeWikiLink />
       </div>
 
       <nav class="landing-footer-links" aria-label="Related links">
-        <RouterLink to="/wikis">Browse wikis</RouterLink>
         <RouterLink to="/faq">FAQ</RouterLink>
-        <RouterLink v-if="isStoreConfigured()" to="/store">Store</RouterLink>
-        <RouterLink v-if="isDonationsConfigured()" to="/donate">Donate</RouterLink>
         <a href="https://pckt.blog" target="_blank" rel="noopener noreferrer">pckt.blog</a>
         <a href="https://lichen.wiki" target="_blank" rel="noopener noreferrer">lichen.wiki</a>
         <a

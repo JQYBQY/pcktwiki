@@ -13,6 +13,15 @@ defineProps<{
  */
 const WIDE_QUERY = '(min-width: 1101px)'
 const open = ref(true)
+const status = ref('')
+async function copySection(id: string) {
+  const url = new URL(location.origin + location.pathname)
+  url.hash = id
+  try {
+    await navigator.clipboard.writeText(url.href)
+    status.value = 'Section link copied'
+  } catch { status.value = url.href }
+}
 let wideMql: MediaQueryList | null = null
 
 function syncOpen(): void {
@@ -44,13 +53,16 @@ onUnmounted(() => {
           :class="`toc-level-${entry.level}`"
         >
           <a :href="`#${entry.id}`">{{ entry.text }}</a>
+          <button class="copy" :aria-label="'Copy section link for ' + entry.text" @click="copySection(entry.id)">#</button>
         </li>
       </ol>
+      <small role="status">{{ status }}</small>
     </details>
   </nav>
 </template>
 
 <style scoped>
+.copy { border: none; background: none; color: inherit; cursor: pointer; margin-inline-start: .4rem; }
 /* Wikipedia's article-top box: hairline border, small heading, numbered
    entries, and a (hide)/(show) toggle in the header row. */
 .toc {

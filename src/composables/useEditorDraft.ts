@@ -40,6 +40,7 @@ export function useEditorDraft(
   /** A draft found on load that differs from what the server returned. */
   const recovered = ref<StoredDraft | null>(null)
 
+  const draftState = ref<'idle' | 'saving' | 'local' | 'failed'>('idle')
   let baseline = ''
   let baselineTitle = ''
   /** Ignore autosave until {@link sync} runs with the loaded server content. */
@@ -58,6 +59,7 @@ export function useEditorDraft(
   function dismiss() {
     recovered.value = null
     removeStored()
+    draftState.value = 'idle'
   }
 
   /** Acknowledge only the submitted version. Newer edits remain a draft. */
@@ -73,6 +75,7 @@ export function useEditorDraft(
     if (!ready || !key.value) return
     try {
       if (content.value === baseline && title.value === baselineTitle) {
+        draftState.value = 'idle'
         if (!recovered.value) removeStored()
         return
       }
@@ -82,10 +85,11 @@ export function useEditorDraft(
         savedAt: Date.now(),
       }
       localStorage.setItem(PREFIX + key.value, JSON.stringify(payload))
+      draftState.value = 'local'
       // The replacement draft now owns this slot. A later save must clear it.
       recovered.value = null
     } catch {
-      // Ignore: losing the safety net is better than breaking the editor.
+      draftState.value = 'failed'
     }
   }
 
@@ -93,6 +97,7 @@ export function useEditorDraft(
   function sync(loadedContent: string) {
     baseline = loadedContent
     baselineTitle = title.value
+    draftState.value = 'idle'
     ready = true
     if (!key.value) {
       recovered.value = null
@@ -118,7 +123,8 @@ export function useEditorDraft(
   }
 
   watch([content, title], () => {
-    if (!ready) return
+    if (!ready || !key.value) return
+    draftState.value = 'saving'
     clearTimeout(timer)
     timer = setTimeout(flush, SAVE_DELAY)
   })
@@ -129,11 +135,19 @@ export function useEditorDraft(
     recovered.value = null
   }, { flush: 'sync' })
 
+  function flushPending() {
+    if (draftState.value === 'saving' || draftState.value === 'failed') {
+      clearTimeout(timer)
+      flush()
+    }
+  }
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', flushPending)
   onScopeDispose(() => {
+    if (typeof window !== 'undefined') window.removeEventListener('pagehide', flushPending)
     clearTimeout(timer)
     flush()
     ready = false
   })
 
-  return { recovered, sync, restore, dismiss, markSaved }
+  return { draftState, recovered, sync, restore, dismiss, markSaved }
 }

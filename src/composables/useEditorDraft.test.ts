@@ -85,3 +85,23 @@ it('never writes a pending autosave under a different page key', async () => {
   vi.runAllTimers()
   expect(drafts.has('pckt.wiki.draft:atlas/other')).toBe(false)
 })
+
+it('distinguishes a pending write, a full device, local recovery and acknowledged edits', async () => {
+  const editor = openEditor()
+  const full = vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('Full') })
+  editor.content.value = 'Draft'
+  await nextTick()
+  expect(editor.draftState.value).toBe('saving')
+  vi.advanceTimersByTime(701)
+  expect(editor.draftState.value).toBe('failed')
+  expect(drafts.size).toBe(0)
+  full.mockRestore()
+  editor.content.value = 'Second draft'
+  await nextTick()
+  vi.advanceTimersByTime(701)
+  expect(editor.draftState.value).toBe('local')
+  editor.markSaved('Home', 'Second draft')
+  expect(editor.draftState.value).toBe('idle')
+  editor.close()
+  expect(drafts.size).toBe(0)
+})

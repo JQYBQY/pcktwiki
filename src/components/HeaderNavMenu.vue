@@ -3,7 +3,6 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useMenuDismissGroup } from '@/composables/useMenuDismissGroup'
 import { useOverlayDismiss } from '@/composables/useOverlayDismiss'
-import { isDonationsConfigured } from '@/lib/donations'
 
 const props = withDefaults(
   defineProps<{
@@ -45,13 +44,13 @@ const links = computed(() => {
       dot: 'green',
     })
   }
-  // The donate page only ships when the donations worker is configured.
-  if (isDonationsConfigured() || import.meta.env.DEV) {
-    items.push({ id: 'donate', label: 'Donate', to: '/donate', routeName: 'donate', dot: 'red' })
-    items.push({ id: 'store', label: 'Store', to: '/store', routeName: 'store', dot: 'yellow' })
-  }
   return items
 })
+
+function commands() {
+  close()
+  window.dispatchEvent(new Event('pckt:commands'))
+}
 
 function close() {
   open.value = false
@@ -108,6 +107,7 @@ watch(
       </div>
 
       <ul class="site-nav-menu-list">
+        <li><button type="button" class="site-nav-menu-link" role="menuitem" @click="commands">Commands · Ctrl / ⌘ K</button></li>
         <li v-for="link in links" :key="link.id">
           <RouterLink
             :to="link.to"
