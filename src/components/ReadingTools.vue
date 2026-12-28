@@ -45,16 +45,23 @@ function remember() {
   const y = window.scrollY
   storage.update(s => {
     const item = s.recent.find(row => row.path === path)
-    if (item && !s.paused) item.y = y
+    if (!item || s.paused) return
+    item.y = y
+    const article = document.querySelector('article.page-content')
+    item.articleOffset = article && y > 0 ? -article.getBoundingClientRect().top : undefined
   })
 }
 onMounted(() => {
   const prior = shelf.value.recent.find(r => r.path === path)
   if (shelf.value.paused) return
   if (route.query.resume === '1' && !route.hash && prior?.y) {
-    // Allow the header and article to lay out before browser scroll anchoring.
+    // The toolbar and fork list above the article can change height.
     frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => window.scrollTo(0, prior.y))
+      const article = document.querySelector('article.page-content')
+      const y = article && typeof prior.articleOffset === 'number' && Number.isFinite(prior.articleOffset)
+        ? window.scrollY + article.getBoundingClientRect().top + prior.articleOffset
+        : prior.y
+      window.scrollTo(0, y)
     })
   }
   storage.update(s => recordVisit(s, { ...entry(), y: prior?.y || 0 }))

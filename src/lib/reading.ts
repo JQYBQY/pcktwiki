@@ -3,6 +3,7 @@ export interface Reading {
   title: string
   wiki: string
   y: number
+  articleOffset?: number
 }
 export interface Bookmark extends Reading { list: string }
 export interface Shelf { recent: Reading[]; saved: Bookmark[]; paused: boolean }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { listForksOfWiki, type ForkOfWiki } from '@/lib/lichen/fork-discovery'
 
@@ -9,44 +9,30 @@ const props = defineProps<{
 }>()
 
 const forks = ref<ForkOfWiki[]>([])
-const loading = ref(false)
-const loaded = ref(false)
 
-async function load() {
-  if (!props.wikiUri) return
-  loading.value = true
-  try {
-    forks.value = await listForksOfWiki(props.wikiUri)
-  } finally {
-    loading.value = false
-    loaded.value = true
-  }
-}
-
-onMounted(() => {
-  void load()
-})
-
+// An empty loading panel above the article moves both section links and
+// restored reading positions when discovery finishes.
 watch(
   () => props.wikiUri,
-  () => {
-    loaded.value = false
+  async (uri, _, onCleanup) => {
     forks.value = []
-    void load()
+    let active = true
+    onCleanup(() => { active = false })
+    const results = await listForksOfWiki(uri)
+    if (active) forks.value = results
   },
+  { immediate: true },
 )
 </script>
 
 <template>
-  <section v-if="loading || forks.length" class="forks-panel">
+  <section v-if="forks.length" class="forks-panel">
     <h2 class="forks-title">
       Forks
-      <span v-if="forks.length" class="forks-count">{{ forks.length }}</span>
+      <span class="forks-count">{{ forks.length }}</span>
     </h2>
 
-    <p v-if="loading" class="muted forks-empty">Checking the network…</p>
-
-    <ul v-else class="forks-list">
+    <ul class="forks-list">
       <li v-for="fork in forks" :key="fork.uri">
         <RouterLink class="forks-link" :to="`/@${fork.handle}/${fork.slug}`">
           <span class="forks-handle">@{{ fork.handle }}</span>
@@ -111,10 +97,5 @@ watch(
 
 .forks-slug {
   color: var(--pckt-text-muted);
-}
-
-.forks-empty {
-  margin: 0;
-  font-size: 0.8125rem;
 }
 </style>
