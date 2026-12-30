@@ -10,7 +10,7 @@ test.describe('Wikis', () => {
   test('serves the spark favicon before boot and changes its color from the site menu', async ({ app, browser, screen }) => {
     const initialHtml = await (await fetch(app.baseUrl)).text()
     const favicon = initialHtml.match(/<link rel="icon" type="image\/svg\+xml" href="([^"]+)"/)?.[1]
-    expect(favicon).toBe('/favicon.svg')
+    expect(favicon).toBe('/spark-favicon.svg')
     const asset = await fetch(new URL(favicon!, app.baseUrl))
     expect(asset.ok).toBe(true)
     expect(await asset.text()).toContain('fill="#FF5D5B"')

@@ -7,7 +7,7 @@ export function setFaviconSparkColor(sparkColor: string): void {
   if (!link) return
 
   const href = sparkColor === PCKT_WORDMARK_COLORS[0]
-    ? assetUrl('favicon.svg')
+    ? assetUrl('spark-favicon.svg')
     : `data:image/svg+xml,${encodeURIComponent(sparkLogomarkSvg(sparkColor))}`
   if (link.getAttribute('href') !== href) link.href = href
 }
