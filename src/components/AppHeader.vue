@@ -14,6 +14,7 @@ import { blobCid, buildBlobUrl, resolveBlobDisplayUrl } from '@/lib/atproto/blob
 import { getCachedDid, getCachedPdsUrl } from '@/lib/atproto/handle-cache'
 import { normalizeHandle } from '@/lib/config'
 import { primaryWikiForHost } from '@/lib/host-routing'
+import { joyboyWordmarkSource } from '@/lib/joyboy-wordmark'
 import { getPublicWikiCache } from '@/lib/lichen/wiki-cache'
 import { canManage } from '@/lib/lichen/collections'
 import { refreshSuffixColor } from '@/lib/pckt-brand-color'
@@ -116,11 +117,10 @@ async function resolveHeaderUrl(did: string, image: unknown): Promise<string | n
   }
 }
 
-const joyboyWordmark = assetUrl('brand-assets/joyboy-wordmark.svg?v=2')
 const primaryWiki = primaryWikiForHost(window.location.hostname)
 const isJoyboyWiki = computed(() => routeWikiHandle.value === 'joyboy.wiki' && routeWikiSlug.value === 'joyboy')
 const usesJoyboyWordmark = computed(() => isJoyboyWiki.value && !wikiHeaderImageUrl.value)
-const centerBrandSrc = computed(() => wikiHeaderImageUrl.value ?? (usesJoyboyWordmark.value ? joyboyWordmark : defaultWordmark))
+const centerBrandSrc = computed(() => wikiHeaderImageUrl.value ?? (usesJoyboyWordmark.value ? joyboyWordmarkSource() : defaultWordmark))
 const centerBrandIsWiki = computed(() => Boolean(wikiHeaderImageUrl.value) || usesJoyboyWordmark.value)
 const centerBrandTo = computed(() => {
   const handle = routeWikiHandle.value
