@@ -33,7 +33,10 @@ const props = defineProps<{
 const router = useRouter()
 const auth = useAuthStore()
 const lichen = useLichenStore()
-const { active: editModeActive, enter: enterEditMode, saving: editSaving, exit: exitEditMode, requestSave } = useWikiEditMode()
+const {
+  active: editModeActive, enter: enterEditMode, saving: editSaving, exit: exitEditMode, requestSave,
+  openTarget, open: openEditTarget, closeModal,
+} = useWikiEditMode()
 const { canDelete, deleting, deleteError, deleteArticle } = useDeleteWikiArticle()
 const { active: themeModeActive, enter: enterThemeMode } = useWikiThemeMode()
 const watched = ref(isWikiWatched(props.wikiUri))
@@ -152,6 +155,12 @@ defineExpose({
         <button v-if="canManage" type="button" class="btn btn-ghost btn-sm" :disabled="editSaving" @click="enterThemeMode">
           Edit theme
         </button>
+        <button v-if="canManage" type="button" class="btn btn-ghost btn-sm" :aria-expanded="openTarget === 'media'"
+          @click="openTarget === 'media' ? closeModal() : openEditTarget('media')">
+          Media
+        </button>
+        <RouterLink v-if="canManage" :to="{ name: 'wiki-forum', params: { handle: ownerHandle, wikiSlug }, query: { settings: '1' } }"
+          class="btn btn-ghost btn-sm">Forum settings</RouterLink>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="editSaving" @click="exitEditMode">
           Cancel edits
         </button>

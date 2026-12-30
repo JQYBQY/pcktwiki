@@ -9,6 +9,7 @@ export type WikiEditTarget =
   | 'headerLinks'
   | 'navbarLinks'
   | 'headerImage'
+  | 'media'
 
 /** Shared across AppHeader (outside router-view) and WikiPage. */
 const active = ref(false)

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, useId, watch } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { useAnchoredPopover } from '@/composables/useAnchoredPopover'
 import { useMenuDismissGroup } from '@/composables/useMenuDismissGroup'
 import { useOverlayDismiss } from '@/composables/useOverlayDismiss'
 import { useUnifiedNotifications } from '@/composables/useUnifiedNotifications'
 import { formatNotificationTime } from '@/lib/notifications'
+import type { MemberRole } from '@/types/lichen'
 import type { UnifiedNotification } from '@/lib/notifications-unified'
 
 const panelId = useId()
@@ -13,8 +14,22 @@ const open = ref(false)
 const rootRef = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
-const { rows, loading, unreadCount: totalUnreadCount, load, markAllRead, openRow } =
+const { rows, loading, unreadCount, load, markAllRead, openRow, joinRequests } =
   useUnifiedNotifications(useRouter())
+const totalUnreadCount = computed(() => unreadCount.value + joinRequests.totalPending.value)
+const tabs = [{ id: 'activity', label: 'Activity' }, { id: 'requests', label: 'Join requests' }] as const
+const selectedTab = ref<(typeof tabs)[number]['id']>('activity')
+const requestRole = ref<MemberRole>('contributor')
+
+async function moveTab(event: KeyboardEvent) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  const list = event.currentTarget as HTMLElement
+  selectedTab.value = event.key === 'Home' ? 'activity' : event.key === 'End' ? 'requests'
+    : selectedTab.value === 'activity' ? 'requests' : 'activity'
+  await nextTick()
+  list.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
+}
 
 function close() {
   open.value = false
@@ -67,25 +82,75 @@ watch(open, (isOpen) => {
     <section v-if="open" :id="panelId" ref="panel" class="notif-panel" aria-label="Wiki notifications" popover="manual">
       <header class="notif-header">
         <h2>Wiki notifications</h2>
-        <button v-if="totalUnreadCount" type="button" class="btn btn-sm btn-ghost" @click="markAllRead">
+        <button v-if="selectedTab === 'activity' && unreadCount" type="button" class="btn btn-sm btn-ghost" @click="markAllRead">
           Mark all read
         </button>
       </header>
-      <p v-if="!rows.length" class="notif-empty" role="status">
-        {{ loading ? 'Loading notifications…' : 'No wiki notifications yet.' }}
-      </p>
-      <ul v-else class="notif-list">
-        <li v-for="row in rows.slice(0, 30)" :key="row.id">
-          <button type="button" class="notif-row" :class="{ 'notif-row-read': row.read }" @click="openNotification(row)">
-            <strong>{{ row.headline }}</strong>
-            <span v-if="row.detail">{{ row.detail }}</span>
-            <span v-if="rowMeta(row)" class="muted">{{ rowMeta(row) }}</span>
-          </button>
-        </li>
-      </ul>
-      <footer class="notif-footer">
-        <RouterLink to="/library" @click="close">Wiki library</RouterLink>
-      </footer>
+      <div class="notif-tabs" role="tablist" aria-label="Notification views" @keydown="moveTab">
+        <button
+          v-for="tab in tabs"
+          :id="`${panelId}-tab-${tab.id}`"
+          :key="tab.id"
+          type="button"
+          role="tab"
+          class="btn btn-sm btn-ghost"
+          :aria-controls="`${panelId}-${tab.id}`"
+          :aria-selected="selectedTab === tab.id"
+          :tabindex="selectedTab === tab.id ? 0 : -1"
+          @click="selectedTab = tab.id"
+        >
+          {{ tab.label }}
+          <span v-if="tab.id === 'requests' && joinRequests.totalPending.value">{{ joinRequests.totalPending.value }}</span>
+        </button>
+      </div>
+      <div v-show="selectedTab === 'activity'" :id="`${panelId}-activity`" role="tabpanel" :aria-labelledby="`${panelId}-tab-activity`">
+        <p v-if="!rows.length" class="notif-empty" role="status">
+          {{ loading ? 'Loading notifications…' : 'No wiki notifications yet.' }}
+        </p>
+        <ul v-else class="notif-list">
+          <li v-for="row in rows.slice(0, 30)" :key="row.id">
+            <button type="button" class="notif-row" :class="{ 'notif-row-read': row.read }" @click="openNotification(row)">
+              <strong>{{ row.headline }}</strong>
+              <span v-if="row.detail">{{ row.detail }}</span>
+              <span v-if="rowMeta(row)" class="muted">{{ rowMeta(row) }}</span>
+            </button>
+          </li>
+        </ul>
+        <footer class="notif-footer">
+          <RouterLink to="/library" @click="close">Wiki library</RouterLink>
+        </footer>
+      </div>
+      <div v-show="selectedTab === 'requests'" :id="`${panelId}-requests`" role="tabpanel" :aria-labelledby="`${panelId}-tab-requests`">
+        <p v-if="(loading || joinRequests.loading.value) && !joinRequests.totalPending.value" class="notif-empty" role="status">
+          Loading join requests…
+        </p>
+        <p v-else-if="!joinRequests.totalPending.value && !joinRequests.error.value" class="notif-empty" role="status">
+          No pending join requests.
+        </p>
+        <div v-if="joinRequests.totalPending.value" class="request-role">
+          <label :for="`${panelId}-role`">Approve as</label>
+          <select :id="`${panelId}-role`" v-model="requestRole" class="select" :disabled="!!joinRequests.deciding.value">
+            <option value="viewer">Viewer</option>
+            <option value="contributor">Contributor</option>
+            <option value="admin">Admin</option>
+          </select>
+        </div>
+        <section v-for="group in joinRequests.groups.value" :key="group.wiki.uri" class="request-group">
+          <h3>{{ group.wiki.name }}</h3>
+          <ul>
+            <li v-for="request in group.requests" :key="request.uri">
+              <p>{{ request.requesterDid }}</p>
+              <div class="request-actions">
+                <button type="button" class="btn btn-primary btn-sm" :disabled="!!joinRequests.deciding.value"
+                  @click="joinRequests.decide(request, requestRole)">Approve</button>
+                <button type="button" class="btn btn-ghost btn-sm" :disabled="!!joinRequests.deciding.value"
+                  @click="joinRequests.decide(request, null)">Deny</button>
+              </div>
+            </li>
+          </ul>
+        </section>
+        <p v-if="joinRequests.error.value" class="notif-empty error-text" role="alert">{{ joinRequests.error.value }}</p>
+      </div>
     </section>
   </div>
 </template>
@@ -213,5 +278,52 @@ watch(open, (isOpen) => {
   margin: 0;
   padding: 0.75rem;
   font-size: 0.875rem;
+}
+.notif-tabs,
+.request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.notif-tabs,
+.request-role,
+.request-group {
+  padding: 0.5rem 0.75rem;
+}
+
+.notif-tabs {
+  border-bottom: 1px solid var(--pckt-border);
+}
+
+.notif-tabs [aria-selected="true"] {
+  background: var(--pckt-bg-muted);
+  border-color: var(--pckt-border);
+}
+
+.request-role .select {
+  margin-top: 0.25rem;
+}
+
+.request-group h3 {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.request-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.request-group li {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--pckt-border);
+}
+
+.request-group p {
+  margin: 0 0 0.3rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
 }
 </style>

@@ -50,6 +50,20 @@ onMounted(async () => {
   }
 })
 
+async function moveToTrash(wiki: LichenWikiRecord) {
+  if (!auth.agent || auth.did !== wiki.ownerDid || trashBusyUri.value) return
+  if (prompt(`Type “${wiki.name}” to move this wiki to Trash for ${WIKI_TRASH_RETENTION_DAYS} days.`)?.trim() !== wiki.name) return
+  trashBusyUri.value = wiki.uri
+  trashError.value = ''
+  try {
+    await lichen.trashWiki(auth.agent, wiki)
+  } catch (err) {
+    trashError.value = err instanceof Error ? err.message : 'Could not move wiki to Trash'
+  } finally {
+    trashBusyUri.value = null
+  }
+}
+
 async function restore(wiki: LichenWikiRecord) {
   if (!auth.agent || trashBusyUri.value) return
   trashBusyUri.value = wiki.uri
@@ -65,7 +79,7 @@ async function restore(wiki: LichenWikiRecord) {
 
 async function purgeForever(wiki: LichenWikiRecord) {
   if (!auth.agent || trashBusyUri.value) return
-  if (!confirm(`Permanently delete “${wiki.name}”? This cannot be undone.`)) return
+  if (prompt(`Type “${wiki.name}” to permanently delete this wiki.`)?.trim() !== wiki.name) return
   trashBusyUri.value = wiki.uri
   trashError.value = ''
   try {
@@ -157,18 +171,22 @@ async function purgeForever(wiki: LichenWikiRecord) {
               >
                 Settings
               </RouterLink>
+              <button
+                type="button" class="btn btn-ghost" :disabled="!!trashBusyUri"
+                @click="moveToTrash(wiki)"
+              >Move to trash</button>
             </div>
           </li>
         </ul>
 
+        <p v-if="trashError" class="error-text" role="alert">{{ trashError }}</p>
         <section v-if="trashedWikis.length" class="trash-section">
           <header class="trash-header">
-            <h2>Recently deleted</h2>
+            <h2>Trash</h2>
             <p class="muted">
               Restorable for {{ WIKI_TRASH_RETENTION_DAYS }} days, then permanently removed.
             </p>
           </header>
-          <p v-if="trashError" class="error-text">{{ trashError }}</p>
           <ul class="wiki-list">
             <li v-for="wiki in trashedWikis" :key="wiki.uri" class="wiki-item card trash-item">
               <div>

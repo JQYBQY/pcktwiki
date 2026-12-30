@@ -70,8 +70,9 @@ export async function writePolicyRecord(
   fields: PolicyFields,
   rkey = TID.now().toString(),
   repoDid?: string,
+  previous?: Pick<LichenPolicyRecord, 'cid' | 'createdAt'>,
 ): Promise<LichenPolicyRecord> {
-  const createdAt = new Date().toISOString()
+  const createdAt = previous?.createdAt ?? new Date().toISOString()
   const record = typedRecord(COLLECTIONS.policy, {
     wikiRef,
     createdAt,
@@ -98,6 +99,7 @@ export async function writePolicyRecord(
     repo: repoDid ?? agent.accountDid,
     collection: COLLECTIONS.policy,
     rkey,
+    ...(previous?.cid ? { swapRecord: previous.cid } : {}),
     record: record as RecordValue,
   })
 
@@ -128,13 +130,8 @@ export async function updatePolicyRecord(
 ): Promise<LichenPolicyRecord> {
   const parsed = parseAtUri(policy.uri)
   if (!parsed) throw new Error('Invalid policy URI')
-  return writePolicyRecord(
-    agent,
-    policy.wikiRef,
-    { ...fields },
-    parsed.rkey,
-    parsed.did,
-  ).then((updated) => ({ ...updated, createdAt: policy.createdAt }))
+  const { uri: _uri, cid, wikiRef, createdAt, ...existingFields } = policy
+  return writePolicyRecord(agent, wikiRef, { ...existingFields, ...fields }, parsed.rkey, parsed.did, { cid, createdAt })
 }
 
 // ---------------------------------------------------------------------------

@@ -38,6 +38,7 @@ const appRoutes: RouteRecordRaw[] = [
   page('/privacy', 'privacy', () => import('@/pages/SiteInformationPage.vue')),
   page('/search', 'global-search', () => import('@/pages/GlobalSearchPage.vue')),
   page('/library', 'library', () => import('@/pages/LibraryPage.vue')),
+  page('/library/:handle/:wikiSlug/transfers', 'wiki-transfers', () => import('@/pages/WikiTransfersPage.vue'), true),
   page('/feed', 'follow-feed', () => import('@/pages/FollowFeedPage.vue')),
   page('/draft/:draftId/:noteSlug?', 'draft-wiki', () => import('@/pages/DraftWikiPage.vue')),
   page('/dashboard', 'dashboard', () => import('@/pages/DashboardPage.vue'), true),

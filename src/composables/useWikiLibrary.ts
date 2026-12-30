@@ -1,6 +1,7 @@
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
+import { canManage } from '@/lib/lichen/collections'
 import { getForks } from '@/lib/lichen/fork'
 import { computeForkChanges } from '@/lib/lichen/fork-sync'
 import { getWatchlist, getDiscussionWatchlist } from '@/lib/watchlist'
@@ -72,6 +73,19 @@ export function useWikiLibrary() {
         handle: auth.handle ?? undefined,
         wikiSlug: wiki.slug,
         path: auth.handle ? `/@${auth.handle}/${wiki.slug}` : `/dashboard`,
+      })
+    }
+
+    const managing = lichen.currentWiki
+    const managerHandle = lichen.ownerHandle
+    if (auth.did && managing && managerHandle && canManage(lichen.access) && !result.some(item => item.id === managing.uri)) {
+      result.push({
+        id: managing.uri,
+        type: 'member',
+        name: managing.name,
+        handle: managerHandle,
+        wikiSlug: managing.slug,
+        path: `/@${managerHandle}/${managing.slug}`,
       })
     }
 

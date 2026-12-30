@@ -55,6 +55,7 @@ export async function mockServices(browser: Browser, appUrl: string, options: {
   rateLimitSearch?: boolean
   editableWiki?: boolean
   directorySnapshot?: 'available' | 'missing'
+  joinRequest?: boolean
 } = {}) {
   const origin = new URL(appUrl).origin
   const searchTimes: number[] = []
@@ -77,6 +78,13 @@ export async function mockServices(browser: Browser, appUrl: string, options: {
       noteRef: guide.uri, atRevision: revision.uri, content: 'Follow the old trail uphill.',
     })
     for (const item of [guide, revision, snapshot]) repoRecords.set(item.uri, item)
+  }
+  const requesterDid = 'did:plc:cccccccccccccccccccccccc'
+  const memberRequest = 'wiki.lichen.memberRequest'
+  if (options.joinRequest) {
+    const item = record(memberRequest, postKey, { wikiRef })
+    item.uri = `at://${requesterDid}/${memberRequest}/${postKey}`
+    repoRecords.set(item.uri, item)
   }
   await browser.route('**/*', async (route) => {
     const url = new URL(route.request.url)
@@ -121,7 +129,7 @@ export async function mockServices(browser: Browser, appUrl: string, options: {
           return json({})
         }
         const collection = url.searchParams.get('collection') ?? ''
-        const prefix = `at://${did}/${collection}/`
+        const prefix = `at://${url.searchParams.get('repo') ?? did}/${collection}/`
         if (nsid === 'com.atproto.repo.listRecords') {
           return json({ records: [...repoRecords.values()].filter((item) => item.uri.startsWith(prefix)) })
         }
@@ -134,6 +142,10 @@ export async function mockServices(browser: Browser, appUrl: string, options: {
       case 'relay1.us-west.bsky.network':
         return json({ repos: options.directorySnapshot ? [{ did }] : [] })
       case 'constellation.microcosm.blue':
+        if (options.joinRequest && url.searchParams.get('source') === memberRequest + ':wikiRef' &&
+            url.searchParams.get('subject') === wikiRef) {
+          return json({ records: [{ did: requesterDid, collection: memberRequest, rkey: postKey }], total: 1 })
+        }
         return json({ links: {}, records: [], total: 0 })
       case 'api.pub-search.waow.tech':
         return json({ results: [{

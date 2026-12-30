@@ -1646,11 +1646,13 @@ export const useLichenStore = defineStore('lichen', () => {
   }
 
   /** Soft-delete: hide the wiki for 30 days so it can be restored. */
-  async function deleteCurrentWiki(agent: Agent): Promise<void> {
-    const wiki = currentWiki.value
-    if (!wiki) throw new Error('No wiki selected')
-    if (wiki.ownerDid !== agent.accountDid) {
+  async function trashWiki(agent: Agent, selected: LichenWikiRecord): Promise<void> {
+    if (selected.ownerDid !== agent.accountDid) {
       throw new Error('Only the wiki owner can delete it')
+    }
+    const wiki = await getWikiBySlug(agent, selected.ownerDid, selected.slug)
+    if (!wiki || wiki.uri !== selected.uri || wiki.name !== selected.name) {
+      throw new Error('The wiki changed. Reload the Dashboard before moving it to Trash.')
     }
     if (isWikiTrashed(wiki)) {
       throw new Error('This wiki is already in the trash')
@@ -1665,7 +1667,7 @@ export const useLichenStore = defineStore('lichen', () => {
       deletedFromVisibility: wiki.visibility,
       visibility: 'private',
     }
-    await updateWikiRecord(agent, trashed)
+    await updateWikiRecord(agent, trashed, wiki.cid)
     patchWikiInList(trashed)
     clearLoadedWikiState(wiki.uri, wiki.slug)
   }
@@ -3189,7 +3191,7 @@ export const useLichenStore = defineStore('lichen', () => {
     mergeBranchIntoParent,
     countMergeableRevisions,
     migrateBranchSlug,
-    deleteCurrentWiki,
+    trashWiki,
     renameCurrentWikiSlug,
     restoreWiki,
     purgeWiki,

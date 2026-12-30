@@ -201,6 +201,10 @@ function navbarHref(url: string): string {
  * reserved budget so the collapse decision already accounts for it.
  */
 function measureNavbar(): void {
+  if (usesJoyboyWordmark.value && showNavbarEditTarget.value && !editingNavbar.value) {
+    navCollapsed.value = true
+    return
+  }
   if (!showNavbarEditTarget.value || editingNavbar.value) {
     navCollapsed.value = false
     return
@@ -243,6 +247,7 @@ watch(
   () =>
     [
       showNavbarEditTarget.value,
+      usesJoyboyWordmark.value,
       editingNavbar.value,
       navbarLinks.value.length,
       auth.isAuthenticated,
@@ -287,6 +292,7 @@ function onBrandMenuClick(event: Event, toggle: (event: Event) => void) {
     aria-label="Site navigation"
     :class="{
       'header-home': isHome,
+      'header-joyboy': usesJoyboyWordmark,
       'header-minimal': isWikiView,
       'header-has-wiki-nav': showNavbarEditTarget,
       'is-nav-collapsed': navCollapsed,
@@ -594,6 +600,37 @@ header.header-has-wiki-nav .header-wiki-nav--editing {
   display: flex;
   align-items: center;
   min-width: 0;
+}
+
+header.header-joyboy .header-wiki-brand-wrap {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+header.header-joyboy .header-wiki-brand-wrap :deep(.wiki-editable-editor) {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+header.header-joyboy .header-wiki-nav--editing {
+  top: calc(100% + 0.4rem);
+  transform: translateX(-50%);
+  max-width: calc(100vw - 2rem);
+  padding: 0.25rem;
+  background: var(--pckt-bg-elevated);
+}
+
+@media (max-width: 850px) {
+  header.header-joyboy .header-inner {
+    padding-top: 2.75rem;
+  }
+
+  header.header-joyboy .header-wiki-brand-wrap {
+    top: 0.625rem;
+    transform: translateX(-50%);
+  }
 }
 
 .header-logo-empty,

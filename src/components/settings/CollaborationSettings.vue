@@ -8,12 +8,7 @@ import { getAuthenticatedAgent, resolveHandleToDid } from '@/lib/atproto/auth'
 import HandleTypeahead from '@/components/HandleTypeahead.vue'
 import type { PageGrantRole, WikiEditAccess, WikiImageMode } from '@/types/lichen'
 
-/**
- * Wiki settings for collaboration: who can contribute, whether edits land in
- * an approval queue, the photo ladder, per-article grants, and the
- * approved-photo registry. Everything here writes `wiki.pckt.*` records to
- * the wiki owner's repo.
- */
+const props = defineProps<{ section: 'access' | 'forum' | 'media' }>()
 const lichen = useLichenStore()
 
 const wikiRef = computed(() => lichen.currentWiki?.uri ?? '')
@@ -34,9 +29,9 @@ const policySaving = ref(false)
 const policyError = ref('')
 
 watch(
-  wikiRef,
-  () => {
-    const resolved = resolveWikiPolicy(lichen.policyRecord)
+  [wikiRef, () => lichen.policyRecord],
+  ([uri, record]) => {
+    const resolved = resolveWikiPolicy(record?.wikiRef === uri ? record : null)
     editAccess.value = resolved.editAccess
     suggestionsEnabled.value = resolved.suggestionsEnabled
     imageMode.value = resolved.imageMode
@@ -55,15 +50,23 @@ async function savePolicy() {
   policySaving.value = true
   policyError.value = ''
   try {
-    await lichen.setWikiPolicy(agent, {
-      editAccess: editAccess.value,
-      suggestionsEnabled: suggestionsEnabled.value,
-      imageMode: imageMode.value,
-      imageSubmissions: imageSubmissions.value,
-      forumEnabled: forumEnabled.value,
-      forumThreads: forumThreads.value,
-      forumMods: [...forumMods.value],
-    })
+    if (props.section === 'forum') {
+      await lichen.setWikiPolicy(agent, {
+        forumEnabled: forumEnabled.value,
+        forumThreads: forumThreads.value,
+        forumMods: [...forumMods.value],
+      })
+    } else if (props.section === 'media') {
+      await lichen.setWikiPolicy(agent, {
+        imageMode: imageMode.value,
+        imageSubmissions: imageSubmissions.value,
+      })
+    } else {
+      await lichen.setWikiPolicy(agent, {
+        editAccess: editAccess.value,
+        suggestionsEnabled: suggestionsEnabled.value,
+      })
+    }
     policySaved.value = true
     setTimeout(() => {
       policySaved.value = false
@@ -95,9 +98,6 @@ const articleSlugs = computed(() =>
 )
 
 async function agentForWrite() {
-  // SettingsPage only mounts this for wikis the signed-in user manages; the
-  // store actions write through the wiki owner's repo, which only the
-  // owner's session can actually reach.
   return getAuthenticatedAgent()
 }
 
@@ -169,7 +169,7 @@ async function removeMedia(uri: string) {
 </script>
 
 <template>
-  <section class="card section">
+  <section v-if="section === 'access'" class="card section">
     <h2>Collaboration</h2>
     <p class="muted">
       Stored as <code>wiki.pckt.policy</code>. People outside the owner’s account always
@@ -197,33 +197,14 @@ async function removeMedia(uri: string) {
       </label>
     </div>
 
-    <div class="field">
-      <label class="label" for="collab-image-mode">Photos contributors can add</label>
-      <select id="collab-image-mode" v-model="imageMode" class="select">
-        <option value="any">Any photo — upload freely</option>
-        <option value="approved">Approved photos only</option>
-        <option value="none">Text only — no photos</option>
-      </select>
-    </div>
-
-    <div class="field">
-      <label class="check">
-        <input v-model="imageSubmissions" type="checkbox" />
-        <span>
-          Accept photo submissions
-          <span class="muted">— contributors can send photos for your approval</span>
-        </span>
-      </label>
-    </div>
-
     <button type="button" class="btn btn-primary" :disabled="policySaving" @click="savePolicy">
       {{ policySaving ? 'Saving…' : policySaved ? 'Saved!' : 'Save collaboration policy' }}
     </button>
     <p v-if="policyError" class="error-text">{{ policyError }}</p>
   </section>
 
-  <section class="card section">
-    <h2>Forum</h2>
+  <section v-if="section === 'forum'" class="card section" id="forum-settings">
+    <h2>Forum settings</h2>
     <p class="muted">
       Discussions run on Bluesky threads anchored to this wiki. Mods can hide any topic or
       reply from this wiki's forum — the posts themselves stay on Bluesky.
@@ -264,11 +245,12 @@ async function removeMedia(uri: string) {
     </div>
 
     <button type="button" class="btn btn-secondary" :disabled="policySaving" @click="savePolicy">
-      {{ policySaving ? 'Saving…' : 'Save forum settings' }}
+      {{ policySaving ? 'Saving…' : policySaved ? 'Saved!' : 'Save forum settings' }}
     </button>
+    <p v-if="policyError" class="error-text" role="alert">{{ policyError }}</p>
   </section>
 
-  <section class="card section">
+  <section v-if="section === 'access'" class="card section">
     <h2>Article permissions</h2>
     <p class="muted">
       Per-article grants (<code>wiki.pckt.pageGrant</code>) override the wiki-wide policy for
@@ -338,7 +320,34 @@ async function removeMedia(uri: string) {
     <p v-if="grantError" class="error-text">{{ grantError }}</p>
   </section>
 
-  <section class="card section">
+  <section v-if="section === 'media'" class="card section">
+    <h2>Photo permissions</h2>
+    <div class="field">
+      <label class="label" for="collab-image-mode">Photos contributors can add</label>
+      <select id="collab-image-mode" v-model="imageMode" class="select">
+        <option value="any">Any photo — upload freely</option>
+        <option value="approved">Approved photos only</option>
+        <option value="none">Text only — no photos</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label class="check">
+        <input v-model="imageSubmissions" type="checkbox" />
+        <span>
+          Accept photo submissions
+          <span class="muted">— contributors can send photos for your approval</span>
+        </span>
+      </label>
+    </div>
+
+    <button type="button" class="btn btn-primary" :disabled="policySaving" @click="savePolicy">
+      {{ policySaving ? 'Saving…' : policySaved ? 'Saved!' : 'Save photo permissions' }}
+    </button>
+    <p v-if="policyError" class="error-text" role="alert">{{ policyError }}</p>
+  </section>
+
+  <section v-if="section === 'media'" class="card section">
     <h2>Approved photos</h2>
     <p class="muted">
       Photos contributors may embed when the policy is “approved photos only”. Approving a

@@ -6,7 +6,9 @@ const mocks = vi.hoisted(() => ({
   auth: { agent: { accountDid: 'did:a' }, did: 'did:a', handle: 'a.test' },
   watch: { loadNotifications: vi.fn(), notifications: { value: [] as unknown[] }, isRead: () => false, markAllRead: vi.fn() },
   forum: { load: vi.fn(), rows: { value: [] as unknown[] }, markAllRead: vi.fn() },
-  reviews: { loadForWikis: vi.fn(), pendingByWiki: { value: {} } },
+  listRequests: vi.fn(),
+  approveRequest: vi.fn(),
+  denyRequest: vi.fn(),
 }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => mocks.auth }))
 vi.mock('@/stores/lichen', () => ({
@@ -14,13 +16,17 @@ vi.mock('@/stores/lichen', () => ({
 }))
 vi.mock('./useWatchNotifications', () => ({ useWatchNotifications: () => mocks.watch }))
 vi.mock('./useForumNotifications', () => ({ useForumNotifications: () => mocks.forum }))
-vi.mock('./useMemberRequestNotifications', () => ({ useMemberRequestNotifications: () => mocks.reviews }))
+vi.mock('@/lib/lichen/member-requests', () => ({
+  listIncomingMemberRequests: mocks.listRequests,
+  approveMemberRequest: mocks.approveRequest,
+  denyMemberRequest: mocks.denyRequest,
+}))
 vi.mock('@/lib/lichen/suggestions-remote', () => ({ listIncomingSuggestions: async () => [] }))
 vi.mock('@/lib/notifications', () => ({ notificationHeadline: () => 'Edit', notificationPath: () => '/atlas' }))
 beforeEach(() => {
   mocks.watch.notifications.value = []
   mocks.forum.rows.value = []
-  mocks.reviews.pendingByWiki.value = {}
+  mocks.listRequests.mockResolvedValue([])
   mocks.auth.agent = { accountDid: 'did:a' }
   mocks.auth.did = 'did:a'
 })
@@ -42,13 +48,12 @@ it('shows newly fetched rows on the first open and keeps a slow forum from block
     await Promise.resolve()
     mocks.watch.notifications.value = [{ id: 'edit', wikiName: 'Atlas', createdAt: '2026-01-01' }]
   })
-  mocks.reviews.loadForWikis.mockImplementationOnce(async () => {
-    await Promise.resolve()
-    mocks.reviews.pendingByWiki.value = { atlas: [{ uri: 'request' }] }
-  })
+  mocks.listRequests.mockResolvedValueOnce([{ uri: 'request', wikiRef: 'atlas' }])
   const done = state.load()
   await new Promise((resolve) => setTimeout(resolve, 0))
-  expect(state.rows.value.map((row) => row.id).sort()).toEqual(['edit', 'review:join:atlas'])
+  expect(state.rows.value.map((row) => row.id)).toEqual(['edit'])
+  expect(state.joinRequests.totalPending.value).toBe(1)
+  expect(state.joinRequests.groups.value[0]?.wiki.name).toBe('Atlas')
   state.markAllRead()
   reply()
   await done

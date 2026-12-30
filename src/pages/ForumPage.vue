@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import { canManage } from '@/lib/lichen/collections'
 import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
@@ -30,12 +31,18 @@ function saveHidden(ids: Set<string>) {
   localStorage.setItem(HIDDEN_KEY, JSON.stringify([...ids]))
 }
 
+const CollaborationSettings = defineAsyncComponent(() => import('@/components/settings/CollaborationSettings.vue'))
+
 const route = useRoute()
 const auth = useAuthStore()
 const lichen = useLichenStore()
 
 const handle = computed(() => normalizeHandle(route.params.handle as string))
 const wikiSlug = computed(() => route.params.wikiSlug as string)
+const settingsOpen = ref(route.query.settings === '1')
+const canEditForumSettings = computed(() =>
+  lichen.currentWiki?.slug === wikiSlug.value && lichen.ownerHandle === handle.value && canManage(lichen.access),
+)
 const noteFilter = computed(() => {
   const raw = route.query.note
   return typeof raw === 'string' ? raw : null
@@ -220,19 +227,23 @@ watch(() => route.fullPath, load)
         </p>
       </header>
 
+      <div v-if="canEditForumSettings" class="forum-settings-action">
+        <button type="button" class="btn btn-secondary btn-sm" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen">
+          Forum settings
+        </button>
+      </div>
+      <CollaborationSettings
+        v-if="canEditForumSettings && settingsOpen"
+        :key="lichen.currentWiki?.uri"
+        section="forum"
+      />
+
       <div v-if="!forumCaps.enabled" class="card forum-closed">
         <h2>The forum is turned off</h2>
         <p class="muted">
           The owner of this wiki has closed the forum. Pages, edits, and suggestions work as
           usual.
         </p>
-        <RouterLink
-          v-if="canManageWiki"
-          class="btn btn-secondary btn-sm"
-          :to="`/@${handle}/${wikiSlug}/settings`"
-        >
-          Re-enable it in settings
-        </RouterLink>
       </div>
 
       <section v-else class="card forum-composer-card">
@@ -415,6 +426,8 @@ watch(() => route.fullPath, load)
 </template>
 
 <style scoped>
+.forum-settings-action { margin-block: 0.75rem; }
+
 .forum-page {
   padding: 2rem 1.25rem 6rem;
 }

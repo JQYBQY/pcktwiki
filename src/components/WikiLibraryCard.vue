@@ -41,6 +41,11 @@ async function togglePin() {
       >
         {{ item.pinned ? 'Pinned' : 'Pin' }}
       </button>
+      <RouterLink
+        v-if="(item.type === 'owned' || item.type === 'member') && item.handle && item.wikiSlug"
+        :to="{ name: 'wiki-transfers', params: { handle: item.handle, wikiSlug: item.wikiSlug } }"
+        class="btn btn-ghost btn-sm"
+      >Transfers</RouterLink>
       <RouterLink :to="item.path" class="btn btn-secondary btn-sm">Open</RouterLink>
     </div>
   </article>
@@ -53,6 +58,11 @@ async function togglePin() {
   align-items: flex-start;
   gap: 1rem;
   padding: 1rem 1.125rem;
+}
+
+.library-card-main {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .library-card h3 {
@@ -95,6 +105,13 @@ async function togglePin() {
 .library-card-actions {
   display: flex;
   gap: 0.4rem;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 420px) {
+  .library-card {
+    flex-direction: column;
+    gap: 0.5rem;
+  }
 }
 </style>

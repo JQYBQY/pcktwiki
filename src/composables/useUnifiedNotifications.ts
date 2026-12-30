@@ -5,6 +5,7 @@ import { useLichenStore } from '@/stores/lichen'
 import { useWatchNotifications } from '@/composables/useWatchNotifications'
 import { useForumNotifications } from '@/composables/useForumNotifications'
 import { useMemberRequestNotifications } from '@/composables/useMemberRequestNotifications'
+import { canManage } from '@/lib/lichen/collections'
 import { listIncomingSuggestions } from '@/lib/lichen/suggestions-remote'
 import { notificationHeadline, notificationPath } from '@/lib/notifications'
 import { stackWikiChangeRows, type UnifiedNotification } from '@/lib/notifications-unified'
@@ -27,7 +28,10 @@ export function useUnifiedNotifications(router: Router) {
   async function load() {
     const version = ++loadVersion
     const { agent, did } = auth
-    if (account !== did) rows.value = []
+    if (account !== did) {
+      rows.value = []
+      reviews.clear()
+    }
     account = did
     const current = () => loadVersion === version && auth.agent === agent && auth.did === did
     loading.value = true
@@ -79,25 +83,15 @@ export function useUnifiedNotifications(router: Router) {
       if (!lichen.activeWikis.length) await lichen.loadOwnerWikis(agent)
       if (!current()) return
       const owned = lichen.activeWikis.filter((wiki) => wiki.ownerDid === did)
-      if (!owned.length) return
-      await reviews.loadForWikis(agent, owned)
-      if (!current()) return
+      const requestWikis = [...owned]
+      const wikiInView = lichen.currentWiki
+      if (wikiInView && canManage(lichen.access) && !requestWikis.some(wiki => wiki.uri === wikiInView.uri)) {
+        requestWikis.push(wikiInView)
+      }
+      const requestLoad = reviews.loadForWikis(agent, requestWikis)
       const items: UnifiedNotification[] = []
       for (const wiki of owned) {
         if (!current()) return
-        const pending = reviews.pendingByWiki.value[wiki.uri]?.length ?? 0
-        if (pending) {
-          items.push({
-            id: `review:join:${wiki.slug}`,
-            source: 'review',
-            kind: 'review',
-            createdAt: new Date().toISOString(),
-            headline: `${pending} join request${pending === 1 ? '' : 's'}`,
-            meta: wiki.name,
-            href: auth.handle ? `/@${auth.handle}/${wiki.slug}/settings` : null,
-            read: false,
-          })
-        }
         try {
           const suggestions = await listIncomingSuggestions(agent, wiki.uri)
           if (!current()) return
@@ -118,6 +112,7 @@ export function useUnifiedNotifications(router: Router) {
         }
       }
       publish(items)
+      await requestLoad
     }
 
     await Promise.allSettled([loadWatched(), loadForum(), loadReviews()])
@@ -141,5 +136,5 @@ export function useUnifiedNotifications(router: Router) {
     }
   }
 
-  return { rows, loading, unreadCount, load, markAllRead, openRow }
+  return { rows, loading, unreadCount, load, markAllRead, openRow, joinRequests: reviews }
 }

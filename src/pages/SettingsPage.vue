@@ -1,30 +1,19 @@
 <script setup lang="ts">
 import { appUrl } from '@/lib/base-url'
 import { computed, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
 import { normalizeHandle } from '@/lib/config'
 import { resolveHandleToDid } from '@/lib/atproto/auth'
-import WikiMediaLibrary from '@/components/WikiMediaLibrary.vue'
 import HandleTypeahead from '@/components/HandleTypeahead.vue'
 import CollaborationSettings from '@/components/settings/CollaborationSettings.vue'
 import DockButtonsSettings from '@/components/settings/DockButtonsSettings.vue'
 import { DOCK_ENABLED } from '@/lib/wiki-dock'
-import { downloadWikiExport } from '@/lib/export/wiki-bundle'
-import WikiImportButton from '@/components/WikiImportButton.vue'
-import BackupCheck from '@/components/BackupCheck.vue'
-import { readQueue, sameQueuedWiki } from '@/lib/offline-queue'
-import type { LichenMemberRequestRecord, MemberRole } from '@/types/lichen'
+import type { MemberRole } from '@/types/lichen'
 import { canManage } from '@/lib/lichen/collections'
 import { isValidSlug } from '@/lib/atproto/lichen'
-import {
-  approveMemberRequest,
-  denyMemberRequest,
-  listIncomingMemberRequests,
-} from '@/lib/lichen/member-requests'
-
 const auth = useAuthStore()
 const lichen = useLichenStore()
 const route = useRoute()
@@ -32,15 +21,14 @@ const router = useRouter()
 
 const handle = computed(() => normalizeHandle(route.params.handle as string))
 const wikiSlug = computed(() => route.params.wikiSlug as string)
+const activeSection = computed(() => route.query.section === 'domain' ? 'domain' : 'access')
+
 const visibility = ref<'public' | 'private'>('public')
 const memberHandle = ref('')
 const memberRole = ref<MemberRole>('viewer')
 const saved = ref(false)
 const memberError = ref('')
 const inviteCopied = ref(false)
-const pendingRequests = ref<LichenMemberRequestRecord[]>([])
-const requestsLoading = ref(false)
-const requestRole = ref<MemberRole>('contributor')
 
 const loadedWiki = computed(() => {
   const wiki = lichen.currentWiki
@@ -52,28 +40,6 @@ const isOwner = computed(
 )
 const wikiMembers = computed(() =>
   lichen.memberships.filter((m) => m.wikiRef === lichen.currentWiki?.uri),
-)
-
-const deleteExpanded = ref(false)
-const deleteConfirmText = ref('')
-const deleting = ref(false)
-const deleteError = ref('')
-
-const purgeExpanded = ref(false)
-const purgeConfirmText = ref('')
-const purging = ref(false)
-const purgeError = ref('')
-
-const deleteConfirmTarget = computed(() => lichen.currentWiki?.name ?? '')
-const canConfirmDelete = computed(
-  () =>
-    !!deleteConfirmTarget.value &&
-    deleteConfirmText.value.trim() === deleteConfirmTarget.value,
-)
-const canConfirmPurge = computed(
-  () =>
-    !!deleteConfirmTarget.value &&
-    purgeConfirmText.value.trim() === deleteConfirmTarget.value,
 )
 
 const slugExpanded = ref(false)
@@ -108,18 +74,6 @@ const inviteUrl = computed(() => {
   return url.toString()
 })
 
-async function refreshRequests() {
-  if (!auth.agent || !lichen.currentWiki || !canManageWiki.value) return
-  requestsLoading.value = true
-  try {
-    pendingRequests.value = await listIncomingMemberRequests(auth.agent, lichen.currentWiki.uri)
-  } catch {
-    pendingRequests.value = []
-  } finally {
-    requestsLoading.value = false
-  }
-}
-
 onMounted(async () => {
   if (!auth.agent) {
     router.replace('/')
@@ -135,7 +89,6 @@ onMounted(async () => {
   if (!did) return
 
   if (lichen.currentWiki) visibility.value = lichen.currentWiki.visibility
-  await refreshRequests()
 })
 
 async function saveVisibility() {
@@ -172,26 +125,6 @@ async function removeMember(uri: string) {
   if (!auth.agent || !canManageWiki.value) return
   if (!confirm('Remove this member?')) return
   await lichen.removeMember(auth.agent, uri)
-}
-
-async function approveRequest(request: LichenMemberRequestRecord) {
-  if (!auth.agent || !lichen.currentWiki) return
-  const membership = await approveMemberRequest(
-    auth.agent,
-    request,
-    requestRole.value,
-    lichen.currentWiki.ownerDid,
-  )
-  const exists = lichen.memberships.some((m) => m.uri === membership.uri)
-  if (!exists) {
-    lichen.memberships.push(membership)
-  }
-  pendingRequests.value = pendingRequests.value.filter((item) => item.uri !== request.uri)
-}
-
-async function denyRequest(request: LichenMemberRequestRecord) {
-  await denyMemberRequest(request)
-  pendingRequests.value = pendingRequests.value.filter((item) => item.uri !== request.uri)
 }
 
 async function copyInvite() {
@@ -252,66 +185,6 @@ async function checkDomainDns() {
   }
 }
 
-const exporting = ref<'backup' | 'zim' | 'obsidian' | null>(null)
-const exportError = ref('')
-
-async function exportWiki(format: 'backup' | 'zim' | 'obsidian' = 'backup') {
-  const wiki = lichen.currentWiki
-  const viewer = auth.did
-  if (!wiki || !viewer || !canManageWiki.value || exporting.value) return
-  exporting.value = format
-  exportError.value = ''
-  try {
-    if (format === 'backup') {
-      await lichen.ensureFullHistory(auth.agent)
-      const current = lichen.currentWiki
-      if (current?.uri !== wiki.uri || current.slug !== wikiSlug.value || lichen.ownerHandle !== handle.value ||
-          viewer !== auth.did || !canManageWiki.value) throw new Error('The wiki or account changed. Try again.')
-      if (!lichen.fullHistoryLoaded || lichen.cachedFrom !== null || lichen.error ||
-          lichen.notes.some((note) => note.damagedRevisions)) {
-        throw new Error('The complete edit history is unavailable. Reconnect and retry, or export the available pages as an Obsidian vault.')
-      }
-      if (viewer === current.ownerDid && readQueue().some((edit) => sameQueuedWiki(edit, current.uri, current.slug, handle.value))) {
-        throw new Error('Resolve queued edits before backing up. You can still save the current text as an Obsidian vault.')
-      }
-      // The ZIP builder awaits media requests. Keep pages paired with the revisions captured now.
-      const pages = lichen.notes.map((note) => ({ ...note }))
-      await downloadWikiExport({ ...current }, pages, [...lichen.revisions], { ownerHandle: handle.value })
-    } else {
-      const notes = [...lichen.notes]
-      const { downloadObsidianVault, downloadZimWiki } = await import('@/lib/export/wiki-portable')
-      if (format === 'obsidian') await downloadObsidianVault(wiki, notes)
-      else await downloadZimWiki(wiki, notes, handle.value)
-    }
-  } catch (error) {
-    exportError.value = error instanceof Error ? error.message : 'Could not export this wiki.'
-  } finally {
-    exporting.value = null
-  }
-}
-
-function toggleDeleteSection() {
-  deleteExpanded.value = !deleteExpanded.value
-  deleteConfirmText.value = ''
-  deleteError.value = ''
-  if (deleteExpanded.value) {
-    purgeExpanded.value = false
-    purgeConfirmText.value = ''
-    purgeError.value = ''
-  }
-}
-
-function togglePurgeSection() {
-  purgeExpanded.value = !purgeExpanded.value
-  purgeConfirmText.value = ''
-  purgeError.value = ''
-  if (purgeExpanded.value) {
-    deleteExpanded.value = false
-    deleteConfirmText.value = ''
-    deleteError.value = ''
-  }
-}
-
 function toggleSlugSection() {
   slugExpanded.value = !slugExpanded.value
   newSlug.value = ''
@@ -326,7 +199,7 @@ async function changeWikiSlug() {
   try {
     const wiki = await lichen.renameCurrentWikiSlug(auth.agent, normalizedNewSlug.value)
     slugExpanded.value = false
-    await router.replace(`/@${handle.value}/${wiki.slug}/settings`)
+    await router.replace({ name: 'wiki-settings', params: { handle: handle.value, wikiSlug: wiki.slug }, query: { section: 'domain' } })
   } catch (err) {
     slugError.value = err instanceof Error ? err.message : 'Could not change wiki URL'
   } finally {
@@ -334,35 +207,6 @@ async function changeWikiSlug() {
   }
 }
 
-async function deleteWiki() {
-  if (!auth.agent || !isOwner.value || !canConfirmDelete.value || deleting.value) return
-  deleting.value = true
-  deleteError.value = ''
-  try {
-    await lichen.deleteCurrentWiki(auth.agent)
-    router.replace('/dashboard')
-  } catch (err) {
-    deleteError.value = err instanceof Error ? err.message : 'Could not delete wiki'
-  } finally {
-    deleting.value = false
-  }
-}
-
-async function purgeWikiNow() {
-  if (!auth.agent || !lichen.currentWiki || !isOwner.value || !canConfirmPurge.value || purging.value) {
-    return
-  }
-  purging.value = true
-  purgeError.value = ''
-  try {
-    await lichen.purgeWiki(auth.agent, lichen.currentWiki)
-    router.replace('/dashboard')
-  } catch (err) {
-    purgeError.value = err instanceof Error ? err.message : 'Could not permanently delete wiki'
-  } finally {
-    purging.value = false
-  }
-}
 </script>
 
 <template>
@@ -370,9 +214,17 @@ async function purgeWikiNow() {
     <div class="settings-inner">
       <header>
         <h1>Wiki settings</h1>
+        <nav v-if="canManageWiki" class="settings-nav" aria-label="Settings sections">
+          <RouterLink
+            v-for="section in [{ id: 'access', label: 'Access' }, { id: 'domain', label: 'Address' }]" :key="section.id"
+            :to="{ query: section.id === 'access' ? {} : { section: section.id } }"
+            :aria-current="activeSection === section.id ? 'page' : undefined"
+            class="btn btn-sm btn-ghost"
+          >{{ section.label }}</RouterLink>
+        </nav>
       </header>
 
-      <section v-if="canManageWiki" class="card section">
+      <section v-if="canManageWiki && activeSection === 'access'" class="card section">
         <h2>Visibility</h2>
         <div class="field">
           <label class="label" for="visibility">Who sees this wiki in the app?</label>
@@ -389,8 +241,8 @@ async function purgeWikiNow() {
         </button>
       </section>
 
-      <details v-if="canManageWiki" class="card section">
-        <summary>Members</summary>
+      <section v-if="canManageWiki && activeSection === 'access'" class="card section">
+        <h2>Members</h2>
 
         <div class="invite-row">
           <button type="button" class="btn btn-secondary btn-sm" @click="copyInvite">
@@ -435,44 +287,13 @@ async function purgeWikiNow() {
         </div>
         <button type="button" class="btn btn-secondary" @click="addMember">Add member</button>
         <p v-if="memberError" class="error-text">{{ memberError }}</p>
-      </details>
+      </section>
 
-      <details v-if="canManageWiki" class="card section" :open="pendingRequests.length > 0">
-        <summary>Join requests</summary>
-        <div v-if="pendingRequests.length" class="field">
-          <label class="label" for="request-role">Approve as</label>
-          <select id="request-role" v-model="requestRole" class="select">
-            <option value="admin">Admin</option>
-            <option value="contributor">Contributor</option>
-            <option value="viewer">Viewer</option>
-          </select>
-        </div>
-        <p v-if="requestsLoading" class="muted">Loading requests…</p>
-        <ul v-else-if="pendingRequests.length" class="member-list">
-          <li v-for="request in pendingRequests" :key="request.uri">
-            <code class="member-id">{{ request.requesterDid }}</code>
-            <button type="button" class="btn btn-primary btn-sm" @click="approveRequest(request)">
-              Approve
-            </button>
-            <button type="button" class="btn btn-ghost btn-sm" @click="denyRequest(request)">
-              Deny
-            </button>
-          </li>
-        </ul>
-        <p v-else class="muted">No pending requests.</p>
-        <button type="button" class="btn btn-ghost btn-sm" @click="refreshRequests">Refresh</button>
-      </details>
+      <CollaborationSettings v-if="canManageWiki && activeSection === 'access'" section="access" />
+      <DockButtonsSettings v-if="DOCK_ENABLED && canManageWiki && activeSection === 'access'" />
 
-      <details v-if="canManageWiki && lichen.currentWiki" class="card section">
-        <summary>Collaboration</summary>
-        <CollaborationSettings />
-        <DockButtonsSettings v-if="DOCK_ENABLED" />
-      </details>
-
-
-
-      <details v-if="canManageWiki" class="card section">
-        <summary>Custom domain</summary>
+      <section v-if="canManageWiki && activeSection === 'domain'" class="card section">
+        <h2>Custom domain</h2>
         <div class="domain-check">
           <input
             aria-label="Custom domain"
@@ -495,223 +316,84 @@ async function purgeWikiNow() {
             <span class="muted">— {{ result.detail }}</span>
           </li>
         </ul>
-      </details>
+      </section>
 
-      <details v-if="canManageWiki" class="card section">
-        <summary>Import and export</summary>
+      <section v-if="isOwner && activeSection === 'domain'" class="card section">
+        <h2>Change URL</h2>
         <p class="muted">
-          Full backups include page history and may contain text removed in earlier edits. Store them privately.
+          Updates the path from <code>/{{ wikiSlug }}</code> to a new slug.
+          Notes and members move with it. The old URL redirects here.
+          External bookmarks that use the old AT-URI will not update.
         </p>
-        <div class="backup-actions">
-          <button type="button" class="btn btn-secondary" :disabled="!!exporting" @click="exportWiki('backup')">
-            {{ exporting === 'backup' ? 'Exporting…' : 'Export full backup' }}
-          </button>
-          <button type="button" class="btn btn-secondary" :disabled="!!exporting" @click="exportWiki('obsidian')">
-            {{ exporting === 'obsidian' ? 'Exporting…' : 'Export Obsidian vault' }}
-          </button>
-          <button type="button" class="btn btn-secondary" :disabled="!!exporting" @click="exportWiki('zim')">
-            {{ exporting === 'zim' ? 'Exporting…' : 'Export Kiwix ZIM' }}
-          </button>
-          <WikiImportButton />
-        </div>
-        <p v-if="exportError" class="error-text" role="alert">{{ exportError }}</p>
-        <BackupCheck />
-      </details>
 
-      <details v-if="canManageWiki" class="card section">
-        <summary>Media</summary>
-        <WikiMediaLibrary :notes="lichen.notes" :can-edit="canManageWiki" />
-      </details>
+        <button
+          v-if="!slugExpanded"
+          type="button"
+          class="btn btn-danger-outline"
+          @click="toggleSlugSection"
+        >
+          Change wiki URL…
+        </button>
 
-      <details v-if="isOwner" class="card section danger-zone">
-        <summary>Danger zone</summary>
-
-        <div class="danger-block">
-          <h3>Change URL</h3>
-          <p class="muted">
-            Updates the path from <code>/{{ wikiSlug }}</code> to a new slug.
-            Notes and members move with it. The old URL redirects here.
-            External bookmarks that use the old AT-URI will not update.
-          </p>
-
-          <button
-            v-if="!slugExpanded"
-            type="button"
-            class="btn btn-danger-outline"
-            @click="toggleSlugSection"
-          >
-            Change wiki URL…
-          </button>
-
-          <div v-else class="delete-confirm">
-            <div class="field">
-              <label class="label" for="new-slug">New URL slug</label>
-              <input
-                id="new-slug"
-                v-model="newSlug"
-                class="input"
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                :disabled="renamingSlug"
-                placeholder="oseanworld"
-              />
-              <p v-if="previewPath" class="muted slug-preview">
-                New path: <code>{{ previewPath }}</code>
-              </p>
-              <p
-                v-if="normalizedNewSlug && !isValidSlug(normalizedNewSlug)"
-                class="error-text"
-              >
-                Use lowercase letters, numbers, and hyphens only.
-              </p>
-            </div>
-            <div class="field">
-              <label class="label" for="slug-confirm">
-                Type the current slug <strong>{{ slugConfirmTarget }}</strong> to confirm
-              </label>
-              <input
-                id="slug-confirm"
-                v-model="slugConfirmText"
-                class="input"
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                :disabled="renamingSlug"
-                :placeholder="slugConfirmTarget"
-              />
-            </div>
-            <div class="delete-actions">
-              <button
-                type="button"
-                class="btn btn-secondary"
-                :disabled="renamingSlug"
-                @click="toggleSlugSection"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                class="btn btn-danger"
-                :disabled="renamingSlug || !canConfirmSlugChange"
-                @click="changeWikiSlug"
-              >
-                {{ renamingSlug ? 'Changing…' : 'Change URL' }}
-              </button>
-            </div>
-            <p v-if="slugError" class="error-text">{{ slugError }}</p>
+        <div v-else class="slug-form">
+          <div class="field">
+            <label class="label" for="new-slug">New URL slug</label>
+            <input
+              id="new-slug"
+              v-model="newSlug"
+              class="input"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              :disabled="renamingSlug"
+              placeholder="oseanworld"
+            />
+            <p v-if="previewPath" class="muted slug-preview">
+              New path: <code>{{ previewPath }}</code>
+            </p>
+            <p
+              v-if="normalizedNewSlug && !isValidSlug(normalizedNewSlug)"
+              class="error-text"
+            >
+              Use lowercase letters, numbers, and hyphens only.
+            </p>
           </div>
-        </div>
-
-        <div class="danger-block">
-          <h3>Move to trash</h3>
-          <p class="muted">
-            Move this wiki to the trash. You can restore it from My wikis for 30 days;
-            after that it is permanently deleted from your PDS along with its notes and history.
-            Export a backup first if you might want a copy outside the restore window.
-          </p>
-
-          <button
-            v-if="!deleteExpanded"
-            type="button"
-            class="btn btn-danger-outline"
-            @click="toggleDeleteSection"
-          >
-            Move to trash…
-          </button>
-
-          <div v-else class="delete-confirm">
-            <div class="field">
-              <label class="label" for="delete-confirm">
-                Type <strong>{{ deleteConfirmTarget }}</strong> to confirm
-              </label>
-              <input
-                id="delete-confirm"
-                v-model="deleteConfirmText"
-                class="input"
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                :disabled="deleting"
-                :placeholder="deleteConfirmTarget"
-              />
-            </div>
-            <div class="delete-actions">
-              <button
-                type="button"
-                class="btn btn-secondary"
-                :disabled="deleting"
-                @click="toggleDeleteSection"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                class="btn btn-danger"
-                :disabled="deleting || !canConfirmDelete"
-                @click="deleteWiki"
-              >
-                {{ deleting ? 'Moving…' : 'Move wiki to trash' }}
-              </button>
-            </div>
-            <p v-if="deleteError" class="error-text">{{ deleteError }}</p>
+          <div class="field">
+            <label class="label" for="slug-confirm">
+              Type the current slug <strong>{{ slugConfirmTarget }}</strong> to confirm
+            </label>
+            <input
+              id="slug-confirm"
+              v-model="slugConfirmText"
+              class="input"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              :disabled="renamingSlug"
+              :placeholder="slugConfirmTarget"
+            />
           </div>
-        </div>
-
-        <div class="danger-block">
-          <h3>Delete permanently</h3>
-          <p class="muted">
-            Instantly remove this wiki, its notes, revisions, and memberships from your PDS.
-            This cannot be undone — there is no trash or restore window.
-          </p>
-
-          <button
-            v-if="!purgeExpanded"
-            type="button"
-            class="btn btn-danger-outline"
-            @click="togglePurgeSection"
-          >
-            Delete permanently…
-          </button>
-
-          <div v-else class="delete-confirm">
-            <div class="field">
-              <label class="label" for="purge-confirm">
-                Type <strong>{{ deleteConfirmTarget }}</strong> to confirm
-              </label>
-              <input
-                id="purge-confirm"
-                v-model="purgeConfirmText"
-                class="input"
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                :disabled="purging"
-                :placeholder="deleteConfirmTarget"
-              />
-            </div>
-            <div class="delete-actions">
-              <button
-                type="button"
-                class="btn btn-secondary"
-                :disabled="purging"
-                @click="togglePurgeSection"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                class="btn btn-danger"
-                :disabled="purging || !canConfirmPurge"
-                @click="purgeWikiNow"
-              >
-                {{ purging ? 'Deleting…' : 'Delete permanently' }}
-              </button>
-            </div>
-            <p v-if="purgeError" class="error-text">{{ purgeError }}</p>
+          <div class="slug-actions">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="renamingSlug"
+              @click="toggleSlugSection"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="btn btn-danger"
+              :disabled="renamingSlug || !canConfirmSlugChange"
+              @click="changeWikiSlug"
+            >
+              {{ renamingSlug ? 'Changing…' : 'Change URL' }}
+            </button>
           </div>
+          <p v-if="slugError" class="error-text">{{ slugError }}</p>
         </div>
-      </details>
+      </section>
 
       <p v-if="lichen.error" class="error-text">{{ lichen.error }}</p>
     </div>
@@ -719,13 +401,16 @@ async function purgeWikiNow() {
 </template>
 
 <style scoped>
-.section > summary {
-  cursor: pointer;
-  font-weight: 700;
+.settings-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-block: 0.75rem;
 }
 
-.section[open] > summary {
-  margin-bottom: 0.85rem;
+.settings-nav [aria-current="page"] {
+  background: var(--pckt-bg-muted);
+  border-color: var(--pckt-border);
 }
 .visibility-note {
   margin: 0.5rem 0 1rem;
@@ -762,13 +447,6 @@ header h1 {
   margin-bottom: 0.75rem;
 }
 
-.backup-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  align-items: center;
-}
-
 .member-list {
   list-style: none;
   margin: 0 0 1rem;
@@ -797,36 +475,17 @@ header h1 {
   min-width: 8rem;
 }
 
-.danger-zone {
-  border-color: color-mix(in srgb, var(--pckt-danger) 35%, var(--pckt-border));
-}
-
-.danger-zone > summary {
-  color: var(--pckt-danger);
-}
-
-.danger-block + .danger-block {
-  margin-top: 1.5rem;
-  padding-top: 1.25rem;
-  border-top: 1px solid color-mix(in srgb, var(--pckt-danger) 18%, var(--pckt-border));
-}
-
-.danger-block h3 {
-  margin: 0 0 0.5rem;
-  font-size: 0.9375rem;
-}
-
 .slug-preview {
   margin: 0.375rem 0 0;
   font-size: 0.8125rem;
 }
 
-.delete-confirm {
+.slug-form {
   display: grid;
   gap: 0.75rem;
 }
 
-.delete-actions {
+.slug-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;

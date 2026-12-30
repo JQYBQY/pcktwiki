@@ -44,6 +44,8 @@ import WikiInlineNoteEditor from '@/components/WikiInlineNoteEditor.vue'
 import { isRateLimitUserMessage } from '@/lib/http-retry'
 import { useKeyboardNav } from '@/composables/useKeyboardNavProvider'
 
+const WikiMediaLibrary = defineAsyncComponent(() => import('@/components/WikiMediaLibrary.vue'))
+const CollaborationSettings = defineAsyncComponent(() => import('@/components/settings/CollaborationSettings.vue'))
 const WikiThemeRegionOverlay = defineAsyncComponent(() => import('@/components/WikiThemeRegionOverlay.vue'))
 const PhotoSubmitCard = defineAsyncComponent(() => import('@/components/PhotoSubmitCard.vue'))
 const BlogSyncPanel = defineAsyncComponent(() => import('@/components/BlogSyncPanel.vue'))
@@ -590,6 +592,11 @@ onUnmounted(() => {
             :can-manage="canManageWiki"
           />
 
+          <div v-if="editModeActive && openTarget === 'media' && canManageWiki" class="wiki-edit-media">
+            <WikiMediaLibrary :notes="lichen.notes" can-edit />
+            <CollaborationSettings section="media" />
+          </div>
+
           <ForkSyncPanel />
 
           <ForksOfWikiPanel
@@ -681,6 +688,8 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.wiki-edit-media { display: grid; gap: 0.75rem; margin-block: 1rem; }
+
 .wiki-view {
   padding: 0 0 4rem;
   background: var(--pckt-wiki-page-bg, var(--pckt-bg));

@@ -17,6 +17,7 @@ const filter = computed(() => {
   const groups: Record<string, typeof items.value> = {
     draft: [],
     owned: [],
+    member: [],
     fork: [],
     watched: [],
     cached: [],
@@ -33,6 +34,8 @@ function sectionTitle(type: LibraryItemType): string {
       return 'Local drafts'
     case 'owned':
       return 'Your wikis'
+    case 'member':
+      return 'Managed wiki'
     case 'fork':
       return 'Forks'
     case 'watched':

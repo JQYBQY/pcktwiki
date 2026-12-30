@@ -169,7 +169,7 @@ test.describe('Wiki editing', () => {
   })
 
   test('keeps wiki notifications visible at phone width without social filters', async ({ app, browser, screen }) => {
-    const { requests } = await mockServices(browser, app.baseUrl, { editableWiki: true })
+    const { requests, repoRecords } = await mockServices(browser, app.baseUrl, { editableWiki: true, joinRequest: true })
     await browser.setViewport({ width: 320, height: 640 })
     await app.open(`${wikiPath}/home`)
     await screen.getByRole('heading', 'Map Room').waitFor()
@@ -187,24 +187,77 @@ test.describe('Wiki editing', () => {
       return bounds.left >= 7 && bounds.right <= innerWidth - 7 && bounds.top >= 7
         && bounds.bottom <= innerHeight - 7 && create.getBoundingClientRect().right <= profile.getBoundingClientRect().left
     })
+    await screen.getByRole('tab', /^Join requests(?: \d+)?$/).tap()
+    await screen.getByLabel('Approve as').selectOption({ label: 'Viewer' })
+    await screen.getByRole('button', 'Approve', { exact: true }).tap()
+
+    await expect(screen.getByText('No pending join requests.', { exact: true })).toBeVisible()
+    const approved = [...repoRecords.values()].find(row => row.uri.includes('/wiki.lichen.membership/'))
+    equal(approved?.value.role, 'viewer')
+    equal(approved?.value.memberDid, 'did:plc:cccccccccccccccccccccccc')
     equal(layout, true)
     equal(requests.some(url => url.pathname.includes('app.bsky.notification.')), false)
     await expect(screen.getByRole('tablist', 'Notification filters')).toHaveCount(0)
     await expect(browser.locator('.app-header .header-forum-btn, .app-header .header-edit-mode-btn')).toHaveCount(0)
   })
 
-  test('keeps wiki settings focused and opens backups on demand', async ({ app, browser, screen }) => {
+  test('keeps access and address in Settings and opens backups from the Wiki Library', async ({ app, browser, screen }) => {
     await mockServices(browser, app.baseUrl, { editableWiki: true })
     await app.open(`${wikiPath}/home`)
     await screen.getByRole('heading', 'Map Room').waitFor()
     await signInFixtureOwner(browser)
     await screen.getByRole('link', 'Settings', { exact: true }).tap()
     await screen.getByRole('heading', 'Wiki settings').waitFor()
-    await screen.getByText('Import and export', { exact: true }).tap()
+    await screen.getByRole('link', 'Address', { exact: true }).tap()
+    const settings = await browser.evaluate(() =>
+      [...document.querySelectorAll('.settings-nav a')].map(link => link.textContent?.trim()),
+    )
+    const addressPresent = await screen.getByRole('heading', 'Change URL', { exact: true }).count()
 
-    await expect(screen.getByRole('button', 'Export full backup')).toBeVisible()
-    await expect(screen.getByText(/Ownership and storage/)).toHaveCount(0)
-    await expect(screen.getByRole('button', 'Save display theme')).toHaveCount(0)
+    await screen.getByRole('button', /Account menu for/).tap()
+    await screen.getByRole('menuitem', 'Wiki library', { exact: true }).tap()
+    await screen.getByRole('link', 'Transfers', { exact: true }).tap()
+
+    deepEqual(settings, ['Access', 'Address'])
+    equal(addressPresent, 1)
+    await expect(screen.getByRole('heading', 'Wiki transfers', { exact: true })).toBeVisible()
+    await expect(screen.getByRole('button', 'Export full backup', { exact: true })).toBeVisible()
+  })
+
+  test('opens media in edit mode and keeps forum controls on the forum', async ({ app, browser, screen }) => {
+    await mockServices(browser, app.baseUrl, { editableWiki: true })
+    await app.open(`${wikiPath}/home`)
+    await screen.getByRole('heading', 'Map Room').waitFor()
+    await signInFixtureOwner(browser)
+    await screen.getByRole('button', 'Edit', { exact: true }).tap()
+    await screen.getByRole('button', 'Media', { exact: true }).tap()
+    await screen.getByRole('heading', 'Media library', { exact: true }).waitFor()
+    const photoPermissions = await screen.getByRole('heading', 'Photo permissions', { exact: true }).count()
+    await screen.getByRole('link', 'Forum settings', { exact: true }).tap()
+
+    equal(photoPermissions, 1)
+    await expect(screen.getByRole('heading', 'Forum settings', { exact: true })).toBeVisible()
+    await expect(screen.getByRole('button', 'Save forum settings', { exact: true })).toBeVisible()
+    await expect(screen.getByRole('heading', 'Photo permissions', { exact: true })).toHaveCount(0)
+  })
+
+  test('moves the dashboard wiki to Trash and restores it', async ({ app, browser, screen }) => {
+    const { repoRecords } = await mockServices(browser, app.baseUrl, { editableWiki: true })
+    await app.open(`${wikiPath}/home`)
+    await screen.getByRole('heading', 'Map Room').waitFor()
+    await signInFixtureOwner(browser)
+    await screen.getByRole('button', /Account menu for/).tap()
+    await screen.getByRole('menuitem', 'My wikis', { exact: true }).tap()
+    await browser.onDialog(dialog => dialog.accept('Field Atlas'))
+    await screen.getByRole('button', 'Move to trash', { exact: true }).tap()
+    await screen.getByRole('button', 'Restore', { exact: true }).waitFor()
+    const trashed = !!repoRecords.get(`at://${did}/wiki.lichen.wiki/atlas`)?.value.deletedAt
+    await screen.getByRole('button', 'Restore', { exact: true }).tap()
+
+    equal(trashed, true)
+    await expect(screen.getByRole('button', 'Move to trash', { exact: true })).toBeVisible()
+    await expect(screen.getByRole('button', 'Delete forever', { exact: true })).toHaveCount(0)
+    equal(repoRecords.get(`at://${did}/wiki.lichen.wiki/atlas`)?.value.deletedAt, undefined)
   })
 
   test('deletes the confirmed article and its records from Tools', async ({ app, browser, screen }) => {

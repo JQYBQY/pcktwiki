@@ -930,11 +930,13 @@ export async function updateNoteWikiRef(
 export async function updateWikiRecord(
   agent: Agent,
   wiki: LichenWikiRecord,
+  swapRecord?: string,
 ): Promise<void> {
   await agent.com.atproto.repo.putRecord({
     repo: wiki.ownerDid,
     collection: COLLECTIONS.wiki,
     rkey: wiki.slug,
+    ...(swapRecord ? { swapRecord } : {}),
     record: wikiRecordFields(wiki) as RecordValue,
   })
 }
