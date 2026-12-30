@@ -7,45 +7,8 @@ import { useForumNotifications } from '@/composables/useForumNotifications'
 import { useMemberRequestNotifications } from '@/composables/useMemberRequestNotifications'
 import { listIncomingSuggestions } from '@/lib/lichen/suggestions-remote'
 import { notificationHeadline, notificationPath } from '@/lib/notifications'
-import {
-  fetchBlueskyNotifications,
-  followAccount,
-  matchesFilter,
-  sortUnified,
-  stackWikiChangeRows,
-  unifyWikiRows,
-  type NotificationFilter,
-  type UnifiedNotification,
-  type WikiNotificationRow,
-} from '@/lib/notifications-unified'
+import { stackWikiChangeRows, type UnifiedNotification } from '@/lib/notifications-unified'
 
-const FOLLOWS_CACHE_KEY = 'pckt.wiki.notif.follows'
-
-function readFollowsCache(): Set<string> | null {
-  try {
-    const raw = sessionStorage.getItem(FOLLOWS_CACHE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as { dids?: string[] }
-    return new Set(Array.isArray(parsed.dids) ? parsed.dids : [])
-  } catch {
-    return null
-  }
-}
-
-function writeFollowsCache(dids: Set<string>): void {
-  try {
-    sessionStorage.setItem(FOLLOWS_CACHE_KEY, JSON.stringify({ dids: [...dids] }))
-  } catch {
-    // private mode
-  }
-}
-
-/**
- * One stacked, filterable feed out of every notification source:
- * Bluesky social (the signed-in account), wiki watch updates, forum replies,
- * and the review queue (join requests + suggested edits). Sources beyond these
- * plug into the same row shape as they come online.
- */
 export function useUnifiedNotifications(router: Router) {
   const auth = useAuthStore()
   const lichen = useLichenStore()
@@ -56,64 +19,16 @@ export function useUnifiedNotifications(router: Router) {
 
   const rows = ref<UnifiedNotification[]>([])
   const loading = ref(false)
-  const filter = ref<NotificationFilter>('all')
-  const followedDids = ref<Set<string> | null>(readFollowsCache())
-  const followBackDone = ref<Set<string>>(new Set())
-  const followBackPending = ref<Set<string>>(new Set())
-  const showReadingList = ref(false)
-  let newestSeenAt: string | null = null
-
-  const filteredRows = computed(() =>
-    sortUnified(rows.value.filter((row) => matchesFilter(row, filter.value, followedDids.value))),
-  )
-
   const unreadCount = computed(() => rows.value.filter((row) => !row.read).length)
 
-  const unreadByFilter = computed(() => {
-    const counts: Record<NotificationFilter, number> = {
-      all: 0,
-      following: 0,
-      replies: 0,
-      follows: 0,
-      alerts: 0,
-    }
-    for (const row of rows.value) {
-      if (row.read) continue
-      for (const key of Object.keys(counts) as NotificationFilter[]) {
-        if (matchesFilter(row, key, followedDids.value)) counts[key] += 1
-      }
-    }
-    return counts
-  })
-
-  async function loadFollows(current: () => boolean): Promise<void> {
-    if (!auth.agent || followedDids.value) return
-    try {
-      const dids = new Set<string>()
-      let cursor: string | undefined
-      for (let page = 0; page < 3; page += 1) {
-        const response = await auth.agent.app.bsky.graph.getFollows({
-          actor: auth.did!,
-          limit: 100,
-          cursor,
-        })
-        if (!current()) return
-        for (const follow of response.data.follows) dids.add(follow.did)
-        cursor = response.data.cursor
-        if (!cursor || dids.size >= 300) break
-      }
-      followedDids.value = dids
-      writeFollowsCache(dids)
-    } catch {
-      // Filtering falls back to "not followed" without the graph read.
-    }
-  }
-
   let loadVersion = 0
+  let account: string | null | undefined
 
   async function load() {
     const version = ++loadVersion
     const { agent, did } = auth
+    if (account !== did) rows.value = []
+    account = did
     const current = () => loadVersion === version && auth.agent === agent && auth.did === did
     loading.value = true
     let published = false
@@ -127,7 +42,7 @@ export function useUnifiedNotifications(router: Router) {
 
     async function loadWatched() {
       await watch.loadNotifications()
-      publish(unifyWikiRows(watch.notifications.value.map((notification): WikiNotificationRow => ({
+      publish(watch.notifications.value.map((notification): UnifiedNotification => ({
         id: notification.id,
         source: 'wiki',
         kind: 'wiki-change',
@@ -137,7 +52,7 @@ export function useUnifiedNotifications(router: Router) {
         meta: notification.wikiName,
         href: notificationPath(notification),
         read: watch.isRead(notification.id),
-      }))))
+      })))
     }
 
     async function loadForum() {
@@ -153,8 +68,6 @@ export function useUnifiedNotifications(router: Router) {
         }`,
         detail: `${row.excerpt}…`,
         meta: `on Bluesky · @${row.author}`,
-        actors: [],
-        additionalCount: 0,
         href: null,
         externalHref: row.bskyUrl,
         read: row.replies <= row.seen,
@@ -181,8 +94,6 @@ export function useUnifiedNotifications(router: Router) {
             createdAt: new Date().toISOString(),
             headline: `${pending} join request${pending === 1 ? '' : 's'}`,
             meta: wiki.name,
-            actors: [],
-            additionalCount: 0,
             href: auth.handle ? `/@${auth.handle}/${wiki.slug}/settings` : null,
             read: false,
           })
@@ -198,8 +109,6 @@ export function useUnifiedNotifications(router: Router) {
               createdAt: new Date().toISOString(),
               headline: `${suggestions.length} suggested edit${suggestions.length === 1 ? '' : 's'}`,
               meta: wiki.name,
-              actors: [],
-              additionalCount: 0,
               href: auth.handle ? `/@${auth.handle}/${wiki.slug}/suggestions` : null,
               read: false,
             })
@@ -211,46 +120,15 @@ export function useUnifiedNotifications(router: Router) {
       publish(items)
     }
 
-    async function loadSocial() {
-      if (!agent) return
-      await loadFollows(current)
-      if (!current()) return
-      const result = await fetchBlueskyNotifications(agent, followedDids.value)
-      if (!current()) return
-      newestSeenAt = result.newestSeenAt
-      publish(result.rows)
-    }
-
-    await Promise.allSettled([loadWatched(), loadForum(), loadReviews(), loadSocial()])
+    await Promise.allSettled([loadWatched(), loadForum(), loadReviews()])
     if (current() && !published) rows.value = []
     if (version === loadVersion) loading.value = false
   }
 
-  async function markAllRead(): Promise<void> {
+  function markAllRead() {
     watch.markAllRead()
     forum.markAllRead()
-    rows.value = rows.value.map((row) => ({ ...row, read: true }))
-    if (auth.agent && newestSeenAt) {
-      try {
-        await auth.agent.app.bsky.notification.updateSeen({ seenAt: newestSeenAt })
-      } catch {
-        // seen-state is best-effort
-      }
-    }
-  }
-
-  async function followBack(did: string): Promise<void> {
-    if (!auth.agent || followBackDone.value.has(did)) return
-    followBackPending.value.add(did)
-    try {
-      await followAccount(auth.agent, did)
-      followBackDone.value.add(did)
-      followedDids.value?.add(did)
-    } catch {
-      // Leave the button available; the graph write is best-effort in UI terms.
-    } finally {
-      followBackPending.value.delete(did)
-    }
+    rows.value = rows.value.map(row => ({ ...row, read: true }))
   }
 
   function openRow(row: UnifiedNotification): void {
@@ -263,22 +141,5 @@ export function useUnifiedNotifications(router: Router) {
     }
   }
 
-  return {
-    rows,
-    filteredRows,
-    loading,
-    filter,
-    unreadCount,
-    unreadByFilter,
-    followedDids,
-    followBackDone,
-    followBackPending,
-    showReadingList,
-    load,
-    markAllRead,
-    followBack,
-    openRow,
-    // reading-list passthroughs (the "Watching" view)
-    watch: watch,
-  }
+  return { rows, loading, unreadCount, load, markAllRead, openRow }
 }

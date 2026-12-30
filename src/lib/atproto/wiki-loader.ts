@@ -48,8 +48,8 @@ async function followWikiRedirect(
 
   const route = router.currentRoute.value
   await router.replace({
-    name: route.name ?? undefined,
-    params: { ...route.params, wikiSlug: redirectSlug },
+    name: route.meta.domainWiki ? 'wiki-home' : route.name ?? undefined,
+    params: { handle: opts.handle, ...route.params, wikiSlug: redirectSlug },
     query: route.query,
     hash: route.hash,
   })
@@ -60,7 +60,7 @@ async function followWikiRedirect(
   const nested = lichen.consumeWikiRedirectSlug()
   if (nested && nested !== redirectSlug) {
     await router.replace({
-      name: route.name ?? undefined,
+      name: router.currentRoute.value.name ?? undefined,
       params: { ...router.currentRoute.value.params, wikiSlug: nested },
       query: router.currentRoute.value.query,
       hash: router.currentRoute.value.hash,
@@ -82,7 +82,8 @@ export async function loadWikiByHandle(
   },
 ): Promise<string | null> {
   const matchesRoute = (slug: string) => {
-    const { params } = router.currentRoute.value
+    const route = router.currentRoute.value
+    const params = route.meta.domainWiki ?? route.params
     return normalizeHandle(String(params.handle ?? '')) === opts.handle && params.wikiSlug === slug
   }
   if (!matchesRoute(opts.wikiSlug)) return null

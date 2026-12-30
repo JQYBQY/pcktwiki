@@ -2,11 +2,11 @@ import { computed, onMounted, onUnmounted, ref, type Ref } from 'vue'
 import type { PcktTheme, ThemeRegion } from '@/types/lichen'
 import { DEFAULT_PCKT_THEME, THEME_REGION_FIELDS } from '@/types/lichen'
 import { applyWikiTheme, loadLocalTheme, saveLocalTheme, themeFromWiki } from '@/lib/theme'
-import { exitWikiEditMode, registerThemeModeExiter } from '@/composables/wikiModeBridge'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 
 const active = ref(false)
+export const wikiThemeEditorOpen = computed(() => active.value)
 const saving = ref(false)
 const selectedRegion = ref<ThemeRegion | null>(null)
 const draft = ref<PcktTheme>({})
@@ -25,7 +25,6 @@ function snapshotCurrent(): PcktTheme {
 }
 
 function enter() {
-  exitWikiEditMode()
   baseline.value = snapshotCurrent()
   draft.value = { ...baseline.value }
   selectedRegion.value = null
@@ -119,7 +118,7 @@ function toggle() {
 
 function onKeyDown(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
-  if (!active.value) return
+  if (!active.value || saving.value || event.defaultPrevented) return
   if (selectedRegion.value) {
     selectedRegion.value = null
     return
@@ -144,13 +143,12 @@ function useEscapeListener() {
   })
 }
 
-/** Called from content edit mode so the two modes never stack. */
+/** Restore the previous theme when the enclosing edit session closes. */
 export function exitWikiThemeMode() {
   if (!active.value) return
   discard()
 }
 
-registerThemeModeExiter(exitWikiThemeMode)
 
 export function useWikiThemeMode() {
   useEscapeListener()

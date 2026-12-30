@@ -1,41 +1,23 @@
 <script setup lang="ts">
 import { warmEditor } from '@/lib/editor/preload'
-import { appUrl } from '@/lib/base-url'
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import type { LichenNoteWithContent } from '@/types/lichen'
 import { useAuthStore } from '@/stores/auth'
-import ForkWikiButton from '@/components/ForkWikiButton.vue'
 import WikiQuickNav from '@/components/WikiQuickNav.vue'
-import { blueskyShareUrl } from '@/composables/useShareMeta'
-import {
-  isTalkSlug,
-  subjectSlugFromTalk,
-  talkSlugFor,
-} from '@/lib/lichen/content-meta'
-import {
-  isDiscussionWatched,
-  isNoteWatched,
-  isWikiWatched,
-  unwatchDiscussion,
-  unwatchNote,
-  watchDiscussion,
-  watchNote,
-} from '@/lib/watchlist'
 import {
   watchWikiWithBookmark,
   unwatchWikiWithBookmark,
 } from '@/lib/lichen/bookmark-sync'
-import { copyPermalink, noteAtUri } from '@/lib/atproto/permalinks'
-import { isPinned, setPinned } from '@/lib/lichen/wiki-cache'
 import { useOverlayDismiss } from '@/composables/useOverlayDismiss'
+import { useAnchoredPopover } from '@/composables/useAnchoredPopover'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
+import { useDeleteWikiArticle } from '@/composables/useDeleteWikiArticle'
+import { isWikiWatched } from '@/lib/watchlist'
+import { noteKind, talkSlugFor } from '@/lib/lichen/content-meta'
 import { useWikiThemeMode } from '@/composables/useWikiThemeMode'
 import { useLichenStore } from '@/stores/lichen'
-import { downloadBlob } from '@/lib/export/download'
-import { noteToMarkdown } from '@/lib/export/bundle-frontmatter'
 
-const WikiImportButton = defineAsyncComponent(() => import('@/components/WikiImportButton.vue'))
 
 const props = defineProps<{
   note: LichenNoteWithContent
@@ -46,82 +28,19 @@ const props = defineProps<{
   notes: LichenNoteWithContent[]
   canEdit: boolean
   canManage?: boolean
-  isPublic: boolean
 }>()
 
 const router = useRouter()
 const auth = useAuthStore()
 const lichen = useLichenStore()
-const { enter: enterEditMode } = useWikiEditMode()
+const { active: editModeActive, enter: enterEditMode, saving: editSaving, exit: exitEditMode, requestSave } = useWikiEditMode()
+const { canDelete, deleting, deleteError, deleteArticle } = useDeleteWikiArticle()
 const { active: themeModeActive, enter: enterThemeMode } = useWikiThemeMode()
 const watched = ref(isWikiWatched(props.wikiUri))
-const pinned = ref(false)
-const exporting = ref(false)
-
-function exportPageMarkdown() {
-  const note = props.note
-  const markdown = noteToMarkdown({
-    slug: note.slug, title: note.title, createdAt: note.createdAt, navTitle: note.navTitle,
-    subheaderLinks: note.subheaderLinks?.map(({ label, url }) => ({ label, url })),
-  }, note.content)
-  const basename = note.slug.replace(/[^a-z0-9_-]/gi, '-') || 'page'
-  downloadBlob(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }), `${basename}.md`)
-}
+const talkSlug = computed(() => talkSlugFor(props.note.slug))
+const hasTalkPage = computed(() => props.notes.some(note => note.slug === talkSlug.value))
 /** Below 1100px the page sidebar is hidden, so this panel is the only nav. */
 const quickNavOpen = ref(false)
-
-let pinRequest = 0
-watch(() => [props.ownerHandle, props.wikiSlug, props.wikiUri], async ([handle, slug, uri]) => {
-  const request = ++pinRequest
-  pinned.value = false
-  const saved = await isPinned(handle, slug, uri)
-  if (request === pinRequest) pinned.value = saved
-}, { immediate: true })
-
-// Anything you can currently read, you can fork — including private wikis you
-// have access to and your own. The fork inherits the source's visibility.
-const canFork = computed(() => auth.isAuthenticated)
-
-const talkSlug = computed(() => talkSlugFor(props.note.slug))
-const isTalkPage = computed(() => isTalkSlug(props.note.slug))
-const hasTalkPage = computed(() => props.notes.some((n) => n.slug === talkSlug.value))
-const activeDiscussionSlug = computed(() =>
-  isTalkPage.value ? props.note.slug : talkSlug.value,
-)
-const discussionWatched = ref(
-  isDiscussionWatched(props.wikiUri, activeDiscussionSlug.value),
-)
-const noteWatched = ref(isNoteWatched(props.wikiUri, props.note.slug))
-
-// The toolbar stays mounted while navigating between pages, so these have to
-// re-read when the note changes or they describe the previous page.
-watch(
-  () => [props.wikiUri, props.note.slug] as const,
-  () => {
-    noteWatched.value = isNoteWatched(props.wikiUri, props.note.slug)
-    discussionWatched.value = isDiscussionWatched(props.wikiUri, activeDiscussionSlug.value)
-  },
-)
-const shareUrl = computed(() =>
-  typeof window !== 'undefined'
-    ? appUrl(`/@${props.ownerHandle}/${props.wikiSlug}/${props.note.slug}`)
-    : '',
-)
-
-function goRandom() {
-  const pool = props.notes.filter(
-    (n) => n.slug !== props.note.slug && n.slug !== 'home' && !n.slug.startsWith('talk:'),
-  )
-  if (pool.length === 0) return
-  const pick = pool[Math.floor(Math.random() * pool.length)]
-  router.push(`/@${props.ownerHandle}/${props.wikiSlug}/${pick.slug}`)
-}
-
-function shareBluesky() {
-  if (!shareUrl.value) return
-  const text = `${props.note.title} on @${props.ownerHandle}'s wiki`
-  window.open(blueskyShareUrl(text, shareUrl.value), '_blank', 'noopener,noreferrer')
-}
 
 const menuRef = ref<HTMLElement | null>(null)
 const menuOpen = ref(false)
@@ -147,6 +66,11 @@ function closeMenu() {
 }
 
 useOverlayDismiss(menuRef, menuOpen, closeMenu)
+const toolsTrigger = ref<HTMLButtonElement | null>(null)
+const toolsPanel = ref<HTMLElement | null>(null)
+useAnchoredPopover(() => {
+  if (toolsTrigger.value && toolsPanel.value) return { anchor: toolsTrigger.value, panel: toolsPanel.value }
+}, 'end')
 
 async function toggleWatch() {
   if (watched.value) {
@@ -161,79 +85,6 @@ async function toggleWatch() {
     })
     watched.value = true
   }
-}
-
-async function copyWebLink() {
-  if (!shareUrl.value) return
-  await copyPermalink(shareUrl.value)
-  closeMenu()
-}
-
-async function copyAtLink() {
-  await copyPermalink(noteAtUri(props.note.uri))
-  closeMenu()
-}
-
-async function togglePin() {
-  const request = ++pinRequest
-  const next = !pinned.value
-  const saved = await setPinned(props.ownerHandle, props.wikiSlug, next, props.wikiUri)
-  if (saved && request === pinRequest) pinned.value = next
-}
-
-async function exportWiki() {
-  if (!lichen.currentWiki || exporting.value) return
-  exporting.value = true
-  try {
-    const { currentWiki, notes, revisions } = lichen
-    const ownerHandle = props.ownerHandle
-    const { downloadWikiExport } = await import('@/lib/export/wiki-bundle')
-    await downloadWikiExport(currentWiki, notes, revisions, { ownerHandle })
-  } catch (error) {
-    window.alert(error instanceof Error ? error.message : 'Could not export this wiki.')
-  } finally {
-    exporting.value = false
-  }
-}
-
-function toggleDiscussionWatch() {
-  const noteSlug = activeDiscussionSlug.value
-  if (discussionWatched.value) {
-    unwatchDiscussion(props.wikiUri, noteSlug)
-    discussionWatched.value = false
-    return
-  }
-
-  const subjectSlug = subjectSlugFromTalk(noteSlug) ?? props.note.slug
-  const talkNote = props.notes.find((n) => n.slug === noteSlug)
-  watchDiscussion({
-    wikiUri: props.wikiUri,
-    handle: props.ownerHandle,
-    wikiSlug: props.wikiSlug,
-    wikiName: props.wikiName,
-    noteSlug,
-    noteTitle: talkNote?.title ?? `Discussion: ${subjectSlug}`,
-    subjectSlug,
-  })
-  discussionWatched.value = true
-}
-
-function toggleNoteWatch() {
-  if (noteWatched.value) {
-    unwatchNote(props.wikiUri, props.note.slug)
-    noteWatched.value = false
-    return
-  }
-
-  watchNote({
-    wikiUri: props.wikiUri,
-    handle: props.ownerHandle,
-    wikiSlug: props.wikiSlug,
-    wikiName: props.wikiName,
-    noteSlug: props.note.slug,
-    noteTitle: props.note.title,
-  })
-  noteWatched.value = true
 }
 
 function openDiscussion() {
@@ -253,10 +104,6 @@ function focusToolbar() {
 defineExpose({
   openDiscussion,
   toggleWatch,
-  toggleDiscussionWatch,
-  toggleNoteWatch,
-  goRandom,
-  shareBluesky,
   focusToolbar,
 })
 </script>
@@ -291,7 +138,7 @@ defineExpose({
 
     <div class="wiki-toolbar-actions">
       <button
-        v-if="canEdit"
+        v-if="canEdit && !editModeActive"
         type="button"
         class="btn btn-ghost btn-sm"
         title="Edit this page"
@@ -301,27 +148,17 @@ defineExpose({
       >
         Edit
       </button>
-      <button
-        v-if="canManage"
-        type="button"
-        class="btn btn-ghost btn-sm"
-        :aria-pressed="themeModeActive"
-        title="Recolor wiki layout regions"
-        @click="enterThemeMode"
-      >
-        Theme
-      </button>
-      <button
-        v-if="canManage"
-        type="button"
-        class="btn btn-ghost btn-sm"
-        :disabled="exporting"
-        title="Download a zip with markdown notes and a browsable HTML/CSS site"
-        @click="exportWiki"
-      >
-        {{ exporting ? 'Exporting…' : 'Export' }}
-      </button>
-      <WikiImportButton v-if="canManage" />
+      <template v-if="editModeActive && !themeModeActive">
+        <button v-if="canManage" type="button" class="btn btn-ghost btn-sm" :disabled="editSaving" @click="enterThemeMode">
+          Edit theme
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="editSaving" @click="exitEditMode">
+          Cancel edits
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" :disabled="editSaving" @click="requestSave">
+          {{ editSaving ? 'Saving…' : 'Save edits' }}
+        </button>
+      </template>
       <RouterLink
         v-if="canManage"
         :to="`/@${ownerHandle}/${wikiSlug}/settings`"
@@ -333,6 +170,7 @@ defineExpose({
       <div ref="menuRef" class="tools-menu-wrap" :class="{ open: menuOpen }">
         <button
           type="button"
+          ref="toolsTrigger"
           class="btn btn-ghost btn-sm tools-trigger"
           aria-haspopup="menu"
           :aria-expanded="menuOpen"
@@ -341,7 +179,7 @@ defineExpose({
           Tools
           <span class="tools-caret" aria-hidden="true">▾</span>
         </button>
-        <div v-if="menuOpen" class="tools-menu" role="menu">
+        <div v-if="menuOpen" ref="toolsPanel" class="tools-menu" role="menu" popover="manual">
           <button
             v-if="canEdit"
             type="button"
@@ -351,22 +189,6 @@ defineExpose({
             @click="archivePage"
           >
             Archive page
-          </button>
-          <RouterLink
-            v-if="canEdit"
-            :to="`/@${ownerHandle}/${wikiSlug}/edit/${note.slug}`"
-            class="tools-item"
-            role="menuitem"
-            @click="closeMenu"
-          >
-            Open full editor
-          </RouterLink>
-          <RouterLink
-            v-if="canEdit" :to="{ name: 'wiki-import', params: { handle: ownerHandle, wikiSlug } }"
-            class="tools-item" role="menuitem" @click="closeMenu"
-          >Import a page</RouterLink>
-          <button type="button" class="tools-item" role="menuitem" @click="exportPageMarkdown(); closeMenu()">
-            Download page Markdown
           </button>
           <RouterLink
             v-if="canEdit"
@@ -385,110 +207,20 @@ defineExpose({
           >
             History
           </RouterLink>
-          <RouterLink
-            v-if="canManage"
-            :to="`/@${ownerHandle}/${wikiSlug}/suggestions`"
-            class="tools-item"
-            role="menuitem"
-            @click="closeMenu"
-          >
-            Suggested edits
-          </RouterLink>
-          <RouterLink
-            v-if="canEdit"
-            :to="`/@${ownerHandle}/${wikiSlug}/versions`"
-            class="tools-item"
-            role="menuitem"
-            @click="closeMenu"
-          >
-            Versions
-          </RouterLink>
-          <RouterLink
-            v-if="hasTalkPage"
-            :to="`/@${ownerHandle}/${wikiSlug}/${talkSlug}`"
-            class="tools-item"
-            role="menuitem"
-            @click="closeMenu"
-          >
-            Discussion
-          </RouterLink>
-          <RouterLink
-            v-else-if="canEdit"
-            :to="`/@${ownerHandle}/${wikiSlug}/edit/${talkSlug}`"
-            class="tools-item"
-            role="menuitem"
-            @click="closeMenu"
-          >
-            Start discussion
-          </RouterLink>
-
-          <div class="tools-sep" role="separator" />
-
-          <button type="button" class="tools-item" role="menuitem" @click="goRandom(); closeMenu()">
-            Random article
-          </button>
-          <button type="button" class="tools-item" role="menuitem" @click="toggleWatch">
-            {{ watched ? 'Watching wiki' : 'Watch wiki' }}
-          </button>
           <button
-            v-if="!isTalkPage"
+            v-if="canDelete(note)"
             type="button"
-            class="tools-item"
+            class="tools-item tools-delete"
             role="menuitem"
-            @click="toggleNoteWatch"
+            :disabled="deleting || editSaving"
+            @click="closeMenu(); deleteArticle(note, `/@${ownerHandle}/${wikiSlug}`)"
           >
-            {{ noteWatched ? 'Watching this article' : 'Watch this article' }}
+            Delete {{ noteKind(note.slug) }}
           </button>
-          <button type="button" class="tools-item" role="menuitem" @click="togglePin">
-            {{ pinned ? 'Pinned offline' : 'Pin offline' }}
-          </button>
-          <button
-            v-if="canManage"
-            type="button"
-            class="tools-item"
-            role="menuitem"
-            :disabled="exporting"
-            @click="exportWiki(); closeMenu()"
-          >
-            {{ exporting ? 'Exporting…' : 'Export wiki zip' }}
-          </button>
-          <button
-            v-if="isTalkPage || hasTalkPage"
-            type="button"
-            class="tools-item"
-            role="menuitem"
-            @click="toggleDiscussionWatch"
-          >
-            {{ discussionWatched ? 'Watching discussion' : 'Watch discussion' }}
-          </button>
-
-          <template v-if="isPublic">
-            <div class="tools-sep" role="separator" />
-            <button type="button" class="tools-item" role="menuitem" @click="copyWebLink">
-              Copy web link
-            </button>
-            <button type="button" class="tools-item" role="menuitem" @click="copyAtLink">
-              Copy AT-URI
-            </button>
-            <button type="button" class="tools-item" role="menuitem" @click="shareBluesky(); closeMenu()">
-              Share to Bluesky
-            </button>
-          </template>
-
-          <template v-if="canFork">
-            <div class="tools-sep" role="separator" />
-            <ForkWikiButton
-              :source-name="wikiName"
-              :source-handle="ownerHandle"
-              :source-slug="wikiSlug"
-              :source-wiki-uri="wikiUri"
-              :source-is-public="isPublic"
-              :is-own-wiki="canEdit"
-            />
-          </template>
         </div>
       </div>
     </div>
+    <p v-if="deleteError" class="error-text" role="alert">{{ deleteError }}</p>
   </div>
 </template>
 
@@ -553,15 +285,15 @@ defineExpose({
 }
 
 .tools-menu {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  min-width: 12rem;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  width: min(13rem, calc(100vw - 16px));
   padding: 0.25rem;
-  margin-top: 0.35rem;
+  color: var(--pckt-text);
   background: var(--pckt-bg-elevated);
   border: 1px solid var(--pckt-border);
   border-radius: var(--pckt-radius-sm);
@@ -592,9 +324,7 @@ defineExpose({
   color: var(--pckt-text);
 }
 
-.tools-sep {
-  height: 1px;
-  margin: 0.25rem 0.25rem;
-  background: var(--pckt-border);
+.tools-menu .tools-delete {
+  color: var(--pckt-red);
 }
 </style>

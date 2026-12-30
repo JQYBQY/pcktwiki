@@ -5,12 +5,10 @@ import { useWikiRoute } from '@/composables/useWikiRoute'
 import { searchWikiNotes } from '@/lib/lichen/search'
 import { filterNotes, type NoteFilters } from '@/lib/lichen/timeline'
 import { NOTE_TEMPLATES } from '@/lib/lichen/templates'
-import { useReaderPrefs } from '@/composables/useReaderPrefs'
 import { isBranchSlug } from '@/lib/lichen/branches'
 import { isTalkSlug } from '@/lib/lichen/content-meta'
 
 const { route, lichen, handle, wikiSlug } = useWikiRoute()
-const { hideNonMain } = useReaderPrefs()
 
 const query = ref(String(route.query.q ?? ''))
 const template = ref<string>(String(route.query.template ?? ''))
@@ -21,7 +19,6 @@ const filters = computed<NoteFilters>(() => ({
   template: template.value || null,
   status: status.value === 'draft' || status.value === 'stub' ? status.value : null,
   canon: canon.value === 'main' || canon.value === 'au' || canon.value === 'spoilers' ? canon.value : null,
-  hideNonMain: hideNonMain.value && !canon.value,
 }))
 
 const filteredNotes = computed(() =>

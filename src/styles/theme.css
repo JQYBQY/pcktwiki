@@ -841,6 +841,8 @@ img {
   justify-content: center;
   gap: 0.5rem;
   min-height: 3rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   padding: 0 1rem;
   border-radius: var(--pckt-radius-btn);
   border: 1px solid transparent;
@@ -848,7 +850,9 @@ img {
   font-weight: 500;
   font-size: 1rem;
   line-height: 1.25;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
   cursor: pointer;
   text-decoration: none;
   box-shadow: var(--pckt-shadow-xs);

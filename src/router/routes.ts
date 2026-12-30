@@ -1,4 +1,13 @@
 import type { RouteRecordRaw } from 'vue-router'
+import { primaryWikiForHost } from '@/lib/host-routing'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    domainWiki?: NonNullable<ReturnType<typeof primaryWikiForHost>>
+  }
+}
+
+const domainWiki = typeof window === 'undefined' ? undefined : primaryWikiForHost(window.location.hostname)
 
 type Page = NonNullable<RouteRecordRaw['component']>
 
@@ -11,7 +20,9 @@ function wikiPage(path: string, name: string, component: Page, requiresAuth = fa
 }
 
 const appRoutes: RouteRecordRaw[] = [
-  page('/', 'home', () => import('@/pages/LandingPage.vue')),
+  domainWiki
+    ? { ...page('/', 'home', () => import('@/pages/WikiPage.vue')), meta: { domainWiki } }
+    : page('/', 'home', () => import('@/pages/LandingPage.vue')),
   page('/learn', 'learn', () => import('@/pages/LearnPage.vue')),
   { ...page('/wikis', 'browse-wikis', () => import('@/pages/BrowseWikisPage.vue')), alias: '/explore' },
   page('/repos', 'tangled-repos', () => import('@/pages/TangledReposPage.vue')),

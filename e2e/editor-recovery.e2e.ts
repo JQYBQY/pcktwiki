@@ -1,9 +1,8 @@
-import { equal } from 'node:assert/strict'
 import { test } from '@e2e-dev/web'
 import { expect } from 'e2e'
 import { handle, mockServices, signInFixtureOwner } from './fixtures'
 
-test('keeps the same article through focus and source changes, and recovers an inline title draft', async ({ app, browser, screen }) => {
+test('recovers an inline title draft with the simplified editor', async ({ app, browser, screen }) => {
   await mockServices(browser, app.baseUrl, { editableWiki: true })
   // Load the editor runtime before attaching the synthetic, in-memory account.
   await app.open('/wiki/new')
@@ -11,25 +10,11 @@ test('keeps the same article through focus and source changes, and recovers an i
   await app.open('/@' + handle + '/atlas/guide')
   await screen.getByRole('heading', 'Trail Guide').waitFor()
   await signInFixtureOwner(browser)
-  const edit = browser.locator('.app-header .header-edit-mode-btn')
+  const edit = screen.getByRole('button', 'Edit', { exact: true })
   await edit.tap()
   const title = browser.locator('.wiki-editor-title')
   await browser.locator('.wiki-editor-surface .cm-content').waitFor()
   await title.fill('Unpublished title')
-  await expect(browser.locator('.wiki-save-label')).toHaveText('Saved on this device')
-  await screen.getByRole('button', 'Markdown', { exact: true }).tap()
-  const markdown = () => browser.evaluate(() => document.querySelector('.wiki-editor .cm-content')?.textContent ?? '')
-  await browser.keyboard.type('**North** ')
-  const before = await markdown()
-  equal(before.includes('**North**'), true)
-  await screen.getByRole('button', 'Focus', { exact: true }).tap()
-  await browser.locator('.wiki-editor--focus').waitFor()
-  await screen.getByRole('button', 'Visual', { exact: true }).tap()
-  await screen.getByRole('button', 'Markdown', { exact: true }).tap()
-  equal(await markdown(), before)
-  await browser.keyboard.press('Escape')
-  await expect(browser.locator('.wiki-editor--focus')).toHaveCount(0)
-  await expect(title).toHaveValue('Unpublished title')
   await expect(browser.locator('.wiki-save-label')).toHaveText('Saved on this device')
   await browser.reload()
   await screen.getByRole('heading', 'Trail Guide').waitFor()

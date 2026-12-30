@@ -19,28 +19,28 @@ test.describe('Wikis', () => {
     await expect(browser).toHaveURL(/\/draft\/[^/]+\/home\?edit=1$/)
   })
 
-  test('keeps the homepage draft when choosing a template', async ({ app, screen }) => {
+  test('keeps the homepage draft when opening wiki settings', async ({ app, screen }) => {
     await app.open('/')
     const firstPage = 'Our trail notes go here.'
     await screen.getByLabel('Wiki name').fill('Trail Notes')
     await screen.getByRole('textbox', 'Home page').fill(firstPage)
-    await screen.getByRole('link', 'Choose a template').tap()
+    await screen.getByRole('link', 'Wiki settings').tap()
 
     await expect(screen.getByRole('heading', 'Create wiki')).toBeVisible()
     await expect(screen.getByLabel('Wiki name')).toHaveValue('Trail Notes')
     await expect(screen.getByRole('textbox', 'Home page')).toHaveText(firstPage)
+    await expect(screen.getByRole('group', 'Start from')).toHaveCount(0)
   })
 
-  test('creates a local wiki from the fiction preview', async ({ app, browser, screen }) => {
+  test('creates a local wiki with just its home page', async ({ app, browser, screen }) => {
     await app.open('/wiki/new')
     await screen.getByLabel('Wiki name').fill('The Expedition')
-    const fiction = screen.getByRole('radio', 'Fiction world')
-    await fiction.tap()
     await screen.getByRole('button', 'Start locally').tap()
 
     await expect(browser.locator('.draft-header h1')).toHaveText('The Expedition')
-    await expect(screen.getByRole('link', 'Characters')).toBeVisible()
-    await expect(screen.getByRole('link', 'Locations')).toBeVisible()
+    await expect(browser).toHaveURL(/\/draft\/[^/]+\/home\?edit=1$/)
+    await expect(screen.getByRole('link', 'Characters')).toHaveCount(0)
+    await expect(screen.getByRole('link', 'Locations')).toHaveCount(0)
   })
 
   test('puts the directory first and links separately to wiki activity', async ({ app, screen }) => {
@@ -65,17 +65,15 @@ test.describe('Wikis', () => {
   test('keeps a public article pinned after reopening without the session cache', async ({ app, browser, screen }) => {
     await app.open(`/@${handle}/atlas/home`)
     await screen.getByRole('heading', 'Map Room').waitFor()
-    await screen.getByRole('button', 'Tools').tap()
-    await screen.getByRole('menuitem', 'Pin offline').tap()
-    await screen.getByRole('menuitem', 'Pinned offline').waitFor()
+    await app.open('/library')
+    await screen.getByRole('button', 'Pin', { exact: true }).tap()
+    await screen.getByRole('button', 'Pinned', { exact: true }).waitFor()
     await browser.evaluate(() => {
       sessionStorage.clear()
       return true
     })
     await browser.reload()
-    await screen.getByRole('heading', 'Map Room').waitFor()
-    await screen.getByRole('button', 'Tools').tap()
-    await screen.getByRole('menuitem', 'Pinned offline').waitFor()
+    await expect(screen.getByRole('button', 'Pinned', { exact: true })).toBeVisible()
   })
 
   test('reads a public Lichen article by handle', async ({ app, screen }) => {

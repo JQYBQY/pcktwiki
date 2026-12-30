@@ -21,7 +21,7 @@ type Choice = { label: string; path: string }
 const drafts = ref<Choice[]>([])
 const directory = ref<Choice[]>([])
 const context = computed(() => {
-  const { handle, wikiSlug } = route.params
+  const { handle, wikiSlug } = route.meta.domainWiki ?? route.params
   return handle && wikiSlug && store.activeWikiScope === handle + '/' + wikiSlug && !store.error && !store.loading
     ? '/@' + encodeURIComponent(String(handle)) + '/' + encodeURIComponent(String(wikiSlug)) : ''
 })

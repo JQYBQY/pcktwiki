@@ -28,7 +28,6 @@ import {
 import { findBlogWikiLinks } from '@/lib/blog-sync'
 import { templateLabel } from '@/lib/lichen/templates'
 import { relationsForNote, type RelationEdge } from '@/lib/lichen/relations'
-import { useReaderPrefs } from '@/composables/useReaderPrefs'
 import {
   extractTocFromMarkdown,
   headingIdCounts,
@@ -41,7 +40,6 @@ const props = defineProps<{
   ownerHandle: string
   wikiSlug: string
   backlinks: Backlink[]
-  referenceSubjects?: string[]
   blogPosts?: StandardSiteDocument[]
   publications?: StandardSitePublication[]
   wikiNotes?: LichenNoteWithContent[]
@@ -71,8 +69,6 @@ onMounted(async () => {
 const auth = useAuthStore()
 const lichen = useLichenStore()
 const { active: editModeActive, openTarget, enter } = useWikiEditMode()
-const { hideNonMain } = useReaderPrefs()
-const spoilerRevealed = ref(false)
 const keepingCurrent = ref(false)
 const keepError = ref('')
 const damageDismissed = ref(false)
@@ -130,12 +126,6 @@ const showMetaRow = computed(
     !!parsed.value.era ||
     parsed.value.categories.length > 0,
 )
-
-const hiddenByCanon = computed(() => {
-  if (!hideNonMain.value) return false
-  const canon = parsed.value.canon ?? 'main'
-  return canon !== 'main' && !spoilerRevealed.value
-})
 
 const noteRelations = computed(() =>
   relationsForNote(props.relationEdges, props.note.slug),
@@ -231,15 +221,6 @@ function dismissDamageBanner() {
         </p>
         <div class="page-title-row">
           <h1>{{ note.title }}</h1>
-          <button
-            v-if="canEdit"
-            type="button"
-            class="article-edit-link"
-            title="Edit this page"
-            @click="startWriting"
-          >
-            Edit
-          </button>
         </div>
         <WikiEditable
           v-if="showSubheaderEditable"
@@ -290,56 +271,23 @@ function dismissDamageBanner() {
         </div>
       </header>
 
-      <div v-if="hiddenByCanon" class="canon-gate card">
-        <p>
-          This note is marked <strong>{{ parsed.canon }}</strong>.
-          Main-canon filter is on.
-        </p>
-        <button type="button" class="btn btn-secondary btn-sm" @click="spoilerRevealed = true">
-          Reveal anyway
-        </button>
-      </div>
-
-      <template v-else>
-        <button
-          v-if="bodyIsEmpty && canEdit"
-          type="button"
-          class="start-writing"
-          @click="startWriting"
-        >
-          Start writing your article…
-        </button>
-        <p v-else-if="bodyIsEmpty" class="start-writing start-writing--readonly muted">
-          Nothing written yet.
-        </p>
-        <template v-else-if="articleSplit">
-          <!-- Wikipedia order: lead section, Contents box, then the
-               rest of the sections. The rest render seeds its heading ids
-               from the lead so duplicate titles stay uniquely anchored. -->
-          <MarkdownRenderer
-            :source="articleSplit.lead"
-            :wiki-slug="wikiSlug"
-            :owner-handle="ownerHandle"
-            :owner-did="ownerDid"
-            :wiki-notes="wikiNotes"
-            :can-edit="!!canEdit"
-            @edit="startWriting"
-          />
-          <TableOfContents :entries="articleSplit.entries" />
-          <MarkdownRenderer
-            :source="articleSplit.rest"
-            :wiki-slug="wikiSlug"
-            :owner-handle="ownerHandle"
-            :owner-did="ownerDid"
-            :wiki-notes="wikiNotes"
-            :heading-id-counts="articleSplit.leadHeadingCounts"
-            :can-edit="!!canEdit"
-            @edit="startWriting"
-          />
-        </template>
+      <button
+        v-if="bodyIsEmpty && canEdit"
+        type="button"
+        class="start-writing"
+        @click="startWriting"
+      >
+        Start writing your article…
+      </button>
+      <p v-else-if="bodyIsEmpty" class="start-writing start-writing--readonly muted">
+        Nothing written yet.
+      </p>
+      <template v-else-if="articleSplit">
+        <!-- Wikipedia order: lead section, Contents box, then the
+             rest of the sections. The rest render seeds its heading ids
+             from the lead so duplicate titles stay uniquely anchored. -->
         <MarkdownRenderer
-          v-else
-          :source="note.content"
+          :source="articleSplit.lead"
           :wiki-slug="wikiSlug"
           :owner-handle="ownerHandle"
           :owner-did="ownerDid"
@@ -347,56 +295,70 @@ function dismissDamageBanner() {
           :can-edit="!!canEdit"
           @edit="startWriting"
         />
-
-        <ArticleKnowledgeGraph
-          :relations="noteRelations"
-          v-if="!isTalk && !bodyIsEmpty"
-          :note="note"
-          :owner-handle="ownerHandle"
+        <TableOfContents :entries="articleSplit.entries" />
+        <MarkdownRenderer
+          :source="articleSplit.rest"
           :wiki-slug="wikiSlug"
+          :owner-handle="ownerHandle"
+          :owner-did="ownerDid"
           :wiki-notes="wikiNotes"
-          :backlinks="backlinks"
-        />
-
-        <RelationshipsPanel
-          v-if="noteRelations.outgoing.length || noteRelations.incoming.length"
-          :outgoing="noteRelations.outgoing"
-          :incoming="noteRelations.incoming"
-          :owner-handle="ownerHandle"
-          :wiki-slug="wikiSlug"
-        />
-
-        <TalkCommentsPanel
-          v-if="isTalk"
-          :content="note.content"
+          :heading-id-counts="articleSplit.leadHeadingCounts"
           :can-edit="!!canEdit"
-          @save="(next) => emit('save-talk', next)"
-        />
-
-        <BlogListEmbed
-          v-if="showBlogList"
-          :posts="blogPosts ?? []"
-          :publications="publications ?? []"
-          :wiki-note-links="blogWikiLinks"
-          :owner-handle="ownerHandle"
-          :wiki-slug="wikiSlug"
-        />
-
-        <BacklinksPanel
-          :backlinks="backlinks"
-          :owner-handle="ownerHandle"
-          :wiki-slug="wikiSlug"
-        />
-
-        <ReferencedByPanel
-          v-if="referenceSubjects?.length"
-          :note="note"
-          :owner-handle="ownerHandle"
-          :wiki-slug="wikiSlug"
-          :subjects="referenceSubjects"
-          :can-manage="!!canManage"
+          @edit="startWriting"
         />
       </template>
+      <MarkdownRenderer
+        v-else
+        :source="note.content"
+        :wiki-slug="wikiSlug"
+        :owner-handle="ownerHandle"
+        :owner-did="ownerDid"
+        :wiki-notes="wikiNotes"
+        :can-edit="!!canEdit"
+        @edit="startWriting"
+      />
+
+      <ArticleKnowledgeGraph
+        :relations="noteRelations"
+        v-if="!isTalk && !bodyIsEmpty"
+        :note="note"
+        :owner-handle="ownerHandle"
+        :wiki-slug="wikiSlug"
+        :wiki-notes="wikiNotes"
+        :backlinks="backlinks"
+      />
+
+      <RelationshipsPanel
+        v-if="noteRelations.outgoing.length || noteRelations.incoming.length"
+        :outgoing="noteRelations.outgoing"
+        :incoming="noteRelations.incoming"
+        :owner-handle="ownerHandle"
+        :wiki-slug="wikiSlug"
+      />
+
+      <TalkCommentsPanel
+        v-if="isTalk"
+        :content="note.content"
+        :can-edit="!!canEdit"
+        @save="(next) => emit('save-talk', next)"
+      />
+
+      <BlogListEmbed
+        v-if="showBlogList"
+        :posts="blogPosts ?? []"
+        :publications="publications ?? []"
+        :wiki-note-links="blogWikiLinks"
+        :owner-handle="ownerHandle"
+        :wiki-slug="wikiSlug"
+      />
+
+      <BacklinksPanel
+        :backlinks="backlinks"
+        :owner-handle="ownerHandle"
+        :wiki-slug="wikiSlug"
+      />
+
+      <ReferencedByPanel v-if="parsed.references.length" :uris="parsed.references" />
     </template>
   </article>
 </template>
@@ -429,27 +391,7 @@ function dismissDamageBanner() {
 }
 
 /* Quiet Wikipedia-style page Edit — sits with the title, not chrome. */
-.article-edit-link {
-  flex-shrink: 0;
-  margin-top: 0.4em;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--pckt-text-muted);
-  font-family: var(--pckt-font-ui);
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.25;
-  cursor: pointer;
-}
 
-.article-edit-link:hover,
-.article-edit-link:focus-visible {
-  color: var(--pckt-text);
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
-  outline: none;
-}
 
 .page-header :deep(.wiki-header-links) {
   margin: 0 0 1rem;
@@ -570,9 +512,4 @@ function dismissDamageBanner() {
   text-transform: uppercase;
 }
 
-.canon-gate {
-  padding: 1.25rem;
-  display: grid;
-  gap: 0.75rem;
-}
 </style>

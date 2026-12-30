@@ -371,7 +371,6 @@ watch(sub, (_label, _previous, onCleanup) => {
 }
 
 .empty a {
-  display: inline-block;
   margin-top: 0.75rem;
 }
 

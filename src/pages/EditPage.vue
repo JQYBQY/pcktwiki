@@ -1,30 +1,22 @@
 <script setup lang="ts">
 import { appUrl } from '@/lib/base-url'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
 import { normalizeHandle } from '@/lib/config'
 import { isValidSlug } from '@/lib/atproto/lichen'
-import { useDeleteWikiArticle } from '@/composables/useDeleteWikiArticle'
 import { findDisallowedImages } from '@/lib/lichen/collab'
 import {
   isTalkSlug,
-  noteKind,
   parseNoteContent,
   subjectSlugFromTalk,
   talkSlugFor,
   titleFromSlug,
 } from '@/lib/lichen/content-meta'
 import { postWikiPageToBluesky } from '@/lib/atproto/bluesky-post'
-import {
-  branchNameFromSlug,
-  createBranchSlug,
-  isBranchSlug,
-  listBranches,
-  parentSlugFromBranch,
-} from '@/lib/lichen/branches'
+import { isBranchSlug } from '@/lib/lichen/branches'
 import { NOTE_TEMPLATES, type NoteTemplateId } from '@/lib/lichen/templates'
 import {
   readEditPresence,
@@ -54,11 +46,7 @@ const editorRef = ref<InstanceType<typeof WikiEditor> | null>(null)
 const templateId = ref<NoteTemplateId>('blank')
 const presenceOther = ref<EditPresence | null>(null)
 const blueskyNotice = ref('')
-const merging = ref(false)
-const mergeError = ref('')
-const { canDelete, deleteArticle, deleting, deleteError } = useDeleteWikiArticle()
 const suggestionBusy = ref(false)
-const purgeOnSave = ref(false)
 let stopPresence: (() => void) | null = null
 let loadSequence = 0
 
@@ -117,8 +105,6 @@ async function loadEditor() {
   baselineBody.value = ''
   message.value = ''
   blueskyNotice.value = ''
-  deleteError.value = ''
-  purgeOnSave.value = false
   isNewTalk.value = false
   isNewNote.value = false
   templateId.value = 'blank'
@@ -254,7 +240,7 @@ async function maybePostToBluesky(opts: {
 }
 
 async function save() {
-  if (!auth.agent || deleting.value) return
+  if (!auth.agent) return
 
   const sequence = loadSequence
   const previousContent = baselineBody.value
@@ -316,7 +302,6 @@ async function save() {
     handle.value,
     wikiSlug.value,
     editorRef.value?.getContentBlobs(),
-    purgeOnSave.value,
   ).catch((err) => {
     if (sequence === loadSequence && !lichen.error) lichen.error = err instanceof Error ? err.message : 'Could not save the edit'
     return null
@@ -386,76 +371,11 @@ async function submitAsSuggestion(previousContent: string, nextContent: string, 
   }
 }
 
-async function createBranch() {
-  if (!auth.agent) return
-  const name = prompt('Branch name')
-  if (!name?.trim()) return
-  const slug = createBranchSlug(
-    noteSlug.value,
-    name.trim(),
-    lichen.notes.map((n) => n.slug),
-  )
-  const note = lichen.getNoteBySlug(noteSlug.value)
-  if (!note) return
-  await lichen.createNoteWithSlug(
-    auth.agent,
-    slug,
-    `${note.title} (${name.trim()})`,
-    note.content,
-    `Branch of ${noteSlug.value}`,
-  )
-  router.push(`/@${handle.value}/${wikiSlug.value}/edit/${slug}`)
-}
-
-/**
- * Merging deletes the branch, so the confirmation spells out both halves: the
- * history is preserved on the parent, the branch record itself is not.
- */
-async function mergeBranchToMain() {
-  if (!auth.agent) return
-  const parent = parentSlugFromBranch(noteSlug.value)
-  if (!parent) return
-  const branchNote = lichen.getNoteBySlug(noteSlug.value)
-  const parentNote = lichen.getNoteBySlug(parent)
-  if (!branchNote || !parentNote) return
-
-  const count = lichen.countMergeableRevisions(branchNote)
-  const drifted = parentNote.content !== branchNote.content
-  const ok = confirm(
-    `Merge this branch into "${parent}"?\n\n` +
-      `${count} revision${count === 1 ? '' : 's'} will be replayed onto "${parent}", ` +
-      `which then takes the branch's content exactly` +
-      `${drifted ? ', overwriting any edits made to it since the branch was taken' : ''}. ` +
-      `The branch is deleted afterwards.`,
-  )
-  if (!ok) return
-
-  mergeError.value = ''
-  merging.value = true
-  try {
-    await lichen.mergeBranchIntoParent(auth.agent, branchNote, parentNote)
-  } catch (err) {
-    mergeError.value = err instanceof Error ? err.message : 'Failed to merge the branch'
-    return
-  } finally {
-    merging.value = false
-  }
-  router.push(`/@${handle.value}/${wikiSlug.value}/${parent}`)
-}
-
-const branchNotes = computed(() =>
-  isBranchSlug(noteSlug.value)
-    ? []
-    : listBranches(lichen.notes, noteSlug.value),
-)
-
 /** "article" / "discussion" / "branch" — never the internal "note" or "page". */
 const editingNote = computed(() =>
   isNewNote.value || isNewTalk.value ? null : lichen.getNoteBySlug(noteSlug.value) ?? null,
 )
-const deleteLabel = computed(() =>
-  canDelete(editingNote.value) ? `Delete ${noteKind(noteSlug.value)}` : undefined,
-)
+
 </script>
 
 <template>
@@ -509,76 +429,22 @@ const deleteLabel = computed(() =>
         :has-talk-page="hasTalkPage"
         :can-publish="canContributeHere"
         :publishing="lichen.saving || suggestionBusy"
-        :delete-label="deleteLabel"
-        :deleting="deleting"
         :show-post-to-bluesky="showPostToBluesky"
         :draft-key="`${handle}/${wikiSlug}/${noteSlug}`"
         :image-mode="canPublishHere ? 'any' : noteCaps.imageMode"
         :approved-media="lichen.approvedMedia"
         placeholder="Start writing your article…"
         @publish="save"
-        @delete="editingNote && deleteArticle(editingNote, `/@${handle}/${wikiSlug}`)"
       />
 
-      <details v-if="editingNote && canPublishHere" class="advanced-saving">
-        <summary>Advanced save options{{ purgeOnSave ? ' · history purge enabled' : '' }}</summary>
-        <label class="purge-check">
-          <input v-model="purgeOnSave" type="checkbox" :disabled="lichen.saving" />
-          <span>Purge edit history when saving — keeps only this version</span>
-        </label>
-      </details>
       <p v-if="lichen.error" class="error-text edit-error">{{ lichen.error }}</p>
       <p v-if="blueskyNotice" class="error-text edit-error">{{ blueskyNotice }}</p>
-      <p v-if="deleteError" class="error-text edit-error" role="alert">{{ deleteError }}</p>
-
-      <section
-        v-if="canPublishHere && !isNewNote && !isNewTalk"
-        class="branch-panel card"
-        aria-label="Branches"
-      >
-        <div class="branch-panel-head">
-          <h2 class="branch-panel-title">Branches</h2>
-          <p class="branch-panel-sub">
-            Draft big changes on a copy, then merge them back.
-          </p>
-        </div>
-        <div class="branch-actions">
-          <button
-            v-if="!isBranchSlug(noteSlug)"
-            type="button"
-            class="btn btn-secondary btn-sm"
-            @click="createBranch"
-          >
-            + Create a branch
-          </button>
-          <button
-            v-if="isBranchSlug(noteSlug)"
-            type="button"
-            class="btn btn-accent btn-sm"
-            :disabled="merging"
-            @click="mergeBranchToMain"
-          >
-            {{ merging ? 'Merging…' : 'Merge into main' }}
-          </button>
-          <RouterLink
-            v-for="branch in branchNotes"
-            :key="branch.slug"
-            :to="`/@${handle}/${wikiSlug}/edit/${branch.slug}`"
-            class="btn btn-ghost btn-sm"
-          >
-            {{ branchNameFromSlug(branch.slug) ?? branch.slug }}
-          </RouterLink>
-        </div>
-        <p v-if="mergeError" class="error-text merge-error">{{ mergeError }}</p>
-      </section>
 
     </div>
   </div>
 </template>
 
 <style scoped>
-.advanced-saving { margin-block: 1rem; }
-.advanced-saving summary { cursor: pointer; }
 .edit-page {
   padding: 1rem 1.25rem 3rem;
 }
@@ -609,47 +475,13 @@ const deleteLabel = computed(() =>
   gap: 0.35rem;
 }
 
-.branch-panel {
-  padding: 1rem 1.25rem;
-}
-
-.branch-panel-title {
-  margin: 0 0 0.25rem;
-  font-size: 1rem;
-}
-
-.branch-panel-sub {
-  margin: 0 0 0.75rem;
-  color: var(--pckt-text-muted);
-  font-size: 0.875rem;
-}
-
-.branch-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
 .suggest-banner {
   border-color: color-mix(in srgb, var(--pckt-accent, var(--pckt-red)) 35%, var(--pckt-border));
   background: color-mix(in srgb, var(--pckt-accent, var(--pckt-red)) 8%, transparent);
 }
 
-.purge-check {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
-  font-size: 0.8125rem;
-  color: var(--pckt-text-muted);
-  cursor: pointer;
-}
-
 .edit-error {
   margin: 0;
-}
-
-.merge-error {
-  margin: 0.75rem 0 0;
 }
 
 </style>

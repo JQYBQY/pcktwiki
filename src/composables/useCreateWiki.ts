@@ -3,7 +3,6 @@ import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 import { toUserFacingNetworkError } from '@/lib/http-retry'
-import type { DraftNote } from '@/lib/offline/draft-wiki'
 import type { WikiVisibility } from '@/types/lichen'
 
 const DRAFT_KEY = 'pckt.wiki.new-wiki'
@@ -12,7 +11,6 @@ interface WikiOptions {
   language?: string
   visibility?: WikiVisibility
   description?: string
-  starterPages?: readonly Omit<DraftNote, 'updatedAt'>[]
 }
 
 function readDraft(): { name: string; content: string } {
@@ -45,7 +43,7 @@ export function useCreateWiki() {
     }
   })
 
-  async function create({ language = 'en', visibility = 'public', description = '', starterPages = [] }: WikiOptions = {}) {
+  async function create({ language = 'en', visibility = 'public', description = '' }: WikiOptions = {}) {
     if (!canCreate.value) return
     const title = name.value.trim()
     const body = content.value
@@ -58,12 +56,12 @@ export function useCreateWiki() {
       if (agent) {
         const handle = auth.handle ?? agent.accountDid
         const wiki = await lichen.createWiki(
-          agent, title, language, visibility, description.trim(), body, undefined, starterPages,
+          agent, title, language, visibility, description.trim(), body,
         )
         target = { name: 'edit-note', params: { handle, wikiSlug: wiki.slug, noteSlug: 'home' } }
       } else {
         const { createDraftWiki } = await import('@/lib/offline/draft-wiki')
-        const draft = await createDraftWiki(title, language, starterPages, body)
+        const draft = await createDraftWiki(title, language, [], body)
         target = {
           name: 'draft-wiki',
           params: { draftId: draft.id, noteSlug: 'home' },

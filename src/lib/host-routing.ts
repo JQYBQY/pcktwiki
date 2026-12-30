@@ -84,6 +84,11 @@ function isCustomWikiHost(host: string): boolean {
   return host.includes('.')
 }
 
+/** The wiki explicitly assigned to a custom-domain homepage. */
+export function primaryWikiForHost(hostname: string): { handle: string; wikiSlug: string } | undefined {
+  if (customWikiHandle(hostname) === 'joyboy.wiki') return { handle: 'joyboy.wiki', wikiSlug: 'joyboy' }
+}
+
 /** The verified handle lookup starts with the custom host, without `www`. */
 export function customWikiHandle(hostname: string): string | null {
   const host = hostname.toLowerCase().replace(/^www\./, '')

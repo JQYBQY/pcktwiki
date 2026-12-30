@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { warmEditor } from '@/lib/editor/preload'
 import { assetUrl } from '@/lib/base-url'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
@@ -14,18 +13,17 @@ import ThemeModeToggle from '@/components/ThemeModeToggle.vue'
 import { blobCid, buildBlobUrl, resolveBlobDisplayUrl } from '@/lib/atproto/blobs'
 import { getCachedDid, getCachedPdsUrl } from '@/lib/atproto/handle-cache'
 import { normalizeHandle } from '@/lib/config'
+import { primaryWikiForHost } from '@/lib/host-routing'
 import { getPublicWikiCache } from '@/lib/lichen/wiki-cache'
-import { canEdit, canManage } from '@/lib/lichen/collections'
+import { canManage } from '@/lib/lichen/collections'
 import { refreshSuffixColor } from '@/lib/pckt-brand-color'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
-import { useWikiThemeMode } from '@/composables/useWikiThemeMode'
 import type { LichenNavLink } from '@/types/lichen'
 
 const HeaderNotifications = defineAsyncComponent(() => import('@/components/HeaderNotifications.vue'))
 const HeaderProfileMenu = defineAsyncComponent(() => import('@/components/HeaderProfileMenu.vue'))
 const WikiHeaderLinks = defineAsyncComponent(() => import('@/components/WikiHeaderLinks.vue'))
 const WikiEditable = defineAsyncComponent(() => import('@/components/WikiEditable.vue'))
-const WikiEditFontSelect = defineAsyncComponent(() => import('@/components/WikiEditFontSelect.vue'))
 const WikiHeaderImageEditor = defineAsyncComponent(() => import('@/components/WikiHeaderImageEditor.vue'))
 
 const auth = useAuthStore()
@@ -35,37 +33,10 @@ const {
   active: editModeActive,
   openTarget,
   open: openEditTarget,
-  toggle: toggleEditMode,
-  saving: editSaving,
-  requestSave,
-  exit: exitEditMode,
 } = useWikiEditMode()
-const {
-  active: themeModeActive,
-  saving: themeSaving,
-  discard: discardTheme,
-  commit: commitTheme,
-} = useWikiThemeMode()
-
-/**
- * In edit mode this button runs the same Save path as the article editor — one
- * action for every open editor. Edit mode only closes once the writes land.
- */
-function onEditModeClick() {
-  if (!editModeActive.value) {
-    toggleEditMode()
-    return
-  }
-  requestSave()
-}
-
-function discardEdits() {
-  exitEditMode()
-}
-
-const isHome = computed(() => route.name === 'home')
+const isHome = computed(() => route.name === 'home' && !route.meta.domainWiki)
 const isWikiView = computed(() =>
-  [
+  !!route.meta.domainWiki || [
     'wiki-home',
     'wiki-note',
     'edit-note',
@@ -79,10 +50,12 @@ const isWikiView = computed(() =>
 )
 
 const routeWikiHandle = computed(() => {
+  if (route.meta.domainWiki) return route.meta.domainWiki.handle
   if (!isWikiView.value || !route.params.handle) return null
   return normalizeHandle(String(route.params.handle))
 })
 const routeWikiSlug = computed(() => {
+  if (route.meta.domainWiki) return route.meta.domainWiki.wikiSlug
   if (!isWikiView.value || !route.params.wikiSlug) return null
   return String(route.params.wikiSlug)
 })
@@ -143,23 +116,26 @@ async function resolveHeaderUrl(did: string, image: unknown): Promise<string | n
   }
 }
 
-const centerBrandSrc = computed(() => wikiHeaderImageUrl.value ?? defaultWordmark)
-const centerBrandIsWiki = computed(() => Boolean(wikiHeaderImageUrl.value))
+const joyboyWordmark = assetUrl('brand-assets/joyboy-wordmark.svg')
+const primaryWiki = primaryWikiForHost(window.location.hostname)
+const isJoyboyWiki = computed(() => routeWikiHandle.value === 'joyboy.wiki' && routeWikiSlug.value === 'joyboy')
+const usesJoyboyWordmark = computed(() => isJoyboyWiki.value && !wikiHeaderImageUrl.value)
+const centerBrandSrc = computed(() => wikiHeaderImageUrl.value ?? (usesJoyboyWordmark.value ? joyboyWordmark : defaultWordmark))
+const centerBrandIsWiki = computed(() => Boolean(wikiHeaderImageUrl.value) || usesJoyboyWordmark.value)
 const centerBrandTo = computed(() => {
   const handle = routeWikiHandle.value
   const slug = routeWikiSlug.value
-  if (centerBrandIsWiki.value && handle && slug) {
-    return `/@${handle}/${slug}`
-  }
+  if (primaryWiki && primaryWiki.handle === handle && primaryWiki.wikiSlug === slug) return '/'
+  if (centerBrandIsWiki.value && handle && slug) return `/@${handle}/${slug}`
   return '/'
 })
 const centerBrandLabel = computed(() =>
   centerBrandIsWiki.value
-    ? `${headerWiki.value?.name ?? 'Wiki'} home`
+    ? `${headerWiki.value?.name ?? (isJoyboyWiki.value ? 'Joyboy' : 'Wiki')} home`
     : 'pckt.wiki home',
 )
 const centerBrandAlt = computed(() =>
-  centerBrandIsWiki.value ? headerWiki.value?.name ?? 'Wiki' : 'pckt',
+  usesJoyboyWordmark.value ? 'JOYBOY*' : centerBrandIsWiki.value ? headerWiki.value?.name ?? 'Wiki' : 'pckt',
 )
 
 const navbarLinks = computed((): LichenNavLink[] => headerWiki.value?.navbarLinks ?? [])
@@ -174,22 +150,6 @@ const showNavbarLinks = computed(
 )
 
 const canManageWikiChrome = computed(() => Boolean(routeWiki.value) && canManage(lichen.access))
-/** Forum link for the wiki being viewed — anyone can read and discuss. */
-const forumPath = computed(() => {
-  if (!isWikiView.value) return null
-  const handle = routeWikiHandle.value
-  const slug = routeWikiSlug.value
-  return handle && slug ? `/@${handle}/${slug}/forum` : null
-})
-
-const canUseEditMode = computed(
-  () => Boolean(routeWiki.value) && (canEdit(lichen.access) || canManage(lichen.access)),
-)
-const canUseThemeMode = canManageWikiChrome
-const editFontWiki = computed(() => {
-  const wiki = routeWiki.value
-  return editModeActive.value && canUseThemeMode.value && wiki?.ownerDid === auth.did ? wiki : null
-})
 const showNavbarEditTarget = computed(
   () =>
     showNavbarLinks.value ||
@@ -482,99 +442,7 @@ function onBrandMenuClick(event: Event, toggle: (event: Event) => void) {
         <div ref="navActionsRef" class="nav-actions">
           <LandingSignInCard v-if="!auth.isAuthenticated && !auth.loading" header />
           <template v-else-if="auth.isAuthenticated">
-            <WikiEditFontSelect v-if="editFontWiki" :key="editFontWiki.uri" :wiki-uri="editFontWiki.uri" />
-            <button
-              v-if="canUseEditMode && editModeActive"
-              type="button"
-              class="btn btn-ghost btn-sm"
-              title="Leave edit mode without saving"
-              :disabled="editSaving"
-              @click="discardEdits"
-            >
-              Cancel
-            </button>
-            <button
-              v-if="canUseEditMode"
-              type="button"
-              class="btn btn-sm header-edit-mode-btn"
-              @pointerenter="warmEditor" @focus="warmEditor"
-              :class="editModeActive ? 'btn-primary' : 'btn-ghost'"
-              :aria-pressed="editModeActive"
-              :disabled="editSaving || themeModeActive"
-              :title="editModeActive ? 'Save every open editor and leave edit mode' : 'Edit'"
-              :aria-label="editModeActive ? 'Save every open editor and leave edit mode' : 'Edit'"
-              @click="onEditModeClick"
-            >
-              <!-- Resting state is a pencil icon (tooltip: Edit); while saving
-                   everything the button says so in words. -->
-              <svg
-                v-if="!editModeActive"
-                class="header-edit-icon"
-                viewBox="0 0 24 24"
-                width="16"
-                height="16"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <path
-                  fill="currentColor"
-                  d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zm14.71-9.04a1 1 0 0 0 0-1.41l-2.51-2.51a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.99-1.66z"
-                />
-              </svg>
-              <template v-else>{{ editSaving ? 'Saving…' : 'Save' }}</template>
-            </button>
-            <button
-              v-if="canUseThemeMode && themeModeActive"
-              type="button"
-              class="btn btn-ghost btn-sm"
-              title="Leave theme mode without saving"
-              @click="discardTheme"
-            >
-              Cancel
-            </button>
-            <!-- Wiki theme mode is entered from the profile menu; while it is
-                 active these editing controls stay on the bar. -->
-            <button
-              v-if="canUseThemeMode && themeModeActive"
-              type="button"
-              class="btn btn-primary btn-sm"
-              :disabled="themeSaving || editModeActive"
-              title="Save wiki theme and leave theme mode"
-              @click="commitTheme"
-            >
-              {{ themeSaving ? 'Saving…' : 'Save theme' }}
-            </button>
-            <!-- Forum is readable by anyone on a wiki view, unlike Edit. -->
-            <RouterLink
-              v-if="forumPath"
-              :to="forumPath"
-              class="btn btn-ghost btn-sm header-forum-btn"
-              title="Forum"
-              aria-label="Forum"
-            >
-              <svg
-                class="header-forum-icon"
-                viewBox="0 0 24 24"
-                width="16"
-                height="16"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <path
-                  fill="currentColor"
-                  d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9.4L5 20.7a1 1 0 0 1-1.6-.8V16a1 1 0 0 1 0-2V6a2 2 0 0 1 2-2z"
-                />
-                <path
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  d="M8 9h8M8 12.5h5"
-                />
-              </svg>
-            </RouterLink>
             <HeaderNotifications />
-            <HeaderProfileMenu :can-edit-wiki-theme="canUseThemeMode && routeWiki?.ownerDid === auth.did" />
             <RouterLink
               :to="{ name: 'create-wiki' }"
               class="btn btn-primary btn-sm header-create-wiki"
@@ -584,6 +452,7 @@ function onBrandMenuClick(event: Event, toggle: (event: Event) => void) {
               <span class="header-create-wiki-plus" aria-hidden="true">+</span>
               <span class="header-create-wiki-label">Create wiki</span>
             </RouterLink>
+            <HeaderProfileMenu />
           </template>
           <!-- Signed-in users reach these from the profile menu; guests keep the
                quick theme toggle on the bar. -->
@@ -807,34 +676,6 @@ header.header-has-wiki-nav .header-wiki-nav--editing {
   display: block;
   pointer-events: none;
   user-select: none;
-}
-
-.header-edit-mode-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 2rem;
-  padding: 0.25rem 0.5rem;
-  line-height: 0;
-}
-
-.header-forum-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 2rem;
-  padding: 0.25rem 0.5rem;
-  line-height: 0;
-}
-
-.header-forum-icon {
-  display: block;
-  flex-shrink: 0;
-}
-
-.header-edit-icon {
-  display: block;
-  flex-shrink: 0;
 }
 
 .nav {

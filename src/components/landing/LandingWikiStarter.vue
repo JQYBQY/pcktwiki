@@ -20,7 +20,7 @@ const { name, content, error, saving, canCreate, create } = useCreateWiki()
     <p v-if="error" class="error-text" role="alert">{{ error }}</p>
     <footer class="wiki-starter-actions">
       <RouterLink :to="{ name: 'create-wiki' }" class="btn btn-ghost btn-sm">
-        Choose a template
+        Wiki settings
       </RouterLink>
       <button type="submit" class="btn btn-primary btn-sm" :disabled="!canCreate">
         {{ saving ? 'Creating…' : auth.isAuthenticated ? 'Create wiki' : 'Start locally' }}

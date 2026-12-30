@@ -38,7 +38,7 @@ const recent = computed(() => shelf.value.recent.slice(0, props.compact ? 3 : 30
           </li>
         </ul>
       </section>
-      <p v-if="!lists.length" class="muted">Use Reading tools on a public article to bookmark it.</p>
+      <p v-if="!lists.length" class="muted">No bookmarks saved.</p>
       <p v-if="failed" role="alert">This browser could not save the change.</p>
     </template>
   </section>

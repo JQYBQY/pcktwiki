@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { applyHostRouting, customWikiHandle, resolveHostRedirect } from '@/lib/host-routing'
+import { applyHostRouting, customWikiHandle, primaryWikiForHost, resolveHostRedirect } from '@/lib/host-routing'
 
 describe('resolveHostRedirect', () => {
   it('sends a bare username subdomain to that handle profile', () => {
@@ -43,6 +43,10 @@ describe('resolveHostRedirect', () => {
 
   it('lets the custom-domain homepage load its own handle and still rewrites deep links', () => {
     expect(customWikiHandle('joyboy.wiki')).toBe('joyboy.wiki')
+    expect(primaryWikiForHost('joyboy.wiki')).toEqual({ handle: 'joyboy.wiki', wikiSlug: 'joyboy' })
+    expect(primaryWikiForHost('www.joyboy.wiki')).toEqual(primaryWikiForHost('joyboy.wiki'))
+    expect(primaryWikiForHost('allour.wiki')).toBeUndefined()
+    expect(primaryWikiForHost('other.example')).toBeUndefined()
     expect(resolveHostRedirect('joyboy.wiki', '/')).toBeNull()
     expect(resolveHostRedirect('joyboy.wiki', '')).toBeNull()
     expect(resolveHostRedirect('joyboy.wiki', '/my-wiki/article')).toBe(

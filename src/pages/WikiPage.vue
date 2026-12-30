@@ -9,7 +9,6 @@ import { canManage } from '@/lib/lichen/collections'
 import { applyWikiTheme, loadLocalTheme, resetAppTheme, themeFromWiki, wikiHasCustomTheme } from '@/lib/theme'
 import { normalizeHandle } from '@/lib/config'
 import { normalizeArticleSlug } from '@/lib/atproto/lichen'
-import { computeWikiCategories } from '@/lib/lichen/categories'
 import { listRecentChanges } from '@/lib/lichen/recent-changes'
 import { useShareMeta } from '@/composables/useShareMeta'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
@@ -23,7 +22,7 @@ import WikiHeaderLinks from '@/components/WikiHeaderLinks.vue'
 import WikiNav from '@/components/WikiNav.vue'
 import { canShareArticle } from '@/lib/lichen/public-article'
 import { peekWikiCache } from '@/lib/lichen/wiki-cache'
-import ReadingTools from '@/components/ReadingTools.vue'
+import ArticleReadingHistory from '@/components/ArticleReadingHistory.vue'
 import NoteContent from '@/components/NoteContent.vue'
 import WikiPortal from '@/components/WikiPortal.vue'
 import WikiToolbar from '@/components/WikiToolbar.vue'
@@ -54,6 +53,12 @@ const WikiDock = defineAsyncComponent(() => import('@/components/WikiDock.vue'))
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const returnPath = route.query.redirect
+if (route.meta.domainWiki && auth.isAuthenticated && typeof returnPath === 'string' &&
+    /^\/(?![\/\\])/.test(returnPath) && router.resolve(returnPath).path !== '/') {
+  void router.replace(returnPath)
+}
+
 const lichen = useLichenStore()
 const {
   active: editModeActive,
@@ -64,8 +69,8 @@ const {
 } = useWikiEditMode()
 const { active: themeModeActive, discard: discardTheme } = useWikiThemeMode()
 
-const handle = computed(() => normalizeHandle(String(route.params.handle ?? '')))
-const wikiSlug = computed(() => String(route.params.wikiSlug ?? ''))
+const handle = computed(() => normalizeHandle(String(route.meta.domainWiki?.handle ?? route.params.handle ?? '')))
+const wikiSlug = computed(() => String(route.meta.domainWiki?.wikiSlug ?? route.params.wikiSlug ?? ''))
 const noteSlug = computed(() => route.params.noteSlug as string | undefined)
 
 const creatingStubs = ref(false)
@@ -74,6 +79,7 @@ const openingWiki = ref(false)
 const wikiScope = computed(() => `${handle.value}/${wikiSlug.value}`)
 
 function applyWikiRedirect() {
+  if (route.meta.domainWiki) return
   const slug = noteSlug.value ?? 'home'
   const resolved = lichen.getResolvedNote(slug)
   if (resolved && resolved.slug !== slug) {
@@ -228,7 +234,7 @@ const draftPageHidden = computed(() => {
 })
 
 // Never add unsent titles or an unconfirmed archive view to the reading shelf.
-const showReaderTools = computed(() => {
+const canRecordReadingHistory = computed(() => {
   const wiki = lichen.currentWiki
   const note = currentNote.value
   if (!wiki || !note?.latestRevisionUri || wiki.visibility !== 'public' || lichen.error || openingWiki.value) return false
@@ -305,9 +311,7 @@ const showRateLimitSignInHint = computed(
 )
 
 const relationEdges = computed(() => collectWikiRelations(visibleNotes.value))
-const wantedCount = computed(() => lichen.getWantedCount(visibleNotes.value))
-// On narrow screens the tools follow the entire article and page list.
-// Keep the native navigation available while deferring offscreen indexes.
+// On narrow screens, defer recent changes until the sidebar approaches the viewport.
 const tools = ref<HTMLElement>()
 const showTools = ref(typeof IntersectionObserver === 'undefined' || matchMedia('(min-width: 1101px)').matches)
 watch(tools, (el, _, cleanup) => {
@@ -321,7 +325,6 @@ watch(tools, (el, _, cleanup) => {
   cleanup(() => observer.disconnect())
 })
 
-const categories = computed(() => computeWikiCategories(visibleNotes.value))
 /** Sidebar teaser — the “All recent changes” page shows the fuller list. */
 const recentChanges = computed(() => {
   if (lichen.bulkRecentChanges) return lichen.bulkRecentChanges
@@ -344,14 +347,6 @@ const shareDescription = computed(() => {
 const shareUrl = computed(() => {
   if (!currentNote.value || typeof window === 'undefined') return ''
   return appUrl(`/@${handle.value}/${wikiSlug.value}/${currentNote.value.slug}`)
-})
-
-const referenceSubjects = computed(() => {
-  const subjects: string[] = []
-  if (currentNote.value?.uri) subjects.push(currentNote.value.uri)
-  if (lichen.currentWiki?.uri) subjects.push(lichen.currentWiki.uri)
-  if (shareUrl.value) subjects.push(shareUrl.value)
-  return subjects
 })
 
 useShareMeta({
@@ -593,7 +588,6 @@ onUnmounted(() => {
             :notes="visibleNotes"
             :can-edit="canEditWiki"
             :can-manage="canManageWiki"
-            :is-public="lichen.currentWiki.visibility === 'public'"
           />
 
           <ForkSyncPanel />
@@ -609,7 +603,6 @@ onUnmounted(() => {
             :owner-handle="handle"
             :wiki-slug="wikiSlug"
             :backlinks="lichen.getBacklinksFor(currentNote.slug)"
-            :reference-subjects="referenceSubjects"
             :relation-edges="relationEdges"
             :blog-posts="lichen.blogPosts"
             :publications="lichen.publications"
@@ -620,11 +613,11 @@ onUnmounted(() => {
             :can-manage="canManageWiki"
             @save-talk="saveTalkContent"
           />
-          <ReadingTools
-            v-if="!editModeActive && showReaderTools"
+          <ArticleReadingHistory
+            v-if="!editModeActive && canRecordReadingHistory"
             :key="currentNote.uri + ':' + auth.did"
             :handle="handle" :wiki-slug="wikiSlug" :wiki-name="lichen.currentWiki.name"
-            :note="currentNote" :notes="visibleNotes"
+            :note="currentNote"
           />
         </template>
       </div>
@@ -672,11 +665,7 @@ onUnmounted(() => {
           v-if="showTools"
           :owner-handle="handle"
           :wiki-slug="wikiSlug"
-          :notes="visibleNotes"
           :recent-changes="recentChanges"
-          :wanted-count="wantedCount"
-          :categories="categories"
-          :can-edit="canEditWiki"
         />
       </aside>
     </div>

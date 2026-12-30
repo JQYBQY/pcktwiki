@@ -491,6 +491,12 @@ onUnmounted(() => {
         <button type="button" class="btn btn-ghost btn-sm" @click="cancelNewPalette">Cancel</button>
       </div>
       <div class="theme-toolbar-actions">
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="themeMode.saving.value" @click="themeMode.discard">
+          Cancel theme
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" :disabled="themeMode.saving.value" @click="themeMode.commit">
+          {{ themeMode.saving.value ? 'Saving…' : 'Save theme' }}
+        </button>
         <button type="button" class="btn btn-ghost btn-sm" @click="themeMode.resetToDefault()">
           Reset to default
         </button>

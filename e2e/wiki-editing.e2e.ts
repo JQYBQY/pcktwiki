@@ -6,7 +6,6 @@ import { did, guideKey, handle, mockServices, signInFixtureOwner } from './fixtu
 // Font and toolbar loads can switch the visible navbar control to the collapsed menu.
 async function waitForEditLayout(browser: Browser) {
   await browser.locator('.wiki-editor-surface').waitFor()
-  await browser.locator('select[aria-label="Wiki content font"]').waitFor()
   await browser.evaluate(async () => {
     await document.fonts.ready
     return true
@@ -21,7 +20,7 @@ test.describe('Wiki editing', () => {
     await app.open(`${wikiPath}/home`)
     await screen.getByRole('heading', 'Map Room').waitFor()
     await signInFixtureOwner(browser)
-    await browser.locator('.app-header .header-edit-mode-btn').tap()
+    await screen.getByRole('button', 'Edit', { exact: true }).tap()
     await waitForEditLayout(browser)
     await screen.getByRole('button', 'Edit top navbar links').tap()
     const navbarName = (index: number) => browser.locator(`.header-wiki-nav input[aria-label="Link ${index} name"]`)
@@ -34,8 +33,8 @@ test.describe('Wiki editing', () => {
     await browser.locator('[data-wiki-edit-target="headerLinks"] input[aria-label="Link 2 name"]').tap()
     await screen.getByRole('button', 'Remove link').tap()
     await screen.getByRole('button', 'Edit header logo').tap()
-    await screen.getByRole('button', 'Save every open editor and leave edit mode').tap()
-    await browser.locator('.app-header .header-edit-mode-btn[aria-pressed="false"]').waitFor()
+    await screen.getByRole('button', 'Save edits').tap()
+    await screen.getByRole('button', 'Edit', { exact: true }).waitFor()
     await browser.reload()
     await screen.getByRole('heading', 'Map Room').waitFor()
 
@@ -56,7 +55,7 @@ test.describe('Wiki editing', () => {
     await app.open(`${wikiPath}/home`)
     await screen.getByRole('heading', 'Map Room').waitFor()
     await signInFixtureOwner(browser)
-    await browser.locator('.app-header .header-edit-mode-btn').tap()
+    await screen.getByRole('button', 'Edit', { exact: true }).tap()
     await waitForEditLayout(browser)
     await screen.getByRole('button', 'Edit top navbar links').tap()
 
@@ -66,12 +65,73 @@ test.describe('Wiki editing', () => {
     }
     await expect(browser.locator('.header-wiki-nav input[aria-label*="name"]')).toHaveCount(0)
     await browser.locator('.wiki-editor-bar .wiki-publish').tap()
-    await browser.locator('.app-header .header-edit-mode-btn[aria-pressed="false"]').waitFor()
+    await screen.getByRole('button', 'Edit', { exact: true }).waitFor()
     await browser.reload()
     await screen.getByRole('heading', 'Map Room').waitFor()
 
     await expect(browser.locator('.header-wiki-nav')).toHaveCount(0)
     equal(repoRecords.get(`at://${did}/wiki.lichen.wiki/atlas`)?.value.navbarLinks, undefined)
+  })
+
+  test('keeps the retired panels off the owner’s wiki and edit screens', async ({ app, browser, screen }) => {
+    await mockServices(browser, app.baseUrl, { editableWiki: true })
+    await app.open(`${wikiPath}/home`)
+    await screen.getByRole('heading', 'Map Room').waitFor()
+    await signInFixtureOwner(browser)
+    await screen.getByRole('heading', 'Recent changes', { exact: true }).waitFor()
+    const sidebarSections = await browser.evaluate(() =>
+      [...document.querySelectorAll('.wiki-sidebar-end .portal-box-header')].map(heading => heading.textContent?.trim()),
+    )
+    const visibleInArticle = await browser.evaluate(() => document.body.innerText)
+    await browser.setViewport({ width: 320, height: 640 })
+    await screen.getByRole('button', 'Tools').tap()
+    const toolsFit = await browser.evaluate(() => {
+      const menu = document.querySelector('.tools-menu:popover-open')
+      if (!menu) return false
+      const { left, top, right, bottom } = menu.getBoundingClientRect()
+      return left >= 7 && top >= 7 && right <= innerWidth - 7 && bottom <= innerHeight - 7
+    })
+    const actions = await browser.evaluate(() =>
+      [...document.querySelectorAll('.tools-menu [role="menuitem"]')].map(el => el.textContent?.trim()),
+    )
+    await browser.keyboard.press('Escape')
+    await screen.getByRole('button', 'Edit', { exact: true }).tap()
+    await browser.locator('.wiki-editor-surface').waitFor()
+
+    deepEqual(sidebarSections, ['Recent changes'])
+    equal(toolsFit, true)
+    deepEqual(actions, ['Archive page', 'Rename…', 'History', 'Delete article'])
+    expect(visibleInArticle).not.toContain('Show what links here')
+    expect(visibleInArticle).not.toContain('Reading tools')
+    expect(visibleInArticle).not.toContain('New note')
+    await expect(screen.getByRole('region', 'Branches')).toHaveCount(0)
+    await expect(screen.getByText('Advanced save options')).toHaveCount(0)
+    await expect(screen.getByRole('button', 'Focus', { exact: true })).toHaveCount(0)
+    await expect(screen.getByRole('button', 'Visual', { exact: true })).toHaveCount(0)
+    await expect(browser.locator('.wiki-editor button.wiki-delete')).toHaveCount(0)
+    await expect(browser.locator('select[aria-label="Wiki content font"]')).toHaveCount(0)
+  })
+
+  test('keeps the illustrated link editor inside the viewport and above the wiki layout', async ({ app, browser, screen }) => {
+    await browser.setViewport({ width: 360, height: 640 })
+    await mockServices(browser, app.baseUrl, { editableWiki: true })
+    await app.open(`${wikiPath}/home`)
+    await screen.getByRole('heading', 'Map Room').waitFor()
+    await signInFixtureOwner(browser)
+    await screen.getByRole('button', 'Edit', { exact: true }).tap()
+    await waitForEditLayout(browser)
+    await browser.locator('[data-wiki-edit-target="headerLinks"] input[aria-label="Link 2 name"]').tap()
+    await screen.getByRole('combobox', 'Link 2 URL').fill('guide')
+
+    const fits = await browser.evaluate(() => {
+      const panel = document.querySelector('.header-link-url-popover:popover-open')
+      if (!panel) return false
+      const { left, top, right, bottom } = panel.getBoundingClientRect()
+      const center = document.elementFromPoint((left + right) / 2, (top + bottom) / 2)
+      return left >= 7 && top >= 7 && right <= innerWidth - 7 && bottom <= innerHeight - 7 && panel.contains(center)
+    })
+    equal(fits, true)
+    await expect(screen.getByRole('button', 'Remove link')).toBeVisible()
   })
 
   test('keeps the compact formatting toolbar beside the article text', async ({ app, browser, screen }) => {
@@ -80,7 +140,7 @@ test.describe('Wiki editing', () => {
     await app.open(`${wikiPath}/guide`)
     await screen.getByRole('heading', 'Trail Guide').waitFor()
     await signInFixtureOwner(browser)
-    await browser.locator('.app-header .header-edit-mode-btn').tap()
+    await screen.getByRole('button', 'Edit', { exact: true }).tap()
     await screen.getByRole('button', 'More formatting tools').tap()
 
     await expect(screen.getByRole('button', 'Edit top navbar links')).toBeVisible()
@@ -91,19 +151,75 @@ test.describe('Wiki editing', () => {
     equal(await browser.evaluate(() => getComputedStyle(document.querySelector('.wiki-editor-tools-shell')!).position), 'static')
   })
 
-  test('deletes the confirmed article and its records from the editor', async ({ app, browser, screen }) => {
+  test('opens theme editing from the article editor and keeps the draft on cancel', async ({ app, browser, screen }) => {
+    await mockServices(browser, app.baseUrl, { editableWiki: true })
+    await app.open(`${wikiPath}/guide`)
+    await screen.getByRole('heading', 'Trail Guide').waitFor()
+    await signInFixtureOwner(browser)
+    await screen.getByRole('button', 'Edit', { exact: true }).tap()
+    const title = browser.locator('.wiki-editor-title')
+    await title.fill('Local title draft')
+    await screen.getByRole('button', 'Edit theme', { exact: true }).tap()
+    await screen.getByRole('button', 'Save theme', { exact: true }).waitFor()
+    await screen.getByRole('button', 'Cancel theme', { exact: true }).tap()
+
+    await expect(title).toHaveValue('Local title draft')
+    await expect(screen.getByRole('button', 'Edit theme', { exact: true })).toBeVisible()
+    await expect(screen.getByRole('button', 'Save theme', { exact: true })).toHaveCount(0)
+  })
+
+  test('keeps wiki notifications visible at phone width without social filters', async ({ app, browser, screen }) => {
+    const { requests } = await mockServices(browser, app.baseUrl, { editableWiki: true })
+    await browser.setViewport({ width: 320, height: 640 })
+    await app.open(`${wikiPath}/home`)
+    await screen.getByRole('heading', 'Map Room').waitFor()
+    await signInFixtureOwner(browser)
+    await screen.getByRole('button', 'Notifications', { exact: true }).tap()
+    await screen.getByText('No wiki notifications yet.', { exact: true }).waitFor()
+
+    const layout = await browser.evaluate(() => {
+      const header = document.querySelector('.app-header')
+      const panel = header?.querySelector('.notif-panel:popover-open')
+      const create = header?.querySelector('.header-create-wiki')
+      const profile = header?.querySelector('.account-menu-trigger')
+      if (!panel || !create || !profile) return false
+      const bounds = panel.getBoundingClientRect()
+      return bounds.left >= 7 && bounds.right <= innerWidth - 7 && bounds.top >= 7
+        && bounds.bottom <= innerHeight - 7 && create.getBoundingClientRect().right <= profile.getBoundingClientRect().left
+    })
+    equal(layout, true)
+    equal(requests.some(url => url.pathname.includes('app.bsky.notification.')), false)
+    await expect(screen.getByRole('tablist', 'Notification filters')).toHaveCount(0)
+    await expect(browser.locator('.app-header .header-forum-btn, .app-header .header-edit-mode-btn')).toHaveCount(0)
+  })
+
+  test('keeps wiki settings focused and opens backups on demand', async ({ app, browser, screen }) => {
+    await mockServices(browser, app.baseUrl, { editableWiki: true })
+    await app.open(`${wikiPath}/home`)
+    await screen.getByRole('heading', 'Map Room').waitFor()
+    await signInFixtureOwner(browser)
+    await screen.getByRole('link', 'Settings', { exact: true }).tap()
+    await screen.getByRole('heading', 'Wiki settings').waitFor()
+    await screen.getByText('Import and export', { exact: true }).tap()
+
+    await expect(screen.getByRole('button', 'Export full backup')).toBeVisible()
+    await expect(screen.getByText(/Ownership and storage/)).toHaveCount(0)
+    await expect(screen.getByRole('button', 'Save display theme')).toHaveCount(0)
+  })
+
+  test('deletes the confirmed article and its records from Tools', async ({ app, browser, screen }) => {
     const { repoRecords } = await mockServices(browser, app.baseUrl, { editableWiki: true })
     await app.open(`${wikiPath}/guide`)
     await screen.getByRole('heading', 'Trail Guide').waitFor()
     await signInFixtureOwner(browser)
-    await browser.locator('.app-header .header-edit-mode-btn').tap()
     let confirmation = ''
     await browser.onDialog(async (dialog) => {
       confirmation = dialog.message
       await dialog.accept()
     })
 
-    await screen.getByRole('button', 'Delete article').tap()
+    await screen.getByRole('button', 'Tools', { exact: true }).tap()
+    await screen.getByRole('menuitem', 'Delete article').tap()
     await screen.getByRole('heading', 'Map Room').waitFor()
 
     expect(confirmation).toContain('delete article “Trail Guide” and its revision history')

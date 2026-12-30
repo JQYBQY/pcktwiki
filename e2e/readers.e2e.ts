@@ -5,16 +5,19 @@ import { did, handle, mockServices } from './fixtures'
 const home = '/@' + handle + '/atlas/home'
 
 test.describe('Reader tools', () => {
-  test('saves a named bookmark, resumes reading and clears history without deleting the list', async ({ app, browser, screen }) => {
+  test('clears history without deleting a previously saved reading list', async ({ app, browser, screen }) => {
     await mockServices(browser, app.baseUrl)
     await app.open(home)
-    await browser.locator('.reading-tools > summary').tap()
-    await screen.getByLabel('Reading list').fill('Next trip')
-    await screen.getByRole('button', 'Bookmark article').tap()
-    await screen.getByRole('link', 'View reading lists and history').tap()
-    await browser.locator('.shelf a[href*="resume"]').tap()
-    await browser.locator('.reading-tools > summary').tap()
-    await screen.getByRole('link', 'View reading lists and history').tap()
+    await screen.getByRole('heading', 'Map Room').waitFor()
+    await browser.evaluate(() => {
+      const key = 'pckt.reading.v1.guest'
+      const article = { path: location.pathname, title: 'Map Room', wiki: 'Atlas', y: 0 }
+      sessionStorage.setItem(key, JSON.stringify({
+        saved: [{ ...article, list: 'Next trip' }], recent: [article], paused: false,
+      }))
+      return true
+    })
+    await app.open('/library')
     await screen.getByRole('button', 'Clear history').tap()
     await screen.getByRole('button', 'Pause history').tap()
 
@@ -40,14 +43,10 @@ test.describe('Reader tools', () => {
     expect(resumed).toBe(y)
   })
 
-  test('compares two pages and follows a keyboard command', async ({ app, browser, screen }) => {
+  test('follows an article from the keyboard command menu', async ({ app, browser, screen }) => {
     await mockServices(browser, app.baseUrl, { editableWiki: true })
     await app.open(home)
-    await browser.locator('.reading-tools > summary').tap()
-    await screen.getByRole('button', 'Read side by side').tap()
-    await browser.locator('dialog[open] select').selectOption({ label: 'Trail Guide' })
-    await screen.getByRole('heading', 'Trail Guide').waitFor()
-    await browser.keyboard.press('Escape')
+    await screen.getByRole('heading', 'Map Room').waitFor()
     await browser.keyboard.press('Control+k')
     await screen.getByLabel('Find commands').fill('Trail Guide')
     await browser.keyboard.press('Enter')

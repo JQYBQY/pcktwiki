@@ -72,8 +72,6 @@ const props = withDefaults(
     placeholder?: string
     canPublish?: boolean
     publishing?: boolean
-    deleteLabel?: string
-    deleting?: boolean
     hasTalkPage?: boolean
     id?: string
     draftKey?: string | null
@@ -121,7 +119,6 @@ const emit = defineEmits<{
   'update:editSummary': [value: string]
   publish: []
   cancel: []
-  delete: []
 }>()
 
 const auth = useAuthStore()
@@ -139,8 +136,6 @@ const publishButtonRef = ref<HTMLElement | null>(null)
 const summaryPopoverRef = ref<HTMLElement | null>(null)
 const summaryInputRef = ref<HTMLInputElement | null>(null)
 const summaryOpen = ref(false)
-const sourceMode = ref(false)
-const focused = ref(false)
 const linkedPage = ref<{ slug: string; title: string } | null>(null)
 const linkedBody = ref('')
 // Recover the side draft on the *source* article, even if its link was undone
@@ -214,7 +209,7 @@ const articleSlug = computed(() =>
  * action wherever it appears.
  */
 const publishLabel = computed(() => (props.publishing ? 'Saving…' : 'Save'))
-const canSave = computed(() => props.canPublish && !props.publishing && !props.deleting && !uploading.value && !creatingLink.value && !linkedBody.value)
+const canSave = computed(() => props.canPublish && !props.publishing && !uploading.value && !creatingLink.value && !linkedBody.value)
 const saveStatus = computed(() => {
   if (props.publishing) return 'Saving…'
   if (draftState.value === 'failed') return 'Local save failed. Keep this tab open.'
@@ -229,18 +224,6 @@ function acknowledge(title: string, content: string) {
   markSaved(title, content)
 }
 
-function onEscape(event: KeyboardEvent) {
-  if (!focused.value || event.defaultPrevented) return
-  event.preventDefault()
-  event.stopPropagation()
-  focused.value = false
-}
-
-function toggleSource() {
-  closeSuggestions()
-  sourceMode.value = !sourceMode.value
-  void nextTick(() => getView()?.focus())
-}
 /** Inline edits ask for a summary first; create / immediatePublish skip that step. */
 const barPublishLabel = computed(() =>
   props.publishing || !props.inline || props.immediatePublish ? publishLabel.value : 'Save…',
@@ -1021,12 +1004,9 @@ onUnmounted(() => {
 <template>
   <div
     class="wiki-editor"
-    @keydown.esc="onEscape"
     :class="{
       card: !inline,
       'wiki-editor--inline': inline,
-      'wiki-editor--focus': focused,
-      'wiki-editor--source': sourceMode,
     }"
   >
     <header class="wiki-editor-bar">
@@ -1060,13 +1040,6 @@ onUnmounted(() => {
           <span class="wiki-save-label">{{ saveStatus }}</span>
         </span>
 
-        <button type="button" class="btn btn-sm btn-ghost" :aria-pressed="sourceMode" @click="toggleSource">
-          {{ sourceMode ? 'Visual' : 'Markdown' }}
-        </button>
-        <button type="button" class="btn btn-sm btn-ghost" :aria-pressed="focused" @click="focused = !focused">
-          {{ focused ? 'Exit focus' : 'Focus' }}
-        </button>
-
         <label
           v-if="showDraftToggle"
           class="wiki-post-bluesky"
@@ -1089,20 +1062,10 @@ onUnmounted(() => {
           v-if="inline && !hideCancel"
           type="button"
           class="btn btn-ghost btn-sm"
-          :disabled="publishing || deleting"
+          :disabled="publishing"
           @click="emit('cancel')"
         >
           Cancel
-        </button>
-
-        <button
-          v-if="deleteLabel"
-          type="button"
-          class="btn btn-ghost btn-sm wiki-delete"
-          :disabled="publishing || deleting || uploading"
-          @click="emit('delete')"
-        >
-          {{ deleting ? 'Deleting…' : deleteLabel }}
         </button>
 
         <button
@@ -1275,7 +1238,7 @@ onUnmounted(() => {
           :can-undo="canUndo"
           :can-redo="canRedo"
           :uploading="uploading"
-          :disabled="publishing || deleting"
+          :disabled="publishing"
           :can-subheader-links="canEditSubheader"
           :image-mode="imageMode"
           @select="onToolSelect"
@@ -1321,7 +1284,7 @@ onUnmounted(() => {
 
       <div
         ref="surfaceRef"
-        @pckt-insert-link="!publishing && !deleting && onToolSelect('wikilink')"
+        @pckt-insert-link="!publishing && onToolSelect('wikilink')"
         class="wiki-editor-surface"
         :class="{
           'is-file-drag': surfaceDragOver,
@@ -1367,7 +1330,6 @@ onUnmounted(() => {
           :extensions="editorExtensions"
           :owner-did="ownerDidResolved"
           :block-drag="true"
-          :source="sourceMode"
           @update:model-value="onBodyUpdate"
           @ready="onEditorReady"
         />
@@ -1505,9 +1467,6 @@ onUnmounted(() => {
   font-weight: 700;
 }
 
-.wiki-delete {
-  color: var(--pckt-danger);
-}
 
 .wiki-post-bluesky {
   display: inline-flex;
@@ -2093,19 +2052,4 @@ onUnmounted(() => {
 .linked-page { margin-block: .75rem; }
 .linked-page summary { cursor: pointer; color: var(--pckt-accent); }
 .linked-page textarea { width: 100%; resize: vertical; margin-block: .5rem; }
-.wiki-editor--source .wiki-editor-silkdown :deep(.cm-content) { font-family: var(--pckt-font-mono); }
-.wiki-editor.wiki-editor--focus {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  padding: 1rem max(1rem, calc((100vw - 54rem) / 2));
-  overflow: auto;
-  background: var(--pckt-bg);
-  overscroll-behavior: contain;
-  border-radius: 0;
-}
-.wiki-editor--focus .wiki-editor-bar { position: sticky; top: 0; }
-.wiki-editor--focus .wiki-editor-crumbs,
-.wiki-editor--focus .wiki-editor-tabs,
-.wiki-editor--focus .wiki-editor-subheader { display: none; }
 </style>

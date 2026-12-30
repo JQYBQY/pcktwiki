@@ -6,7 +6,10 @@ import { loadPublicWikiCache } from '@/lib/lichen/wiki-cache'
 import { getReadAgentForRepo, HandleMismatchError, resolveHandleToDid } from '@/lib/atproto/auth'
 import type { useLichenStore } from '@/stores/lichen'
 
-const { route } = vi.hoisted(() => ({ route: { value: { params: { handle: '', wikiSlug: '' } } } }))
+type WikiAddress = { handle: string; wikiSlug: string }
+const { route } = vi.hoisted(() => ({
+  route: { value: { params: { handle: '', wikiSlug: '' }, meta: { domainWiki: undefined as WikiAddress | undefined } } },
+}))
 
 vi.mock('@/router', () => ({ default: { currentRoute: route } }))
 vi.mock('@/lib/lichen/wiki-cache', () => ({ loadPublicWikiCache: vi.fn() }))
@@ -18,6 +21,27 @@ vi.mock('@/lib/atproto/auth', () => ({
 }))
 
 describe('Wiki route identity', () => {
+  it('loads the assigned wiki at a custom-domain root with no path params', async () => {
+    const address = { handle: 'joyboy.wiki', wikiSlug: 'joyboy' }
+    const agent = {} as Agent
+    const loadWiki = vi.fn()
+    const lichen = {
+      prepareWikiLookup: vi.fn(), loadWiki, failLoad: vi.fn(), consumeWikiRedirectSlug: () => null,
+    } as unknown as ReturnType<typeof useLichenStore>
+    route.value.params = { handle: '', wikiSlug: '' }
+    route.value.meta.domainWiki = address
+    vi.mocked(resolveHandleToDid).mockResolvedValueOnce('did:plc:owner')
+    vi.mocked(getReadAgentForRepo).mockResolvedValueOnce(agent)
+    try {
+      await expect(loadWikiByHandle(lichen, { ...address, viewerDid: null, authAgent: null })).resolves.toBe('did:plc:owner')
+      expect(loadWiki).toHaveBeenCalledExactlyOnceWith(
+        agent, 'did:plc:owner', 'joyboy', null, 'joyboy.wiki', expect.any(Function), undefined,
+      )
+    } finally {
+      route.value.meta.domainWiki = undefined
+    }
+  })
+
   it.each(['former.example', 'current.example'])('drops a superseded lookup of %s when it finishes last', async (previous) => {
     let resolveFormerOwner!: (did: string) => void
     const formerOwner = new Promise<string>((resolve) => { resolveFormerOwner = resolve })

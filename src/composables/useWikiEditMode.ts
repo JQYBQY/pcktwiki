@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, type Ref } from 'vue'
 import { normalizeArticleSlug } from '@/lib/atproto/lichen'
-import { exitWikiThemeMode, registerEditModeExiter } from '@/composables/wikiModeBridge'
+import { exitWikiThemeMode, wikiThemeEditorOpen } from '@/composables/useWikiThemeMode'
 
 export type WikiEditTarget =
   | 'note'
@@ -87,23 +87,15 @@ function requestSave() {
 }
 
 function enter() {
-  exitWikiThemeMode()
   active.value = true
 }
 
 function exit() {
+  exitWikiThemeMode()
   openTarget.value = null
   createSlug.value = null
   active.value = false
 }
-
-/** Called from theme mode so the two modes never stack. */
-export function exitWikiEditMode() {
-  if (!active.value) return
-  exit()
-}
-
-registerEditModeExiter(exitWikiEditMode)
 
 function open(target: WikiEditTarget) {
   if (!active.value) return
@@ -131,7 +123,7 @@ function toggle() {
 }
 
 function onKeyDown(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || saving.value) return
+  if (event.key !== 'Escape' || event.defaultPrevented || saving.value || wikiThemeEditorOpen.value) return
   if (openTarget.value) {
     closeModal()
     return

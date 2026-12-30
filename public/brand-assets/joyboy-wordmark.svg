@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 564 106" role="img" aria-labelledby="title">
+  <title id="title">JOYBOY*</title>
+  <defs>
+    <path id="o" fill-rule="evenodd" d="M38 4C62 4 76 19 76 51S62 98 38 98 0 83 0 51 14 4 38 4Zm0 23c-8 0-12 6-12 24s4 24 12 24 12-6 12-24-4-24-12-24Z"/>
+    <path id="y" d="M3 6h19c2 0 3.3.9 4.2 2.7l13.3 26L53 8.7C54 6.9 55.3 6 57.2 6h18.3c3 0 4.6 2.6 3.1 5.2L52 59v33.4c0 2.5-1.3 3.6-3.8 3.6H30.6c-2.5 0-3.7-1.1-3.7-3.6V59L.7 11.2C-.8 8.6.5 6 3 6Z"/>
+  </defs>
+  <path transform="translate(8)" fill="#83302F" d="M42 6h19.1c2.6 0 3.9 1.2 3.9 3.8v52.5C65 86.6 52.3 98 32.1 98 11.8 98 1 85.6 1 66.3V60c0-2.4 1.3-3.8 3.8-3.8h17.1c2.4 0 3.7 1.3 3.7 3.7v4.5c0 6.5 2.1 10.2 6.6 10.2 4.4 0 6-3.5 6-10V9.8C38.2 7.2 39.5 6 42 6Z"/>
+  <use href="#o" x="82" fill="#2D5683"/>
+  <use href="#y" x="163" fill="#117134"/>
+  <path transform="translate(250)" fill="#836824" fill-rule="evenodd" d="M4 6h34.8c21.6 0 32.6 9.3 32.6 24.3 0 9-4.3 15-11.8 19 10.1 3.3 15.5 10.9 15.5 20.4C75.1 86.5 63 96 41 96H4c-2.6 0-4-1.4-4-4V10c0-2.6 1.4-4 4-4Zm21.1 20v15.1h11.3c6.2 0 9.1-2.8 9.1-7.6 0-4.6-2.9-7.5-9.1-7.5H25.1Zm0 33.2V76h13c7 0 10.4-3 10.4-8.4s-3.4-8.4-10.4-8.4h-13Z"/>
+  <use href="#o" x="333" fill="#625190"/>
+  <use href="#y" x="413" fill="#237D72"/>
+  <g transform="translate(527 31)" fill="#94466C">
+    <rect x="-5.5" y="-26" width="11" height="52" rx="3.2"/>
+    <rect x="-5.5" y="-26" width="11" height="52" rx="3.2" transform="rotate(60)"/>
+    <rect x="-5.5" y="-26" width="11" height="52" rx="3.2" transform="rotate(120)"/>
+  </g>
+</svg>

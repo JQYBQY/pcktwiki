@@ -4,11 +4,9 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
 import { useWikiEditMode } from '@/composables/useWikiEditMode'
-import { useDeleteWikiArticle } from '@/composables/useDeleteWikiArticle'
 import { isBranchSlug } from '@/lib/lichen/branches'
 import {
   isTalkSlug,
-  noteKind,
   parseNoteContent,
   subjectSlugFromTalk,
   titleFromSlug,
@@ -40,13 +38,8 @@ const {
   setSessionSaveHandler,
   saving: editSaving,
 } = useWikiEditMode()
-const { canDelete, deleteArticle, deleting, deleteError } = useDeleteWikiArticle()
 
-const deleteLabel = computed(() =>
-  props.mode === 'edit' && props.note && canDelete(props.note)
-    ? `Delete ${noteKind(props.note.slug)}`
-    : undefined,
-)
+
 
 const title = ref('')
 const body = ref('')
@@ -132,7 +125,7 @@ async function maybePostToBluesky(
 }
 
 async function publish(): Promise<boolean> {
-  if (!editorRef.value || deleting.value || publishing.value || editorRef.value.uploading) return false
+  if (!editorRef.value || publishing.value || editorRef.value.uploading) return false
   const editor = editorRef.value
   const submittedBody = body.value
   const submittedTitle = title.value
@@ -285,17 +278,14 @@ async function onEditorPublish() {
       :owner-did="lichen.currentWiki?.ownerDid"
       :can-publish="!!auth.agent"
       :publishing="publishing || editSaving"
-      :delete-label="deleteLabel"
-      :deleting="deleting"
       @update:model-value="body = $event"
       @update:title="title = $event"
       @update:edit-summary="message = $event"
       @publish="onEditorPublish"
       @cancel="cancel"
-      @delete="note && deleteArticle(note, `/@${ownerHandle}/${wikiSlug}`)"
     />
 
-    <p v-if="deleteError || error" class="error-text" role="alert">{{ deleteError || error }}</p>
+    <p v-if="error" class="error-text" role="alert">{{ error }}</p>
   </div>
 </template>
 

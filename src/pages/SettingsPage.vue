@@ -7,8 +7,6 @@ import { useLichenStore } from '@/stores/lichen'
 import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
 import { normalizeHandle } from '@/lib/config'
 import { resolveHandleToDid } from '@/lib/atproto/auth'
-import ThemeEditor from '@/components/ThemeEditor.vue'
-import WikiHeaderImageEditor from '@/components/WikiHeaderImageEditor.vue'
 import WikiMediaLibrary from '@/components/WikiMediaLibrary.vue'
 import HandleTypeahead from '@/components/HandleTypeahead.vue'
 import CollaborationSettings from '@/components/settings/CollaborationSettings.vue'
@@ -16,12 +14,9 @@ import DockButtonsSettings from '@/components/settings/DockButtonsSettings.vue'
 import { DOCK_ENABLED } from '@/lib/wiki-dock'
 import { downloadWikiExport } from '@/lib/export/wiki-bundle'
 import WikiImportButton from '@/components/WikiImportButton.vue'
-import WikiOwnership from '@/components/WikiOwnership.vue'
 import BackupCheck from '@/components/BackupCheck.vue'
 import { readQueue, sameQueuedWiki } from '@/lib/offline-queue'
-import { applyWikiTheme, loadLocalTheme, saveLocalTheme, themeFromWiki } from '@/lib/theme'
-import { useThemeMode } from '@/composables/useThemeMode'
-import type { LichenMemberRequestRecord, MemberRole, PcktTheme } from '@/types/lichen'
+import type { LichenMemberRequestRecord, MemberRole } from '@/types/lichen'
 import { canManage } from '@/lib/lichen/collections'
 import { isValidSlug } from '@/lib/atproto/lichen'
 import {
@@ -34,14 +29,12 @@ const auth = useAuthStore()
 const lichen = useLichenStore()
 const route = useRoute()
 const router = useRouter()
-const { syncFromStorage } = useThemeMode()
 
 const handle = computed(() => normalizeHandle(route.params.handle as string))
 const wikiSlug = computed(() => route.params.wikiSlug as string)
 const visibility = ref<'public' | 'private'>('public')
 const memberHandle = ref('')
 const memberRole = ref<MemberRole>('viewer')
-const theme = ref<PcktTheme>(loadLocalTheme())
 const saved = ref(false)
 const memberError = ref('')
 const inviteCopied = ref(false)
@@ -49,9 +42,13 @@ const pendingRequests = ref<LichenMemberRequestRecord[]>([])
 const requestsLoading = ref(false)
 const requestRole = ref<MemberRole>('contributor')
 
-const canManageWiki = computed(() => canManage(lichen.access))
+const loadedWiki = computed(() => {
+  const wiki = lichen.currentWiki
+  return wiki?.slug === wikiSlug.value && lichen.ownerHandle === handle.value ? wiki : null
+})
+const canManageWiki = computed(() => !!loadedWiki.value && canManage(lichen.access))
 const isOwner = computed(
-  () => !!auth.did && !!lichen.currentWiki && lichen.currentWiki.ownerDid === auth.did,
+  () => !!auth.did && loadedWiki.value?.ownerDid === auth.did,
 )
 const wikiMembers = computed(() =>
   lichen.memberships.filter((m) => m.wikiRef === lichen.currentWiki?.uri),
@@ -137,16 +134,7 @@ onMounted(async () => {
   })
   if (!did) return
 
-  if (lichen.currentWiki) {
-    visibility.value = lichen.currentWiki.visibility
-    // Wiki-level presentation wins over the viewer's local defaults.
-    const wiki = lichen.currentWiki
-    theme.value = {
-      ...loadLocalTheme(),
-      ...themeFromWiki(wiki),
-    }
-  }
-  applyWikiTheme(theme.value)
+  if (lichen.currentWiki) visibility.value = lichen.currentWiki.visibility
   await refreshRequests()
 })
 
@@ -266,7 +254,6 @@ async function checkDomainDns() {
 
 const exporting = ref<'backup' | 'zim' | 'obsidian' | null>(null)
 const exportError = ref('')
-const backupSection = ref<HTMLElement | null>(null)
 
 async function exportWiki(format: 'backup' | 'zim' | 'obsidian' = 'backup') {
   const wiki = lichen.currentWiki
@@ -301,28 +288,6 @@ async function exportWiki(format: 'backup' | 'zim' | 'obsidian' = 'backup') {
   } finally {
     exporting.value = null
   }
-}
-
-async function saveTheme() {
-  saveLocalTheme(theme.value)
-  applyWikiTheme(theme.value)
-  syncFromStorage()
-  if (auth.agent && canManageWiki.value && lichen.currentWiki) {
-    const mode = theme.value.mode
-    // 'auto' is the absence of a wiki-level preference: viewers keep their own.
-    await lichen.setWikiTheme(auth.agent, {
-      theme: mode === 'light' || mode === 'dark' ? mode : undefined,
-      accentColor: theme.value.accentColor,
-      bgColor: theme.value.bgColor,
-      cardColor: theme.value.cardColor,
-      sidebarColor: theme.value.sidebarColor,
-      headerColor: theme.value.headerColor,
-      fontFamily: theme.value.fontFamily,
-      layoutWidth: theme.value.layoutWidth,
-    })
-  }
-  saved.value = true
-  setTimeout(() => { saved.value = false }, 2000)
 }
 
 function toggleDeleteSection() {
@@ -405,15 +370,7 @@ async function purgeWikiNow() {
     <div class="settings-inner">
       <header>
         <h1>Wiki settings</h1>
-        <p class="muted">{{ wikiSlug }} · Access, appearance and backups</p>
       </header>
-
-      <WikiOwnership v-if="lichen.currentWiki && lichen.currentWiki.slug === wikiSlug && lichen.ownerHandle === handle && lichen.access !== 'none'"
-        :wiki="lichen.currentWiki" :handle="handle" :last-synced-at="lichen.lastSyncedAt" />
-      <nav v-if="canManageWiki" class="backup-actions" aria-label="Wiki tools">
-        <RouterLink :to="`/@${handle}/${wikiSlug}/special/maintenance`">Wiki health</RouterLink>
-        <button type="button" class="btn btn-secondary btn-sm" @click="backupSection?.focus()">Backups and transfers</button>
-      </nav>
 
       <section v-if="canManageWiki" class="card section">
         <h2>Visibility</h2>
@@ -425,18 +382,15 @@ async function purgeWikiNow() {
           </select>
         </div>
         <p class="muted visibility-note">
-          Unlisted hides the wiki from listings and from readers who are not members. It is
-          not encryption: pages and their edit history live as records in your PDS repo,
-          which anyone can fetch directly. Treat every wiki as public, and keep secrets out.
+          Unlisted wikis stay out of listings. Their pages and edit history are still readable directly from the account’s server.
         </p>
         <button type="button" class="btn btn-primary" @click="saveVisibility">
-          Save visibility
+          {{ saved ? 'Saved' : 'Save visibility' }}
         </button>
       </section>
 
-      <section v-if="canManageWiki" class="card section">
-        <h2>Members</h2>
-        <p class="muted">Invite by handle or DID. Memberships are stored as <code>wiki.lichen.membership</code>.</p>
+      <details v-if="canManageWiki" class="card section">
+        <summary>Members</summary>
 
         <div class="invite-row">
           <button type="button" class="btn btn-secondary btn-sm" @click="copyInvite">
@@ -481,14 +435,11 @@ async function purgeWikiNow() {
         </div>
         <button type="button" class="btn btn-secondary" @click="addMember">Add member</button>
         <p v-if="memberError" class="error-text">{{ memberError }}</p>
-      </section>
+      </details>
 
-      <section v-if="canManageWiki" class="card section">
-        <h2>Join requests</h2>
-        <p class="muted">
-          Pending <code>wiki.lichen.memberRequest</code> records that reference this wiki.
-        </p>
-        <div class="field">
+      <details v-if="canManageWiki" class="card section" :open="pendingRequests.length > 0">
+        <summary>Join requests</summary>
+        <div v-if="pendingRequests.length" class="field">
           <label class="label" for="request-role">Approve as</label>
           <select id="request-role" v-model="requestRole" class="select">
             <option value="admin">Admin</option>
@@ -510,35 +461,21 @@ async function purgeWikiNow() {
         </ul>
         <p v-else class="muted">No pending requests.</p>
         <button type="button" class="btn btn-ghost btn-sm" @click="refreshRequests">Refresh</button>
-      </section>
+      </details>
 
-      <CollaborationSettings v-if="canManageWiki && lichen.currentWiki" />
+      <details v-if="canManageWiki && lichen.currentWiki" class="card section">
+        <summary>Collaboration</summary>
+        <CollaborationSettings />
+        <DockButtonsSettings v-if="DOCK_ENABLED" />
+      </details>
 
-      <DockButtonsSettings v-if="DOCK_ENABLED && canManageWiki && lichen.currentWiki" />
 
-      <WikiHeaderImageEditor v-if="canManageWiki && lichen.currentWiki" />
 
-      <ThemeEditor v-model="theme" />
-
-      <section v-if="canManageWiki" class="card section">
-        <h2>Custom domain</h2>
-        <p class="muted">
-          Serve this wiki from a domain you own. Point the DNS at GitHub Pages (where this app
-          is deployed), add the domain in your repository's Pages settings, and everything —
-          OAuth sign-in included — moves to the new address.
-        </p>
-        <ol class="domain-steps">
-          <li>
-            At your registrar, add four <code>A</code> records on <code>@</code>:
-            <code>185.199.108.153</code>, <code>185.199.109.153</code>,
-            <code>185.199.110.153</code>, <code>185.199.111.153</code> — and a <code>CNAME</code>
-            on <code>www</code> to <code>&lt;your-github-username&gt;.github.io</code>.
-          </li>
-          <li>In your GitHub repository: Settings → Pages → Custom domain → enter the domain.</li>
-          <li>Check the records here, then deploy — the site rebuilds for the new address.</li>
-        </ol>
+      <details v-if="canManageWiki" class="card section">
+        <summary>Custom domain</summary>
         <div class="domain-check">
           <input
+            aria-label="Custom domain"
             v-model="domainInput"
             class="input"
             type="text"
@@ -558,14 +495,12 @@ async function purgeWikiNow() {
             <span class="muted">— {{ result.detail }}</span>
           </li>
         </ul>
-      </section>
+      </details>
 
-      <section v-if="canManageWiki" ref="backupSection" tabindex="-1" class="card section">
-        <h2>Import and export</h2>
+      <details v-if="canManageWiki" class="card section">
+        <summary>Import and export</summary>
         <p class="muted">
-          The backup ZIP includes current pages and their history, available images, navigation,
-          theme and a browsable <code>site/</code> folder. Archived pages, local drafts and
-          membership permissions stay out of the ZIP. Store it privately, as old edits can include removed text.
+          Full backups include page history and may contain text removed in earlier edits. Store them privately.
         </p>
         <div class="backup-actions">
           <button type="button" class="btn btn-secondary" :disabled="!!exporting" @click="exportWiki('backup')">
@@ -581,12 +516,15 @@ async function purgeWikiNow() {
         </div>
         <p v-if="exportError" class="error-text" role="alert">{{ exportError }}</p>
         <BackupCheck />
-      </section>
+      </details>
 
-      <WikiMediaLibrary :notes="lichen.notes" :can-edit="canManageWiki" />
+      <details v-if="canManageWiki" class="card section">
+        <summary>Media</summary>
+        <WikiMediaLibrary :notes="lichen.notes" :can-edit="canManageWiki" />
+      </details>
 
-      <section v-if="isOwner" class="card section danger-zone">
-        <h2>Danger zone</h2>
+      <details v-if="isOwner" class="card section danger-zone">
+        <summary>Danger zone</summary>
 
         <div class="danger-block">
           <h3>Change URL</h3>
@@ -773,16 +711,7 @@ async function purgeWikiNow() {
             <p v-if="purgeError" class="error-text">{{ purgeError }}</p>
           </div>
         </div>
-      </section>
-
-      <div class="actions">
-        <button type="button" class="btn btn-secondary" @click="router.push('/library')">
-          Back
-        </button>
-        <button type="button" class="btn btn-primary" @click="saveTheme">
-          {{ saved ? 'Saved!' : 'Save display theme' }}
-        </button>
-      </div>
+      </details>
 
       <p v-if="lichen.error" class="error-text">{{ lichen.error }}</p>
     </div>
@@ -790,6 +719,14 @@ async function purgeWikiNow() {
 </template>
 
 <style scoped>
+.section > summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.section[open] > summary {
+  margin-bottom: 0.85rem;
+}
 .visibility-note {
   margin: 0.5rem 0 1rem;
   font-size: 0.8125rem;
@@ -860,17 +797,11 @@ header h1 {
   min-width: 8rem;
 }
 
-.actions {
-  display: flex;
-  gap: 0.5rem;
-  justify-content: flex-end;
-}
-
 .danger-zone {
   border-color: color-mix(in srgb, var(--pckt-danger) 35%, var(--pckt-border));
 }
 
-.danger-zone h2 {
+.danger-zone > summary {
   color: var(--pckt-danger);
 }
 
@@ -934,14 +865,6 @@ header h1 {
 code {
   font-family: var(--pckt-font-mono);
   font-size: 0.8125em;
-}
-
-.domain-steps {
-  margin: 0 0 0.75rem;
-  padding-left: 1.25rem;
-  font-size: 0.875rem;
-  display: grid;
-  gap: 0.375rem;
 }
 
 .domain-check {

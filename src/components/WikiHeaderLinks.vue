@@ -11,6 +11,7 @@ import { rankSuggestions, type SuggestCandidate } from '@/lib/editor/suggest'
 import { normalizeArticleSlug } from '@/lib/atproto/lichen'
 import { useComboboxKeyboard } from '@/composables/useComboboxKeyboard'
 import { useOverlayDismiss } from '@/composables/useOverlayDismiss'
+import { useAnchoredPopover } from '@/composables/useAnchoredPopover'
 import {
   headerLinkHasDestination,
   headerLinkHref,
@@ -214,6 +215,15 @@ function closeLinkEditor() {
 }
 
 useOverlayDismiss(rootRef, linkOpen, closeLinkEditor)
+
+useAnchoredPopover(() => {
+  const index = draft.value.findIndex(item => item.id === selectedId.value)
+  if (index < 0) return
+  const row = rootRef.value?.querySelectorAll('.header-link--edit')[index]
+  const panel = row?.querySelector<HTMLElement>('.header-link-url-popover')
+  const anchor = row?.querySelector<HTMLElement>('.header-link-label-input')
+  if (anchor && panel) return { anchor, panel }
+})
 
 function onLinkEscape(event: KeyboardEvent) {
   if (!linkOpen.value) return
@@ -503,6 +513,7 @@ defineExpose({ commit, getLinks: collectLinks })
         <div
           v-if="selectedId === item.id"
           class="header-link-url-popover"
+          popover="manual"
         >
           <label class="header-link-url-field">
             <span class="header-link-url-label">URL</span>
@@ -1063,23 +1074,19 @@ defineExpose({ commit, getLinks: collectLinks })
 }
 
 .header-link-url-popover {
-  position: absolute;
-  left: 50%;
-  top: 100%;
-  transform: translateX(-50%);
-  z-index: 40;
-  width: min(16rem, 70vw);
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: 16rem;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 0.5rem;
   border: 1px solid var(--pckt-border);
   border-radius: 8px;
   background: var(--pckt-bg-elevated);
+  color: var(--pckt-text);
   box-shadow: 0 10px 28px rgba(17, 24, 39, 0.16);
-}
-
-@media (max-width: 600px) {
-  .wiki-header-links.is-navbar .header-link--edit {
-    position: static;
-  }
 }
 
 .header-link-url-popover .header-link-suggest {
