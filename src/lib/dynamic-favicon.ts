@@ -1,29 +1,13 @@
+import { assetUrl } from '@/lib/base-url'
+import { PCKT_WORDMARK_COLORS } from '@/lib/pckt-brand-color'
 import { sparkLogomarkSvg } from '@/lib/pckt-spark-logomark'
 
-let faviconBlobUrl: string | null = null
-
 export function setFaviconSparkColor(sparkColor: string): void {
-  const nextUrl = URL.createObjectURL(
-    new Blob([sparkLogomarkSvg(sparkColor)], { type: 'image/svg+xml' }),
-  )
+  const link = document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]')
+  if (!link) return
 
-  if (faviconBlobUrl) URL.revokeObjectURL(faviconBlobUrl)
-  faviconBlobUrl = nextUrl
-
-  const link =
-    document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]') ??
-    document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-
-  if (link) {
-    link.type = 'image/svg+xml'
-    link.removeAttribute('sizes')
-    link.href = nextUrl
-    return
-  }
-
-  const created = document.createElement('link')
-  created.rel = 'icon'
-  created.type = 'image/svg+xml'
-  created.href = nextUrl
-  document.head.appendChild(created)
+  const href = sparkColor === PCKT_WORDMARK_COLORS[0]
+    ? assetUrl('favicon.svg')
+    : `data:image/svg+xml,${encodeURIComponent(sparkLogomarkSvg(sparkColor))}`
+  if (link.getAttribute('href') !== href) link.href = href
 }

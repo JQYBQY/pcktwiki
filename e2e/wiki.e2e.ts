@@ -7,6 +7,22 @@ test.describe('Wikis', () => {
     await mockServices(browser, app.baseUrl)
   })
 
+  test('serves the spark favicon before boot and changes its color from the site menu', async ({ app, browser, screen }) => {
+    const initialHtml = await (await fetch(app.baseUrl)).text()
+    const favicon = initialHtml.match(/<link rel="icon" type="image\/svg\+xml" href="([^"]+)"/)?.[1]
+    expect(favicon).toBe('/favicon.svg')
+    const asset = await fetch(new URL(favicon!, app.baseUrl))
+    expect(asset.ok).toBe(true)
+    expect(await asset.text()).toContain('fill="#FF5D5B"')
+
+    await app.open('/')
+    await screen.getByRole('button', 'Site menu', { exact: true }).tap()
+    const icon = browser.locator('link[rel="icon"]')
+    await expect(icon).toHaveAttribute('href', /^data:image\/svg\+xml,.*%2358A7FF/)
+    await browser.reload()
+    await expect(icon).toHaveAttribute('href', /^data:image\/svg\+xml,.*%2358A7FF/)
+  })
+
   test('opens the editor with the home page written on the landing page', async ({ app, browser, screen }) => {
     await app.open('/')
     const firstPage = 'The first survey starts at the stone bridge.'
