@@ -116,7 +116,7 @@ async function resolveHeaderUrl(did: string, image: unknown): Promise<string | n
   }
 }
 
-const joyboyWordmark = assetUrl('brand-assets/joyboy-wordmark.svg')
+const joyboyWordmark = assetUrl('brand-assets/joyboy-wordmark.svg?v=2')
 const primaryWiki = primaryWikiForHost(window.location.hostname)
 const isJoyboyWiki = computed(() => routeWikiHandle.value === 'joyboy.wiki' && routeWikiSlug.value === 'joyboy')
 const usesJoyboyWordmark = computed(() => isJoyboyWiki.value && !wikiHeaderImageUrl.value)
