@@ -214,10 +214,16 @@ test.describe('Wiki editing', () => {
     )
     const addressPresent = await screen.getByRole('heading', 'Change URL', { exact: true }).count()
 
+    const profileHasUsername = await browser.evaluate(() =>
+      document.querySelector('.account-menu-trigger')?.textContent?.includes('atlas.example') ?? false,
+    )
     await screen.getByRole('button', /Account menu for/).tap()
+    const profileName = await browser.evaluate(() => document.querySelector('.account-menu-hero-handle')?.textContent ?? '')
     await screen.getByRole('menuitem', 'Wiki library', { exact: true }).tap()
     await screen.getByRole('link', 'Transfers', { exact: true }).tap()
 
+    equal(profileHasUsername, false)
+    equal(profileName, '@atlas.example')
     deepEqual(settings, ['Access', 'Address'])
     equal(addressPresent, 1)
     await expect(screen.getByRole('heading', 'Wiki transfers', { exact: true })).toBeVisible()

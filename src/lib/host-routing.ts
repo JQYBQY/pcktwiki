@@ -1,3 +1,5 @@
+import { NON_CUSTOM_WIKI_HOST, SUBDOMAIN_ROOTS } from './wiki-hosts'
+
 /**
  * Username subdomains and custom-domain handles.
  *
@@ -7,31 +9,6 @@
  * the browser keeps the original host, so the rewrite has to happen here: a
  * proxy cannot change the path the SPA router sees in `location`.
  */
-
-/** Apex domains that serve username subdomains. */
-const SUBDOMAIN_ROOTS = ['allour.wiki', 'pckt.wiki']
-
-/** Hosts that are the app itself, never a custom-domain handle. */
-const APP_HOSTS = new Set([
-  'allour.wiki',
-  'pckt.wiki',
-  'www.allour.wiki',
-  'www.pckt.wiki',
-  'localhost',
-  '127.0.0.1',
-])
-
-/** Preview origins that are never a custom-domain handle. */
-const NON_HANDLE_SUFFIXES = [
-  '.github.io',
-  '.pages.dev',
-  '.workers.dev',
-  '.vercel.app',
-  '.netlify.app',
-  '.onrender.com',
-  '.fly.dev',
-  '.local',
-]
 
 /** Infrastructure labels that must keep their normal meaning. */
 const RESERVED_LABELS = new Set(['www', 'app', 'api', 'assets', 'static', 'cdn'])
@@ -59,29 +36,10 @@ const TOP_LEVEL_ROUTES = new Set([
 /** The hostname this build was made for (`allour.wiki`, `user.github.io`, …). */
 function siteHost(): string {
   try {
-    return new URL(__SITE_URL__).hostname.toLowerCase()
+    return new URL(__SITE_URL__).hostname.toLowerCase().replace(/^www\./, '')
   } catch {
     return ''
   }
-}
-
-function isIpAddress(host: string): boolean {
-  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')
-}
-
-/**
- * Whether a host that is not a username subdomain should be treated as a
- * custom-domain handle. A host that is the build's own origin is the app, not a
- * handle — that keeps a fork deployed at `my.wiki` from rewriting its home page.
- * The proxy Worker only serves the custom domains it is configured for, so any
- * other host the app appears on is a handle, except known preview origins.
- */
-function isCustomWikiHost(host: string): boolean {
-  if (APP_HOSTS.has(host) || isIpAddress(host)) return false
-  if (host === siteHost()) return false
-  if (SUBDOMAIN_ROOTS.some((root) => host === root || host.endsWith(`.${root}`))) return false
-  if (NON_HANDLE_SUFFIXES.some((suffix) => host.endsWith(suffix))) return false
-  return host.includes('.')
 }
 
 /** The wiki explicitly assigned to a custom-domain homepage. */
@@ -92,7 +50,7 @@ export function primaryWikiForHost(hostname: string): { handle: string; wikiSlug
 /** The verified handle lookup starts with the custom host, without `www`. */
 export function customWikiHandle(hostname: string): string | null {
   const host = hostname.toLowerCase().replace(/^www\./, '')
-  return isCustomWikiHost(host) ? host : null
+  return host === siteHost() || NON_CUSTOM_WIKI_HOST.test(host) ? null : host
 }
 
 /**

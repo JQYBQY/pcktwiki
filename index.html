@@ -28,6 +28,13 @@
           return
         }
 
+        var host = location.hostname.toLowerCase().replace(/^www\./, '')
+        if (host !== %SITE_HOSTNAME% && !new RegExp(%NON_CUSTOM_WIKI_HOST%).test(host)) {
+          var wikiTitle = host === 'joyboy.wiki' ? 'JOYBOY' : host
+          document.documentElement.dataset.wikiHostTitle = wikiTitle
+          document.title = wikiTitle
+        }
+
         var mode = 'auto'
         try {
           var raw = localStorage.getItem('pckt.wiki.theme')

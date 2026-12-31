@@ -20,12 +20,13 @@ function setMeta(name: string, content: string, attr: 'name' | 'property' = 'nam
 }
 
 export function useShareMeta(options: ShareMetaOptions): void {
+  const wikiHostTitle = document.documentElement.dataset.wikiHostTitle
   const apply = () => {
     const title = options.title.value || DEFAULT_TITLE
     const description = options.description.value || DEFAULT_DESCRIPTION
     const url = options.url?.value ?? (typeof window !== 'undefined' ? window.location.href : '')
 
-    document.title = title
+    document.title = wikiHostTitle || title
     setMeta('description', description)
     setMeta('og:title', title, 'property')
     setMeta('og:description', description, 'property')
@@ -39,7 +40,7 @@ export function useShareMeta(options: ShareMetaOptions): void {
   watch([options.title, options.description, options.url ?? { value: '' }], apply, { immediate: true })
 
   onUnmounted(() => {
-    document.title = DEFAULT_TITLE
+    document.title = wikiHostTitle || DEFAULT_TITLE
     setMeta('description', DEFAULT_DESCRIPTION)
     setMeta('og:title', DEFAULT_TITLE, 'property')
     setMeta('og:description', DEFAULT_DESCRIPTION, 'property')

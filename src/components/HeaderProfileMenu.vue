@@ -191,9 +191,9 @@ watch(open, (isOpen) => {
         :seed="handle || 'account'"
         accent-color="var(--pckt-blue)"
         :size="36"
+        aria-hidden="true"
         loading="eager"
       />
-      <span v-if="handle" class="account-menu-trigger-handle">@{{ handle }}</span>
     </button>
 
     <div v-if="open" class="account-menu-panel" role="menu">
@@ -397,7 +397,6 @@ watch(open, (isOpen) => {
   justify-content: center;
   padding: 2px;
   border: 2px solid var(--pckt-border);
-  gap: 0.375rem;
   border-radius: 999px;
   background: var(--pckt-bg-elevated);
   color: inherit;
@@ -410,21 +409,6 @@ watch(open, (isOpen) => {
     background 0.15s ease,
     box-shadow 0.15s ease,
     transform 0.15s ease;
-}
-
-.account-menu-trigger-handle {
-  max-width: 10rem;
-  margin-right: 0.5rem;
-  overflow: hidden;
-  font: 600 0.8125rem/1.2 var(--pckt-font-ui);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-@media (max-width: 900px) {
-  .account-menu-trigger-handle {
-    display: none;
-  }
 }
 
 .account-menu-trigger:hover,

@@ -12,6 +12,7 @@ import { OAUTH_SCOPE } from './src/lib/lichen/collections.ts'
 import { offlineAssets } from './scripts/offline-assets.ts'
 import { routePreloads } from './scripts/route-preloads.ts'
 import { staticPagesPlugin } from './scripts/static-pages.ts'
+import { NON_CUSTOM_WIKI_HOST } from './src/lib/wiki-hosts.ts'
 
 // Dropbox-synced node_modules makes Vite's dep optimizer hang (white screen).
 const viteCacheDir = join(tmpdir(), 'pcktwiki-vite')
@@ -153,6 +154,8 @@ function siteConfigPlugin(): Plugin {
       handler(html, { bundle }) {
         return html
           .replaceAll('%SITE_URL%', siteUrl.href)
+          .replace('%SITE_HOSTNAME%', () => JSON.stringify(siteUrl.hostname.replace(/^www\./, '')))
+          .replace('%NON_CUSTOM_WIKI_HOST%', () => JSON.stringify(NON_CUSTOM_WIKI_HOST.source))
           .replaceAll('%BASE_URL%', base)
           .replace('<!-- route-preloads -->', () => routePreloads(bundle, base, siteEnv.VITE_WIKI_BULK === '1'))
       },
