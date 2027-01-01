@@ -172,10 +172,8 @@ async function removeMedia(uri: string) {
   <section v-if="section === 'access'" class="card section">
     <h2>Collaboration</h2>
     <p class="muted">
-      Stored as <code>wiki.pckt.policy</code>. People outside the owner’s account always
-      contribute by suggestion — their edits land in the review queue
-      (<RouterLink :to="`/@${lichen.ownerHandle}/${lichen.currentWiki?.slug}/suggestions`">
-        Suggested edits</RouterLink>) and nothing publishes until approved.
+      <RouterLink :to="`/@${lichen.ownerHandle}/${lichen.currentWiki?.slug}/suggestions`">
+        Review suggested edits</RouterLink>
     </p>
 
     <div class="field">
@@ -191,8 +189,7 @@ async function removeMedia(uri: string) {
       <label class="check">
         <input v-model="suggestionsEnabled" type="checkbox" />
         <span>
-          Allow edit-on-approval (suggested edits)
-          <span class="muted">— off means only members you approved can propose anything</span>
+          Allow suggested edits
         </span>
       </label>
     </div>
@@ -206,14 +203,13 @@ async function removeMedia(uri: string) {
   <section v-if="section === 'forum'" class="card section" id="forum-settings">
     <h2>Forum settings</h2>
     <p class="muted">
-      Discussions run on Bluesky threads anchored to this wiki. Mods can hide any topic or
-      reply from this wiki's forum — the posts themselves stay on Bluesky.
+      Hidden posts stay on Bluesky.
     </p>
 
     <div class="field">
       <label class="check">
         <input v-model="forumEnabled" type="checkbox" />
-        <span>Forum enabled <span class="muted">— off closes it to everyone</span></span>
+        <span>Enable forum</span>
       </label>
     </div>
 
@@ -221,7 +217,7 @@ async function removeMedia(uri: string) {
       <label class="label" for="forum-threads">Who can start new discussions</label>
       <select id="forum-threads" v-model="forumThreads" class="select">
         <option value="anyone">Anyone signed in</option>
-        <option value="permitted">Members and mods only — others can still reply</option>
+        <option value="permitted">Members and moderators</option>
       </select>
     </div>
 
@@ -253,8 +249,7 @@ async function removeMedia(uri: string) {
   <section v-if="section === 'access'" class="card section">
     <h2>Article permissions</h2>
     <p class="muted">
-      Per-article grants (<code>wiki.pckt.pageGrant</code>) override the wiki-wide policy for
-      one person on one page. Article admins also review that page’s suggestions.
+      These override wiki permissions for one page.
     </p>
 
     <ul v-if="wikiGrants.length" class="member-list">
@@ -336,7 +331,6 @@ async function removeMedia(uri: string) {
         <input v-model="imageSubmissions" type="checkbox" />
         <span>
           Accept photo submissions
-          <span class="muted">— contributors can send photos for your approval</span>
         </span>
       </label>
     </div>
@@ -350,8 +344,7 @@ async function removeMedia(uri: string) {
   <section v-if="section === 'media'" class="card section">
     <h2>Approved photos</h2>
     <p class="muted">
-      Photos contributors may embed when the policy is “approved photos only”. Approving a
-      photo submission adds it here automatically; removing one blocks new embeds.
+      Removing a photo blocks new embeds.
     </p>
 
     <p v-if="!lichen.approvedMedia.length" class="muted">No approved photos yet.</p>

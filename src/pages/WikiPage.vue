@@ -44,8 +44,6 @@ import WikiInlineNoteEditor from '@/components/WikiInlineNoteEditor.vue'
 import { isRateLimitUserMessage } from '@/lib/http-retry'
 import { useKeyboardNav } from '@/composables/useKeyboardNavProvider'
 
-const WikiMediaLibrary = defineAsyncComponent(() => import('@/components/WikiMediaLibrary.vue'))
-const CollaborationSettings = defineAsyncComponent(() => import('@/components/settings/CollaborationSettings.vue'))
 const WikiThemeRegionOverlay = defineAsyncComponent(() => import('@/components/WikiThemeRegionOverlay.vue'))
 const PhotoSubmitCard = defineAsyncComponent(() => import('@/components/PhotoSubmitCard.vue'))
 const BlogSyncPanel = defineAsyncComponent(() => import('@/components/BlogSyncPanel.vue'))
@@ -69,7 +67,7 @@ const {
   exit: exitEditMode,
   openCreate,
 } = useWikiEditMode()
-const { active: themeModeActive, discard: discardTheme } = useWikiThemeMode()
+const { active: themeModeActive, enter: enterTheme, discard: discardTheme } = useWikiThemeMode()
 
 const handle = computed(() => normalizeHandle(String(route.meta.domainWiki?.handle ?? route.params.handle ?? '')))
 const wikiSlug = computed(() => String(route.meta.domainWiki?.wikiSlug ?? route.params.wikiSlug ?? ''))
@@ -213,6 +211,13 @@ const noteCaps = computed(() =>
 const canEditWiki = computed(() => noteCaps.value.canPublish || noteCaps.value.canSuggest)
 const canPublishWiki = computed(() => noteCaps.value.canPublish)
 const canManageWiki = computed(() => isSameWikiLoaded() && canManage(lichen.access))
+
+watch([canManageWiki, openingWiki, () => route.query.theme], ([allowed, loading, theme]) => {
+  if (!allowed || loading || theme !== 'edit') return
+  const { theme: _theme, ...query } = route.query
+  void router.replace({ query, hash: route.hash })
+  enterTheme()
+}, { immediate: true })
 
 /**
  * Draft pages are working copies: only people who can actually publish this
@@ -592,11 +597,6 @@ onUnmounted(() => {
             :can-manage="canManageWiki"
           />
 
-          <div v-if="editModeActive && openTarget === 'media' && canManageWiki" class="wiki-edit-media">
-            <WikiMediaLibrary :notes="lichen.notes" can-edit />
-            <CollaborationSettings section="media" />
-          </div>
-
           <ForkSyncPanel />
 
           <ForksOfWikiPanel
@@ -688,7 +688,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.wiki-edit-media { display: grid; gap: 0.75rem; margin-block: 1rem; }
+
 
 .wiki-view {
   padding: 0 0 4rem;

@@ -153,18 +153,27 @@ test.describe('Wiki editing', () => {
 
   test('opens theme editing from the article editor and keeps the draft on cancel', async ({ app, browser, screen }) => {
     await mockServices(browser, app.baseUrl, { editableWiki: true })
+    await browser.setViewport({ width: 320, height: 700 })
     await app.open(`${wikiPath}/guide`)
     await screen.getByRole('heading', 'Trail Guide').waitFor()
     await signInFixtureOwner(browser)
     await screen.getByRole('button', 'Edit', { exact: true }).tap()
     const title = browser.locator('.wiki-editor-title')
     await title.fill('Local title draft')
+    await screen.getByRole('button', 'Settings', { exact: true }).tap()
+    await screen.getByRole('button', 'Theme', { exact: true }).waitFor()
+    const fits = await browser.evaluate(() => {
+      const dialog = document.querySelector('dialog[open]')!
+      return dialog.scrollWidth <= dialog.clientWidth
+    })
+    await screen.getByRole('button', 'Theme', { exact: true }).tap()
     await screen.getByRole('button', 'Edit theme', { exact: true }).tap()
     await screen.getByRole('button', 'Save theme', { exact: true }).waitFor()
     await screen.getByRole('button', 'Cancel theme', { exact: true }).tap()
 
+    equal(fits, true)
     await expect(title).toHaveValue('Local title draft')
-    await expect(screen.getByRole('button', 'Edit theme', { exact: true })).toBeVisible()
+    await expect(screen.getByRole('button', 'Edit theme', { exact: true })).toHaveCount(0)
     await expect(screen.getByRole('button', 'Save theme', { exact: true })).toHaveCount(0)
   })
 
@@ -224,27 +233,42 @@ test.describe('Wiki editing', () => {
 
     equal(profileHasUsername, false)
     equal(profileName, '@atlas.example')
-    deepEqual(settings, ['Access', 'Address'])
+    deepEqual(settings, ['Access', 'Theme', 'Media', 'Forum', 'Address'])
     equal(addressPresent, 1)
     await expect(screen.getByRole('heading', 'Wiki transfers', { exact: true })).toBeVisible()
     await expect(screen.getByRole('button', 'Export full backup', { exact: true })).toBeVisible()
   })
 
-  test('opens media in edit mode and keeps forum controls on the forum', async ({ app, browser, screen }) => {
+  test('switches between Media and Forum in Settings at phone width', async ({ app, browser, screen }) => {
     await mockServices(browser, app.baseUrl, { editableWiki: true })
+    await browser.setViewport({ width: 390, height: 844 })
     await app.open(`${wikiPath}/home`)
     await screen.getByRole('heading', 'Map Room').waitFor()
     await signInFixtureOwner(browser)
-    await screen.getByRole('button', 'Edit', { exact: true }).tap()
-    await screen.getByRole('button', 'Media', { exact: true }).tap()
+    await screen.getByRole('link', 'Settings', { exact: true }).tap()
+    await screen.getByRole('link', 'Media', { exact: true }).tap()
     await screen.getByRole('heading', 'Media library', { exact: true }).waitFor()
     const photoPermissions = await screen.getByRole('heading', 'Photo permissions', { exact: true }).count()
-    await screen.getByRole('link', 'Forum settings', { exact: true }).tap()
+    await screen.getByRole('link', 'Forum', { exact: true }).tap()
 
     equal(photoPermissions, 1)
     await expect(screen.getByRole('heading', 'Forum settings', { exact: true })).toBeVisible()
     await expect(screen.getByRole('button', 'Save forum settings', { exact: true })).toBeVisible()
     await expect(screen.getByRole('heading', 'Photo permissions', { exact: true })).toHaveCount(0)
+  })
+
+  test('previews a theme on the wiki from standalone Settings', async ({ app, browser, screen }) => {
+    await mockServices(browser, app.baseUrl, { editableWiki: true })
+    await app.open(`${wikiPath}/home`)
+    await screen.getByRole('heading', 'Map Room').waitFor()
+    await signInFixtureOwner(browser)
+    await screen.getByRole('link', 'Settings', { exact: true }).tap()
+    await screen.getByRole('link', 'Theme', { exact: true }).tap()
+    await screen.getByRole('link', 'Edit theme', { exact: true }).tap()
+    await screen.getByRole('button', 'Cancel theme', { exact: true }).tap()
+
+    await expect(screen.getByRole('heading', 'Map Room')).toBeVisible()
+    await expect(screen.getByRole('button', 'Save theme', { exact: true })).toHaveCount(0)
   })
 
   test('moves the dashboard wiki to Trash and restores it', async ({ app, browser, screen }) => {

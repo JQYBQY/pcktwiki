@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { appUrl } from '@/lib/base-url'
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useLichenStore } from '@/stores/lichen'
@@ -14,14 +14,27 @@ import { DOCK_ENABLED } from '@/lib/wiki-dock'
 import type { MemberRole } from '@/types/lichen'
 import { canManage } from '@/lib/lichen/collections'
 import { isValidSlug } from '@/lib/atproto/lichen'
+const WikiMediaLibrary = defineAsyncComponent(() => import('@/components/WikiMediaLibrary.vue'))
+const props = defineProps<{ embedded?: boolean }>()
+defineEmits(['close', 'theme'])
 const auth = useAuthStore()
 const lichen = useLichenStore()
 const route = useRoute()
 const router = useRouter()
 
-const handle = computed(() => normalizeHandle(route.params.handle as string))
-const wikiSlug = computed(() => route.params.wikiSlug as string)
-const activeSection = computed(() => route.query.section === 'domain' ? 'domain' : 'access')
+const handle = computed(() => normalizeHandle(String(route.meta.domainWiki?.handle ?? route.params.handle)))
+const wikiSlug = computed(() => String(route.meta.domainWiki?.wikiSlug ?? route.params.wikiSlug))
+const sections = [
+  { id: 'access', label: 'Access' },
+  { id: 'theme', label: 'Theme' },
+  { id: 'media', label: 'Media' },
+  { id: 'forum', label: 'Forum' },
+  { id: 'domain', label: 'Address' },
+]
+const selected = ref('access')
+const activeSection = computed(() => props.embedded
+  ? selected.value
+  : sections.find(section => section.id === route.query.section)?.id ?? 'access')
 
 const visibility = ref<'public' | 'private'>('public')
 const memberHandle = ref('')
@@ -77,6 +90,11 @@ const inviteUrl = computed(() => {
 onMounted(async () => {
   if (!auth.agent) {
     router.replace('/')
+    return
+  }
+
+  if (props.embedded) {
+    if (loadedWiki.value) visibility.value = loadedWiki.value.visibility
     return
   }
 
@@ -213,28 +231,51 @@ async function changeWikiSlug() {
   <div class="settings-page">
     <div class="settings-inner">
       <header>
-        <h1>Wiki settings</h1>
+        <div class="settings-heading">
+          <h1>Wiki settings</h1>
+          <button v-if="embedded" type="button" class="btn btn-ghost btn-sm" @click="$emit('close')">Done</button>
+        </div>
         <nav v-if="canManageWiki" class="settings-nav" aria-label="Settings sections">
-          <RouterLink
-            v-for="section in [{ id: 'access', label: 'Access' }, { id: 'domain', label: 'Address' }]" :key="section.id"
-            :to="{ query: section.id === 'access' ? {} : { section: section.id } }"
-            :aria-current="activeSection === section.id ? 'page' : undefined"
-            class="btn btn-sm btn-ghost"
-          >{{ section.label }}</RouterLink>
+          <template v-for="section in sections" :key="section.id">
+            <button
+              v-if="embedded"
+              type="button"
+              :aria-pressed="activeSection === section.id"
+              @click="selected = section.id"
+            >{{ section.label }}</button>
+            <RouterLink
+              v-else
+              :to="{ query: section.id === 'access' ? {} : { section: section.id } }"
+              :aria-current-value="activeSection === section.id ? 'page' : 'false'"
+            >{{ section.label }}</RouterLink>
+          </template>
         </nav>
       </header>
+
+      <section v-if="canManageWiki && activeSection === 'theme'" class="card section">
+        <button v-if="embedded" type="button" class="btn btn-primary" @click="$emit('theme')">Edit theme</button>
+        <RouterLink v-else class="btn btn-primary" :to="{ name: 'wiki-home', params: { handle, wikiSlug }, query: { theme: 'edit' } }">
+          Edit theme
+        </RouterLink>
+      </section>
+
+      <template v-if="canManageWiki && activeSection === 'media'">
+        <WikiMediaLibrary :notes="lichen.notes" can-edit />
+        <CollaborationSettings section="media" />
+      </template>
+      <CollaborationSettings v-if="canManageWiki && activeSection === 'forum'" section="forum" />
 
       <section v-if="canManageWiki && activeSection === 'access'" class="card section">
         <h2>Visibility</h2>
         <div class="field">
-          <label class="label" for="visibility">Who sees this wiki in the app?</label>
+          <label class="label" for="visibility">Listing</label>
           <select id="visibility" v-model="visibility" class="select">
-            <option value="public">Public — listed and readable by anyone</option>
-            <option value="private">Unlisted — hidden inside pckt.wiki</option>
+            <option value="public">Public</option>
+            <option value="private">Unlisted</option>
           </select>
         </div>
         <p class="muted visibility-note">
-          Unlisted wikis stay out of listings. Their pages and edit history are still readable directly from the account’s server.
+          Unlisted pages and history remain public on your server.
         </p>
         <button type="button" class="btn btn-primary" @click="saveVisibility">
           {{ saved ? 'Saved' : 'Save visibility' }}
@@ -321,9 +362,7 @@ async function changeWikiSlug() {
       <section v-if="isOwner && activeSection === 'domain'" class="card section">
         <h2>Change URL</h2>
         <p class="muted">
-          Updates the path from <code>/{{ wikiSlug }}</code> to a new slug.
-          Notes and members move with it. The old URL redirects here.
-          External bookmarks that use the old AT-URI will not update.
+          The old URL redirects. AT-URI bookmarks still point to the old record.
         </p>
 
         <button
@@ -401,17 +440,42 @@ async function changeWikiSlug() {
 </template>
 
 <style scoped>
+.settings-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .settings-nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
-  margin-block: 0.75rem;
+  margin-top: 0.5rem;
+  border-bottom: 1px solid var(--pckt-border);
 }
 
-.settings-nav [aria-current="page"] {
-  background: var(--pckt-bg-muted);
-  border-color: var(--pckt-border);
+.settings-nav > * {
+  flex: 1 0 auto;
+  padding: 0.75rem 0.25rem;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--pckt-text-muted);
+  font: 600 0.875rem var(--pckt-font-ui);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
 }
+
+.settings-nav [aria-current="page"],
+.settings-nav [aria-pressed="true"] {
+  color: var(--pckt-text);
+  border-bottom-color: var(--pckt-blue);
+}
+
+@media (max-width: 480px) {
+  .settings-nav > * { font-size: 0.8125rem; padding-inline: 0.15rem; }
+}
+
 .visibility-note {
   margin: 0.5rem 0 1rem;
   font-size: 0.8125rem;
@@ -419,10 +483,11 @@ async function changeWikiSlug() {
 }
 
 .settings-page {
-  padding: 2rem 1.25rem 4rem;
+  padding: clamp(1rem, 4vw, 2rem) clamp(0.5rem, 2.5vw, 1.25rem) 2rem;
 }
 
 .settings-inner {
+  grid-template-columns: minmax(0, 1fr);
   max-width: 640px;
   margin: 0 auto;
   display: grid;

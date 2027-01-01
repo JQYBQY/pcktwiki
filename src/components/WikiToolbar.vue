@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { warmEditor } from '@/lib/editor/preload'
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import type { LichenNoteWithContent } from '@/types/lichen'
 import { useAuthStore } from '@/stores/auth'
@@ -19,6 +19,21 @@ import { useWikiThemeMode } from '@/composables/useWikiThemeMode'
 import { useLichenStore } from '@/stores/lichen'
 
 
+const SettingsPage = defineAsyncComponent(() => import('@/pages/SettingsPage.vue'))
+const settingsDialog = ref<HTMLDialogElement>()
+const settingsOpen = ref(false)
+
+function openSettings() {
+  settingsOpen.value = true
+  settingsDialog.value?.showModal()
+}
+
+function previewTheme() {
+  settingsOpen.value = false
+  settingsDialog.value?.close()
+  enterThemeMode()
+}
+
 const props = defineProps<{
   note: LichenNoteWithContent
   ownerHandle: string
@@ -35,7 +50,6 @@ const auth = useAuthStore()
 const lichen = useLichenStore()
 const {
   active: editModeActive, enter: enterEditMode, saving: editSaving, exit: exitEditMode, requestSave,
-  openTarget, open: openEditTarget, closeModal,
 } = useWikiEditMode()
 const { canDelete, deleting, deleteError, deleteArticle } = useDeleteWikiArticle()
 const { active: themeModeActive, enter: enterThemeMode } = useWikiThemeMode()
@@ -152,24 +166,28 @@ defineExpose({
         Edit
       </button>
       <template v-if="editModeActive && !themeModeActive">
-        <button v-if="canManage" type="button" class="btn btn-ghost btn-sm" :disabled="editSaving" @click="enterThemeMode">
-          Edit theme
-        </button>
-        <button v-if="canManage" type="button" class="btn btn-ghost btn-sm" :aria-expanded="openTarget === 'media'"
-          @click="openTarget === 'media' ? closeModal() : openEditTarget('media')">
-          Media
-        </button>
-        <RouterLink v-if="canManage" :to="{ name: 'wiki-forum', params: { handle: ownerHandle, wikiSlug }, query: { settings: '1' } }"
-          class="btn btn-ghost btn-sm">Forum settings</RouterLink>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="editSaving" @click="exitEditMode">
-          Cancel edits
+          Cancel
         </button>
-        <button type="button" class="btn btn-primary btn-sm" :disabled="editSaving" @click="requestSave">
-          {{ editSaving ? 'Saving…' : 'Save edits' }}
+        <button type="button" class="btn btn-primary btn-sm" aria-label="Save edits" :disabled="editSaving" @click="requestSave">
+          {{ editSaving ? 'Saving…' : 'Save' }}
         </button>
       </template>
+      <template v-if="canManage && editModeActive && !themeModeActive">
+        <button type="button" class="btn btn-ghost btn-sm" @click="openSettings">
+          Settings
+        </button>
+        <dialog ref="settingsDialog" class="edit-settings" aria-label="Wiki settings" @keydown.esc.stop @close="settingsOpen = false">
+          <SettingsPage
+            v-if="settingsOpen"
+            embedded
+            @close="settingsDialog?.close()"
+            @theme="previewTheme"
+          />
+        </dialog>
+      </template>
       <RouterLink
-        v-if="canManage"
+        v-else-if="canManage && !themeModeActive"
         :to="`/@${ownerHandle}/${wikiSlug}/settings`"
         class="btn btn-ghost btn-sm"
       >
@@ -259,6 +277,22 @@ defineExpose({
   display: none;
   margin-right: auto;
   min-width: 0;
+}
+
+.edit-settings {
+  width: min(44rem, 100%);
+  max-width: 100%;
+  max-height: 92dvh;
+  padding: 0;
+  color: var(--pckt-text);
+  background: var(--pckt-bg);
+  border: 1px solid var(--pckt-border);
+  border-radius: var(--pckt-radius);
+  overscroll-behavior: contain;
+}
+
+.edit-settings::backdrop {
+  background: rgb(0 0 0 / 45%);
 }
 
 .wiki-toolbar-actions {

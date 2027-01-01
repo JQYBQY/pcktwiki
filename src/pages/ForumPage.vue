@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { canManage } from '@/lib/lichen/collections'
 import { loadWikiByHandle } from '@/lib/atproto/wiki-loader'
@@ -31,15 +31,12 @@ function saveHidden(ids: Set<string>) {
   localStorage.setItem(HIDDEN_KEY, JSON.stringify([...ids]))
 }
 
-const CollaborationSettings = defineAsyncComponent(() => import('@/components/settings/CollaborationSettings.vue'))
-
 const route = useRoute()
 const auth = useAuthStore()
 const lichen = useLichenStore()
 
 const handle = computed(() => normalizeHandle(route.params.handle as string))
 const wikiSlug = computed(() => route.params.wikiSlug as string)
-const settingsOpen = ref(route.query.settings === '1')
 const canEditForumSettings = computed(() =>
   lichen.currentWiki?.slug === wikiSlug.value && lichen.ownerHandle === handle.value && canManage(lichen.access),
 )
@@ -228,15 +225,10 @@ watch(() => route.fullPath, load)
       </header>
 
       <div v-if="canEditForumSettings" class="forum-settings-action">
-        <button type="button" class="btn btn-secondary btn-sm" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen">
+        <RouterLink class="btn btn-secondary btn-sm" :to="{ name: 'wiki-settings', params: { handle, wikiSlug }, query: { section: 'forum' } }">
           Forum settings
-        </button>
+        </RouterLink>
       </div>
-      <CollaborationSettings
-        v-if="canEditForumSettings && settingsOpen"
-        :key="lichen.currentWiki?.uri"
-        section="forum"
-      />
 
       <div v-if="!forumCaps.enabled" class="card forum-closed">
         <h2>The forum is turned off</h2>
